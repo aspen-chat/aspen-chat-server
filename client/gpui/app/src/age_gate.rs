@@ -26,6 +26,7 @@ pub fn question(
                 .gap_2()
                 .child(
                     Button::new("age-no")
+                        .outline()
                         .label(tr::age_gate::no())
                         .on_click(move |_, window, cx| no(false, window, cx)),
                 )

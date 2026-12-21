@@ -12,13 +12,15 @@
 //! list by `aspen_client_core::search::merge`, which shows nothing older than where a deployment
 //! with more to give has read to.
 
+use crate::blocking::hidden_message;
 use crate::dialogs::{self, Enter, InLargeDialog as _, LargeDialog as _};
 use crate::failure::failure_text;
 use crate::heard::{Teller, joined};
 use crate::home::{Source, Sources};
 use crate::icons::Icon;
-use crate::layout::IconButton as _;
+use crate::layout::{IconButton as _, accent_words};
 use crate::listed;
+use crate::manage::field_label;
 use crate::manage::picker::MemberPicker;
 use crate::navigate::Navigate;
 use crate::theme::ActiveTokens as _;
@@ -452,6 +454,7 @@ impl SearchPanel {
             .child(
                 Button::new("search-submit")
                     .primary()
+                    .large()
                     .label(if pending {
                         tr::search::searching()
                     } else {
@@ -464,7 +467,8 @@ impl SearchPanel {
 
     /// One message found on the deployment `searched` is of: who wrote it and when, where (on
     /// which deployment, for another than the home), and its text as a line of it reads elsewhere
-    /// (`composer::line_of`: tags and custom emoji as names, each spoiler as a word for one), going
+    /// (`composer::line_of`: tags and custom emoji as names, each spoiler as a word for one), or that it is
+    /// blocked where the reader blocked its author, going
     /// to it in place (in its thread, for a reply) on its
     /// deployment.
     fn result(&self, searched: &Searched, message: &Message, cx: &App) -> AnyElement {
@@ -474,7 +478,12 @@ impl SearchPanel {
         let place = channel_place(&store, message.channel_id, searched.domain.as_deref());
         let author = crate::replies::person_name(message.author, place.community, &store)
             .unwrap_or_else(tr::unknown_user);
-        let text = crate::composer::line_of(&message.content, &store, place.community);
+        let blocked = store.silenced(message.author);
+        let text = if blocked {
+            String::new()
+        } else {
+            crate::composer::line_of(&message.content, &store, place.community)
+        };
         let heard = Teller {
             store: &store,
             sync,
@@ -486,7 +495,7 @@ impl SearchPanel {
             time: &|at| i18n::date_time(self.io.local_time(at)),
             document: &|message| Rc::new(aspen_client_markup::parse(&message.content)),
         }
-        .heard(message)
+        .quoted(message)
         .whole();
         let name_color =
             crate::manage::colors::name_color(sync, message.author, place.community, cx);
@@ -494,7 +503,11 @@ impl SearchPanel {
         let sent = i18n::date_time(self.io.local_time(message.timestamp.timestamp_millis()));
         let destination = self.destination_of(searched, place.destination_of(message));
         let navigate = self.navigate.clone();
-        let attachments = message.attachments.len();
+        let attachments = if blocked {
+            0
+        } else {
+            message.attachments.len()
+        };
         div()
             .id(SharedString::from(format!("result-item-{}", message.id.0)))
             .role(Role::ListItem)
@@ -537,6 +550,7 @@ impl SearchPanel {
                             .text_color(tokens.ink_muted)
                             .child(place.line.clone()),
                     )
+                    .when(blocked, |row| row.child(hidden_message(cx)))
                     .when(!text.is_empty(), |row| {
                         row.child(
                             div()
@@ -546,7 +560,7 @@ impl SearchPanel {
                                 .test_text(text),
                         )
                     })
-                    .when(message.kind == MessageKind::Poll, |row| {
+                    .when(message.kind == MessageKind::Poll && !blocked, |row| {
                         row.child(div().text_color(tokens.ink_muted).child(tr::search::poll()))
                     })
                     .when(attachments > 0, |row| {
@@ -680,8 +694,7 @@ impl SearchPanel {
         };
         let more = (!exhausted).then(|| {
             Button::new("search-more")
-                .ghost()
-                .small()
+                .custom(accent_words(cx))
                 .label(tr::search::more())
                 .disabled(pending)
                 .on_click(cx.listener(|panel, _, window, cx| panel.search(true, window, cx)))
@@ -735,10 +748,6 @@ impl Searched {
     }
 }
 
-fn field_label(text: String) -> impl IntoElement {
-    div().text_sm().font_weight(FontWeight::MEDIUM).child(text)
-}
-
 fn holding_label(holding: MessageHolding) -> String {
     match holding {
         MessageHolding::Attachment => tr::search::has_attachment(),
@@ -774,7 +783,7 @@ impl Render for SearchPanel {
                     )
                     .child(
                         Button::new("search-stop")
-                            .ghost()
+                            .custom(accent_words(cx))
                             .small()
                             .label(tr::search::stop())
                             .on_click(cx.listener(|panel, _, _, cx| panel.stop(cx))),

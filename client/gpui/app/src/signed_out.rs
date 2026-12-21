@@ -7,6 +7,7 @@
 //! `client/docs/architecture/sign-in.md` describes them.
 
 use crate::device_link::{Left, Taking, caution};
+use crate::layout::BesideLarge as _;
 use crate::new_account::{ProviderAccount, Register};
 use crate::pages::{self, Page};
 use crate::password_reset::PasswordReset;
@@ -25,7 +26,7 @@ use aspen_client_markup::links::{AspenLink, PageRoute, SelfLinkTarget, SelfRoute
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -484,6 +485,7 @@ impl SignedOut {
                     .child(
                         Button::new("device-link-switch-back")
                             .outline()
+                            .beside_large()
                             .label(tr::device_link::back())
                             .on_click(cx.listener(|signed_out, _, window, cx| {
                                 signed_out.go(
@@ -500,6 +502,7 @@ impl SignedOut {
                     .child(
                         Button::new("device-link-switch")
                             .primary()
+                            .large()
                             .label(tr::device_link::switch_server(host))
                             .on_click(cx.listener(move |signed_out, _, window, cx| {
                                 signed_out.switch(server.clone(), id.clone(), window, cx)

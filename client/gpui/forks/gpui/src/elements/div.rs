@@ -846,6 +846,15 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Aspen fork: makes what is within this element a stop of Tab only while focus is on `by` or among
+    /// what is so held for it, as the controls of a row are in a list whose rows the arrow keys move
+    /// through. What this element tracks itself, a row's own focus, is not held, and what is can be
+    /// given focus as ever.
+    fn tab_stops_while_focused(mut self, by: &FocusHandle) -> Self {
+        self.interactivity().holds_tab_stops_for = Some(by.id);
+        self
+    }
+
     /// Designate this div as a "tab group". Tab groups have their own location in the tab-index order,
     /// but for children of the tab group, the tab index is reset to 0. This can be useful for swapping
     /// the order of tab stops within the group, without having to renumber all the tab stops in the whole
@@ -2358,6 +2367,9 @@ pub struct Interactivity {
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
     /// Aspen fork: how far it scrolls each way, as its last prepaint had it.
     pub(crate) scroll_max: Cell<Point<Pixels>>,
+    /// Aspen fork: whether an element around this one, which draws its frame, is what is brought
+    /// into view when this one has the focus ([`Window::aim_reveal_at`]).
+    pub revealed_by_frame: bool,
     pub(crate) ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) group: Option<SharedString>,
     /// The base style of the element, before any modifications are applied
@@ -2407,6 +2419,8 @@ pub struct Interactivity {
     pub(crate) not_by_touch: bool,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
+    /// Aspen fork: see [`InteractiveElement::tab_stops_while_focused`].
+    pub(crate) holds_tab_stops_for: Option<FocusId>,
     pub(crate) tab_stop: bool,
 
     pub(crate) a11y_action_listeners:
@@ -2811,6 +2825,7 @@ impl Interactivity {
                 if self.tab_group {
                     tab_group = self.tab_index;
                 }
+                let holds_for = self.holds_tab_stops_for;
 
                 window.with_element_opacity(style.opacity, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
@@ -2829,6 +2844,9 @@ impl Interactivity {
                                         // to the first item in the whole window instead of its own.
                                         if let Some(focus_handle) = &self.tracked_focus_handle {
                                             window.next_frame.tab_stops.insert(focus_handle);
+                                        }
+                                        if let Some(by) = holds_for {
+                                            window.next_frame.tab_stops.begin_hold(by);
                                         }
                                         if let Some(hitbox) = hitbox {
                                             #[cfg(debug_assertions)]
@@ -2870,6 +2888,12 @@ impl Interactivity {
                                         }
 
                                         self.paint_keyboard_listeners(window, cx);
+                                        // Aspen fork
+                                        if self.tracked_focus_handle.is_some()
+                                            && !self.revealed_by_frame
+                                        {
+                                            window.aim_reveal_at(bounds);
+                                        }
 
                                         if window.a11y.is_active() {
                                             if let Some(global_id) = global_id {
@@ -2887,6 +2911,9 @@ impl Interactivity {
                                         }
 
                                         f(&style, window, cx);
+                                        if holds_for.is_some() {
+                                            window.next_frame.tab_stops.end_hold();
+                                        }
 
                                         if let Some(_hitbox) = hitbox {
                                             #[cfg(any(feature = "inspector", debug_assertions))]
@@ -3696,6 +3723,19 @@ impl Interactivity {
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
+            // Aspen fork: what the keyboard reaches is brought into view.
+            let axes = overflow.map(|overflow| overflow == Overflow::Scroll);
+            if axes.x || axes.y {
+                let (offset, max) = (scroll_offset.clone(), self.scroll_max.get());
+                let viewport = hitbox.bounds;
+                window.on_reveal(move |request, window| {
+                    let from = *offset.borrow();
+                    if let Some(next) = request.scroll(viewport, from, max, axes) {
+                        *offset.borrow_mut() = next;
+                        window.refresh();
+                    }
+                });
+            }
             // Aspen fork: what a finger carries near an edge scrolls, since the finger is not free
             // to scroll it.
             if overflow.y == Overflow::Scroll {
@@ -5184,6 +5224,115 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(clicks.get(), 1);
+    }
+
+    #[derive(Clone)]
+    struct BelowFoldView {
+        scroll: ScrollHandle,
+        far: FocusHandle,
+        /// The keys the element below the fold has heard.
+        keys: Rc<Cell<usize>>,
+    }
+
+    impl Render for BelowFoldView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let keys = self.keys.clone();
+            div()
+                .id("scroller")
+                .size(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(div().h(px(300.)))
+                .child(
+                    div()
+                        .id("far")
+                        .role(accesskit::Role::Button)
+                        .aria_label("Far")
+                        .h(px(20.))
+                        .track_focus(&self.far)
+                        .on_key_down(move |_, _, _| keys.set(keys.get() + 1)),
+                )
+        }
+    }
+
+    /// A window of a [`BelowFoldView`] with an adapter attached, and what has the adapter ask for
+    /// Focus on the element below the fold.
+    fn below_the_fold(
+        cx: &mut TestAppContext,
+    ) -> (AnyWindowHandle, BelowFoldView, impl Fn() + use<>) {
+        let view = BelowFoldView {
+            scroll: ScrollHandle::new(),
+            far: cx.update(|cx| cx.focus_handle()),
+            keys: Rc::default(),
+        };
+        let shown = view.clone();
+        let window = AnyWindowHandle::from(cx.add_window(move |_, _| shown));
+        let callbacks = Rc::new(RefCell::new(None::<crate::A11yCallbacks>));
+        let updates = Rc::new(RefCell::new(Vec::<accesskit::TreeUpdate>::new()));
+        cx.update_window(window, |_, window, _| {
+            let (callbacks, updates) = (callbacks.clone(), updates.clone());
+            window.attach_a11y_adapter(move |given| {
+                *callbacks.borrow_mut() = Some(given);
+                Box::new(move |update| updates.borrow_mut().push(update))
+            })
+        })
+        .unwrap();
+        (callbacks.borrow().as_ref().unwrap().activation)();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let target_node = updates
+            .borrow()
+            .iter()
+            .flat_map(|update| update.nodes.iter())
+            .find(|(_, node)| node.label() == Some("Far"))
+            .map(|(id, _)| *id)
+            .expect("the element is in the tree");
+        let ask = move || {
+            (callbacks.borrow().as_ref().unwrap().action)(accesskit::ActionRequest {
+                action: accesskit::Action::Focus,
+                target_tree: accesskit::TreeId::ROOT,
+                target_node,
+                data: None,
+            })
+        };
+        (window, view, ask)
+    }
+
+    /// Aspen fork: assistive technology's Focus brings what it focuses into view.
+    #[gpui::test]
+    fn test_aspen_a11y_focus_reveals_what_it_focuses(cx: &mut TestAppContext) {
+        let (window, view, ask) = below_the_fold(cx);
+        assert_eq!(view.scroll.offset().y, px(0.));
+        ask();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, _| assert!(view.far.is_focused(window)))
+            .unwrap();
+        assert_eq!(view.scroll.offset().y, px(-220.));
+    }
+
+    /// Aspen fork: a key pressed after assistive technology asked for Focus goes to what it asked
+    /// for it on, though no task has had a turn between the two.
+    #[gpui::test]
+    fn test_aspen_a11y_focus_comes_before_a_key_pressed_after_it(cx: &mut TestAppContext) {
+        let (window, view, ask) = below_the_fold(cx);
+        cx.update_window(window, |_, window, cx| {
+            ask();
+            window.dispatch_event(
+                crate::PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke: Keystroke::parse("end").unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+        })
+        .unwrap();
+        assert_eq!(view.keys.get(), 1);
     }
 
     struct BesideFieldView {

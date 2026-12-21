@@ -10,6 +10,7 @@
 use super::parts::{read_failed, section};
 use crate::embed::BrowserView;
 use crate::failure::failure_text;
+use crate::layout::BesideLarge as _;
 use crate::manage::{Send, failed, field_label, open_confirm_then};
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
@@ -445,7 +446,6 @@ impl Newsletter {
                             .child(
                                 Button::new(SharedString::from(format!("{ID}-open-{}", id.0)))
                                     .outline()
-                                    .small()
                                     .label(if draft {
                                         tr::email::edit_post()
                                     } else {
@@ -458,9 +458,8 @@ impl Newsletter {
                             .children(draft.then(|| {
                                 Button::new(SharedString::from(format!("{ID}-delete-{}", id.0)))
                                     .outline()
-                                    .small()
                                     .label(tr::email::delete_post())
-                                    .text_color(tokens.danger)
+                                    .danger()
                                     .on_click(cx.listener(move |view, _, window, cx| {
                                         view.list_error = None;
                                         view.delete(&delete, window, cx)
@@ -527,7 +526,7 @@ impl Newsletter {
             .children((!sent).then(|| {
                 Button::new(SharedString::from(format!("{ID}-save")))
                     .primary()
-                    .small()
+                    .large()
                     .label(if pending == Some(Pending::Saving) {
                         tr::email::saving()
                     } else {
@@ -539,7 +538,7 @@ impl Newsletter {
             .children((!sent).then(|| {
                 Button::new(SharedString::from(format!("{ID}-test")))
                     .outline()
-                    .small()
+                    .beside_large()
                     .label(if pending == Some(Pending::Testing) {
                         tr::email::sending_test()
                     } else {
@@ -551,7 +550,7 @@ impl Newsletter {
             .children((!sent).then(|| {
                 Button::new(SharedString::from(format!("{ID}-send")))
                     .outline()
-                    .small()
+                    .beside_large()
                     .label(tr::email::send_to_all())
                     .disabled(busy || !saved || unsaved)
                     .on_click(cx.listener(|view, _, window, cx| view.send_to_all(window, cx)))
@@ -559,7 +558,7 @@ impl Newsletter {
             .child(
                 Button::new(SharedString::from(format!("{ID}-back")))
                     .outline()
-                    .small()
+                    .beside_large()
                     .label(tr::email::back_to_posts())
                     .on_click(cx.listener(|view, _, _, cx| view.close(cx))),
             );
@@ -620,7 +619,6 @@ impl Render for Newsletter {
             h_flex().child(
                 Button::new(SharedString::from(format!("{ID}-new")))
                     .primary()
-                    .small()
                     .label(tr::email::new_post())
                     .on_click(cx.listener(|view, _, window, cx| view.open(None, window, cx))),
             ),

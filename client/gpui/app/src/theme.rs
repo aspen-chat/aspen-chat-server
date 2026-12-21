@@ -297,6 +297,7 @@ fn kit_theme(tokens: &Tokens, scheme: Scheme, palette: Palette, forced: bool) ->
     colors.foreground = hex(tokens.ink);
     colors.border = hex(tokens.line);
     colors.input = hex(tokens.line);
+    colors.input_background = hex(tokens.surface_raised);
     colors.ring = hex(tokens.accent);
     colors.caret = hex(tokens.ink);
     colors.selection = hex(selection(tokens).ground);
@@ -313,6 +314,17 @@ fn kit_theme(tokens: &Tokens, scheme: Scheme, palette: Palette, forced: bool) ->
     colors.secondary_hover = hex(tokens.surface_hover);
     colors.secondary_active = hex(tokens.surface_hover);
     colors.secondary_foreground = hex(tokens.ink);
+    // A button of no variant is a select's, and an outlined one any other plain button.
+    colors.button = hex(tokens.surface);
+    colors.button_hover = hex(tokens.surface);
+    colors.button_active = hex(tokens.surface);
+    // A danger button is filled, for what is about to be deleted or ended; one that would only
+    // ask first is outlined, its label in the danger colour. The kit fades either's fill while
+    // it is pointed at.
+    colors.button_danger = hex(tokens.danger);
+    colors.button_danger_hover = hex(tokens.danger);
+    colors.button_danger_active = hex(tokens.danger);
+    colors.button_danger_foreground = hex(tokens.accent_contrast);
     colors.danger = hex(tokens.danger);
     colors.danger_hover = hex(tokens.danger);
     colors.danger_active = hex(tokens.danger);
@@ -348,14 +360,8 @@ fn kit_theme(tokens: &Tokens, scheme: Scheme, palette: Palette, forced: bool) ->
     let mut config = ThemeConfig::default();
     config.name = palette.name().into();
     config.mode = match scheme {
-        // The kit draws a dark theme's fields and buttons on greys it mixes, which forced colours
-        // have none of, and a light one's on the ground. Nor is there another fill to press or
-        // point at a button with.
-        _ if forced => {
-            colors.button_hover = hex(tokens.surface);
-            colors.button_active = hex(tokens.surface);
-            ThemeMode::Light
-        }
+        // The kit mixes greys for parts of a dark theme, which forced colours have none of.
+        _ if forced => ThemeMode::Light,
         Scheme::Light => ThemeMode::Light,
         Scheme::Dark => ThemeMode::Dark,
     };
@@ -547,6 +553,13 @@ mod tests {
         ),
         // Errors, and irreversible actions.
         ("danger", |t| t.danger, "surface", |t| t.surface, None),
+        (
+            "danger",
+            |t| t.danger,
+            "surface-hover",
+            |t| t.surface_hover,
+            None,
+        ),
         (
             "danger",
             |t| t.danger,

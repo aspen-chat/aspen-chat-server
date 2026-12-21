@@ -16,7 +16,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{Client, Error};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{Disableable, h_flex, v_flex};
+use gpui_kit::component::{Disableable, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -212,6 +212,7 @@ impl PasswordReset {
     fn action(&self, label: String, cx: &mut Context<Self>) -> Button {
         Button::new("reset-submit")
             .primary()
+            .large()
             .label(if self.pending {
                 tr::email::reset_working()
             } else {

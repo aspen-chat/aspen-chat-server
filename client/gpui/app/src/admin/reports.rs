@@ -675,6 +675,7 @@ impl Reports {
             Button::new(SharedString::from(format!("{id}-{case}")))
                 .outline()
                 .xsmall()
+                .px_3()
                 .label(label)
                 .disabled(around.pending)
                 .on_click(cx.listener(move |reports, _, _, cx| {
@@ -1034,7 +1035,6 @@ impl Reports {
                         .child(
                             Button::new(SharedString::from(format!("case-act-{id}")))
                                 .primary()
-                                .small()
                                 .label(tr::reports::take_action())
                                 .on_click(cx.listener(move |reports, _, window, cx| {
                                     reports.open_resolve(&shown, window, cx)
@@ -1043,7 +1043,6 @@ impl Reports {
                         .child(
                             Button::new(SharedString::from(format!("case-dismiss-{id}")))
                                 .outline()
-                                .small()
                                 .label(tr::reports::dismiss())
                                 .disabled(pending)
                                 .on_click(cx.listener(move |reports, _, window, cx| {
@@ -1058,7 +1057,6 @@ impl Reports {
                     footer.child(div().flex_1()).child(
                         Button::new(SharedString::from(format!("case-restore-{id}")))
                             .outline()
-                            .small()
                             .label(tr::reports::restore())
                             .disabled(pending)
                             .on_click(cx.listener(move |reports, _, window, cx| {
@@ -1112,6 +1110,10 @@ impl Render for Reports {
                 Button::new(SharedString::from(format!("admin-reports-{status:?}")))
                     .outline()
                     .small()
+                    .px_3()
+                    .when(self.status != status, |button| {
+                        button.text_color(cx.tokens().ink_muted)
+                    })
                     .label(status_label(status, self.counts.as_ref()))
                     .toggled(self.status == status)
                     .on_click(cx.listener(move |reports, _, _, cx| reports.choose(status, cx)))
@@ -1156,7 +1158,6 @@ impl Render for Reports {
                     h_flex().child(
                         Button::new("admin-reports-more")
                             .outline()
-                            .small()
                             .label(tr::reports::show_more())
                             .on_click(cx.listener(|reports, _, _, cx| {
                                 reports.pages += 1;
@@ -1473,6 +1474,7 @@ impl Render for Resolve {
                 h_flex().justify_end().child(
                     Button::new("resolve-confirm")
                         .primary()
+                        .large()
                         .label(if self.pending {
                             tr::reports::resolving()
                         } else {

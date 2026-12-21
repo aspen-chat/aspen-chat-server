@@ -23,7 +23,9 @@ use aspen_client_core::sync::Sync;
 use futures::future::LocalBoxFuture;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -89,6 +91,14 @@ impl RenderOnce for FieldLabel {
 /// A field's label over it.
 pub(crate) fn labelled(label: SharedString, field: impl IntoElement) -> Div {
     v_flex().gap_1().child(field_label(label)).child(field)
+}
+
+/// A setting's label over what chooses it, in the ink of the text around it.
+pub(crate) fn labelled_setting(label: SharedString, choice: impl IntoElement) -> Div {
+    v_flex()
+        .gap_1()
+        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
+        .child(choice)
 }
 
 /// A muted line of help.
@@ -220,6 +230,7 @@ impl Render for NameForm {
                 h_flex().justify_end().child(
                     Button::new("name-save")
                         .primary()
+                        .large()
                         .label(if self.pending {
                             self.busy.clone()
                         } else {

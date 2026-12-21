@@ -32,8 +32,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
-    BoxOf, Screen, click, click_at, is_message_box, linger, no_close_only_buttons, press, save,
-    show_section, shows_box, sign_in, type_into,
+    BoxOf, Screen, click, click_summary, is_message_box, linger, no_close_only_buttons, press,
+    save, show_section, shows_box, sign_in, type_into,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -267,7 +267,8 @@ fn main() {
     pins(&mut cx, window, &mine, &seeded, mention, &directory);
     saved_marks_at_the_end(&mut cx, window, &io, &mine, &seeded, &directory);
     thread_head(&mut cx, window, &seeded, &directory);
-    search(&mut cx, window, mention, &directory);
+    let their_id = theirs.session().expect("signed in").user_id;
+    search(&mut cx, window, &mine, their_id, mention, &directory);
     person_menu(&mut cx, window, &pal, &directory);
     unsaved(&mut cx, window, &directory);
     settings_search(&mut cx, window, &directory);
@@ -659,14 +660,7 @@ fn thread_head(
                     .is_some_and(|label| label.starts_with(&tr::threads::replies(2)))
             })
             .expect("the thread's summary");
-        // On its count: the message beneath, if the pointer was over it, has its actions over the
-        // rest of the line.
-        let bounds = summary.bounds();
-        click_at(
-            window,
-            point(bounds.left() + px(24.), bounds.center().y),
-            cx,
-        );
+        click_summary(window, &summary, cx);
     })
     .unwrap();
     settle(
@@ -699,10 +693,12 @@ fn results(window: &Window) -> usize {
 }
 
 /// Search, from general's header: by words, its results naming custom emoji, and by whom they
-/// tag, going to what it found.
+/// tag, one by someone blocked while it is shown saying none of its words, going to what it found.
 fn search(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
+    mine: &Client,
+    their_id: UserId,
     mention: MessageId,
     directory: &Path,
 ) {
@@ -739,6 +735,38 @@ fn search(
     click_where(cx, window, &tr::search::submit(), |_| true);
     settle(cx, window, "the one mention", |window| results(window) == 1);
     save(cx, window, directory, "search-tagging-me");
+    let telling = |window: &Window| {
+        let drawn = gpui_kit::base::test_support::texts(window)
+            .iter()
+            .filter(|text| text.text().contains("need your eyes"))
+            .count();
+        let named = window.elements().iter().any(|element| {
+            is_result(element)
+                && element
+                    .label()
+                    .is_some_and(|label| label.contains("need your eyes"))
+        });
+        (drawn > 0, named)
+    };
+    cx.update_window(window, |_, window, _| {
+        assert_eq!(telling(window), (true, true), "the result says its words")
+    })
+    .unwrap();
+    block_on(mine.call(operations::block_user(&their_id))).expect("blocking");
+    settle(cx, window, "the result saying it is blocked", |window| {
+        telling(window) == (false, false)
+            && window.elements().iter().any(|element| {
+                is_result(element)
+                    && element
+                        .label()
+                        .is_some_and(|label| label.contains(&tr::blocking::blocked_messages(1)))
+            })
+    });
+    save(cx, window, directory, "search-blocked");
+    block_on(mine.call(operations::unblock_user(&their_id))).expect("unblocking");
+    settle(cx, window, "the result saying its words again", |window| {
+        telling(window) == (true, true)
+    });
     cx.update_window(window, |_, window, cx| {
         let result = window
             .elements()

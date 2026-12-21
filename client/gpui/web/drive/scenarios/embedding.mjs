@@ -348,10 +348,12 @@ async function playing({ signed_in, launch_own }, backend) {
   await app.until(async () => (await focused(app)) === "Message", "the field to take the press");
   assert.equal((await seen()).presses, scrolled, "the player took a press below the messages");
 
-  // Out of view and back, as it was.
+  // Out of view and back, as it was. Its message, which focus was last in, is still drawn there,
+  // for Tab to come back to.
   await mouse.move(x + width / 2, 200);
   await mouse.wheel(0, -1500);
-  await app.gone(VIDEO.title, "Iframe");
+  await app.until(async () => (await frame()).y > typed.y, "the player to leave the view");
+  assert.ok(unlike(await app.colours(under, [[0.9, 0.1]]), GREEN), "it shows below the messages");
   assert.equal((await seen()).id, id);
   await mouse.wheel(0, 3000);
   await app.until(async () => Math.abs((await frame()).y - y) < 1, "the player to come back");

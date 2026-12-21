@@ -295,8 +295,9 @@ impl RenderOnce for Kbd {
             .min_w_5()
             .text_center()
             .rounded(cx.theme().radius.half())
-            .line_height(relative(1.))
+            // Aspen fork: after the text size, which sets a line height of its own.
             .text_xs()
+            .line_height(relative(1.))
             .whitespace_normal()
             .flex_shrink_0()
             .refine_style(&self.style)

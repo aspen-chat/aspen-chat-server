@@ -18,9 +18,9 @@ use crate::dialogs::{self, Enter, LargeDialog as _, PlanesDialog as _};
 use crate::failure::failure_text;
 use crate::home::AccountSummary;
 use crate::icons::Icon;
-use crate::manage::{drawn_hint, field_label, hint};
+use crate::manage::{drawn_hint, field_label, hint, labelled_setting};
 use crate::message_text::{self, MessageText};
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::root::AccountsHandle;
 use crate::settings_search::{Pick, Setting, SettingDialog, Surface, anchor};
 use crate::spoken;
@@ -48,9 +48,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::radio::{Radio, RadioGroup};
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde::Serialize;
@@ -316,7 +314,7 @@ fn h264_entry(cx: &App) -> Option<AnyElement> {
     return crate::h264::Entry::in_settings(cx).map(|entry| {
         anchor(
             Setting::UserAudioH264,
-            crate::manage::labelled(tr::openh264::heading().into(), entry),
+            labelled_setting(tr::openh264::heading().into(), entry),
             cx,
         )
     });
@@ -345,7 +343,7 @@ fn spelling_entry(cx: &App) -> Option<AnyElement> {
     return crate::spelling::Entry::in_settings(cx).map(|entry| {
         anchor(
             Setting::UserLanguageSpelling,
-            crate::manage::labelled(tr::spelling::heading().into(), entry),
+            labelled_setting(tr::spelling::heading().into(), entry),
             cx,
         )
     });
@@ -992,49 +990,37 @@ impl Settings {
             .unwrap_or_else(|| choice.clone());
         let view = cx.entity().downgrade();
         let beta = i18n::shown().language == "es";
-        let choosing = v_flex()
-            .gap_1()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(tr::settings::language_label()),
-            )
-            .child(
-                h_flex().flex_row_dir(cx).child(
-                    Button::new("settings-language-choice")
-                        .outline()
-                        .label(shown.clone())
-                        .icon(Icon::CaretDown.sized(14.))
-                        .accessibility_label(format!("{}, {shown}", tr::settings::language_label()))
-                        .accessibility_description(tr::settings::hints::language())
-                        .named_menu(tr::settings::language_label(), move |menu, _, _| {
-                            options.iter().fold(menu, |menu, (tag, name)| {
-                                let (view, tag) = (view.clone(), tag.clone());
-                                menu.item(
-                                    PopupMenuItem::new(name.clone())
-                                        .checked(tag == choice)
-                                        .on_click(move |_, window, cx| {
-                                            let _ =
-                                                view.update(cx, |settings: &mut Settings, cx| {
-                                                    settings.choose_language(
-                                                        tag.clone(),
-                                                        window,
-                                                        cx,
-                                                    )
-                                                });
-                                        }),
-                                )
-                            })
-                        }),
-                ),
-            )
-            .child(drawn_hint(
+        // The dropdown's description is its choice, which the hint is said after.
+        let described = format!("{shown}. {}", tr::settings::hints::language());
+        let choosing = labelled_setting(
+            tr::settings::language_label().into(),
+            dropdown(
                 "settings-language-choice",
-                tr::settings::hints::language(),
-                cx,
-            ))
-            .when(beta, |section| section.child(beta_hint(cx)));
+                tr::settings::language_label(),
+                shown,
+            )
+            .accessibility_description(described)
+            .named_menu(tr::settings::language_label(), move |menu, _, _| {
+                options.iter().fold(menu, |menu, (tag, name)| {
+                    let (view, tag) = (view.clone(), tag.clone());
+                    menu.item(
+                        PopupMenuItem::new(name.clone())
+                            .checked(tag == choice)
+                            .on_click(move |_, window, cx| {
+                                let _ = view.update(cx, |settings: &mut Settings, cx| {
+                                    settings.choose_language(tag.clone(), window, cx)
+                                });
+                            }),
+                    )
+                })
+            }),
+        )
+        .child(drawn_hint(
+            "settings-language-choice",
+            tr::settings::hints::language(),
+            cx,
+        ))
+        .when(beta, |section| section.child(beta_hint(cx)));
         column("settings-language")
             .child(anchor(Setting::UserLanguage, choosing, cx))
             .children(spelling_entry(cx))
@@ -1071,33 +1057,29 @@ impl Settings {
         let view = cx.entity().downgrade();
         let palettes = {
             let view = view.clone();
-            Button::new("settings-palette")
-                .outline()
-                .label(palette_name(choices.palette))
-                .icon(Icon::CaretDown.sized(14.))
-                .accessibility_label(format!(
-                    "{}, {}",
-                    tr::palette_label(),
-                    palette_name(choices.palette)
-                ))
-                .named_menu(tr::palette_label(), move |menu, _, _| {
-                    Palette::ALL.into_iter().fold(menu, |menu, palette| {
-                        let view = view.clone();
-                        menu.item(
-                            PopupMenuItem::new(palette_name(palette))
-                                .checked(palette == choices.palette)
-                                .on_click(move |_, window, cx| {
-                                    let _ = view.update(cx, |settings: &mut Settings, cx| {
-                                        settings.choose_look(
-                                            |chosen| chosen.palette = palette,
-                                            window,
-                                            cx,
-                                        )
-                                    });
-                                }),
-                        )
-                    })
+            dropdown(
+                "settings-palette",
+                tr::palette_label(),
+                palette_name(choices.palette),
+            )
+            .named_menu(tr::palette_label(), move |menu, _, _| {
+                Palette::ALL.into_iter().fold(menu, |menu, palette| {
+                    let view = view.clone();
+                    menu.item(
+                        PopupMenuItem::new(palette_name(palette))
+                            .checked(palette == choices.palette)
+                            .on_click(move |_, window, cx| {
+                                let _ = view.update(cx, |settings: &mut Settings, cx| {
+                                    settings.choose_look(
+                                        |chosen| chosen.palette = palette,
+                                        window,
+                                        cx,
+                                    )
+                                });
+                            }),
+                    )
                 })
+            })
         };
         const SCHEMES: [SchemeChoice; 3] = [
             SchemeChoice::System,
@@ -1120,15 +1102,7 @@ impl Settings {
         column("settings-appearance")
             .child(anchor(
                 Setting::UserAppearancePalette,
-                v_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::palette_label()),
-                    )
-                    .child(h_flex().flex_row_dir(cx).child(palettes)),
+                labelled_setting(tr::palette_label().into(), palettes),
                 cx,
             ))
             .child(radio_choices(
@@ -1511,7 +1485,6 @@ impl Settings {
                         } else {
                             row.child(
                                 Button::new(ElementId::Name(format!("switch-account-{id}").into()))
-                                    .small()
                                     .outline()
                                     .label(tr::accounts::switch_to())
                                     .accessibility_label(tr::accounts::switch_to_named(&name))
@@ -1526,12 +1499,11 @@ impl Settings {
                         let label = tr::accounts::sign_out_named(&name);
                         row.child(
                             Button::new(ElementId::Name(format!("sign-out-account-{id}").into()))
-                                .small()
                                 .map(|button| {
                                     if confirming {
                                         button.danger()
                                     } else {
-                                        button.outline()
+                                        button.outline().danger()
                                     }
                                 })
                                 .label(if confirming {
@@ -1740,6 +1712,7 @@ impl Render for Settings {
             )
             .child(
                 Button::new("sign-out")
+                    .outline()
                     .danger()
                     .icon(Icon::SignOut.sized(16.))
                     .label(tr::sign_out())
@@ -1865,7 +1838,6 @@ impl BlockedUsers {
             .child(
                 Button::new(("unblock", at))
                     .outline()
-                    .small()
                     .label(tr::blocking::unblock())
                     .disabled(self.pending.contains(&user))
                     .on_click(

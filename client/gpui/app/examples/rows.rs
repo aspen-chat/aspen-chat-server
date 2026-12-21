@@ -38,8 +38,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use support::admin::Person;
 use support::drive::{
-    click, click_box, click_label, linger, message_box, press, save, shows_box, sign_in,
-    sign_in_at, within,
+    click, click_box, click_label, click_summary, linger, message_box, press, save, shows_box,
+    sign_in, sign_in_at, within,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -95,10 +95,15 @@ fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
 }
 
 fn post(author: &Person, channel: ChannelId, content: &str) -> MessageId {
-    match block_on(author.client.call(operations::create_message(
-        &channel,
-        &request(json!({ "content": content })),
-    )))
+    send(author, channel, json!({ "content": content }))
+}
+
+fn send(author: &Person, channel: ChannelId, message: serde_json::Value) -> MessageId {
+    match block_on(
+        author
+            .client
+            .call(operations::create_message(&channel, &request(message))),
+    )
     .expect("posting")
     {
         CreateMessageAnswer::Status201(message) => message.id,
@@ -119,22 +124,13 @@ fn row_of(window: &Window, message: MessageId) -> Option<ElementSnapshot> {
         .find(|element| element.path().last() == Some(&id))
 }
 
-/// The message whose row has focus itself, not a control inside it: no element observed within
-/// the row holds focus.
+/// The message whose row has focus itself, not a control inside it.
 fn focused_row(window: &Window) -> Option<MessageId> {
-    let holding: Vec<Vec<ElementId>> = window
+    window
         .elements()
         .into_iter()
-        .filter(|element| element.try_focused().ok().flatten() == Some(true))
-        .map(|element| element.path().to_vec())
-        .collect();
-    holding.iter().find_map(|path| {
-        let row = row_message(path.last()?)?;
-        let inner = holding
-            .iter()
-            .any(|other| other.len() > path.len() && other.starts_with(path));
-        (!inner).then_some(row)
-    })
+        .filter(|element| element.focused_itself() == Some(true))
+        .find_map(|element| row_message(element.path().last()?))
 }
 
 /// The message whose row has the id `id` (`row_id`).
@@ -160,6 +156,20 @@ fn in_row(window: &Window, message: MessageId, label: &str) -> Option<ElementSna
         .find_all_by_label(label)
         .into_iter()
         .find(|element| element.path().contains(&row))
+}
+
+/// What the line over `message`, a reply, is named.
+fn reply_line(window: &Window, message: MessageId) -> Option<String> {
+    let row = row_id(message);
+    window
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element.path().contains(&row)
+                && element.path().last() == Some(&ElementId::Name("reply-original".into()))
+        })?
+        .label()
+        .map(str::to_owned)
 }
 
 /// The Show or Hide button of the run starting at `start`: inside the row of a closed run, and
@@ -314,11 +324,8 @@ fn blocked_runs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cas
     .unwrap();
     shot(cx, window, "runs-collapsed");
 
-    // The rows are one stop of the Tab key, the newest row in view: the run standing for p3,
-    // reached back from the message box past the control in it. (Tab from the window's start
-    // passes through the controls in the rows above, the names in the join notices among them,
-    // which the drive cannot tell from the rows that hold them.) Up passes the closed run of two
-    // as one row.
+    // The rows are one stop of the Tab key, the newest row in view: the run standing for p3. Up
+    // passes the closed run of two as one row.
     click_box(cx, window, "general");
     let mut presses = 0;
     loop {
@@ -344,6 +351,14 @@ fn blocked_runs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cas
     press(cx, window, "down");
     settle(cx, window, "Down moving past the run", |window| {
         focused_row(window) == Some(p2)
+    });
+    // The run's own control is reached from the run, as a message's are from the message.
+    press(cx, window, "tab");
+    settle(cx, window, "Tab reaching the run's control", |window| {
+        window.elements().into_iter().any(|element| {
+            element.try_focused().ok().flatten() == Some(true)
+                && element.label() == Some(&tr::blocking::show())
+        })
     });
     press(cx, window, "down");
     settle(cx, window, "Down moving out of the run", |window| {
@@ -396,9 +411,31 @@ fn blocked_runs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cas
             .into_iter()
             .find(|element| element.path().contains(&row))
     };
-    settle(cx, window, "the link's chip", |window| {
+    // What it finds, and what a reply to one of them answers, say it is blocked and none of it.
+    let answer = send(
+        third,
+        channel,
+        json!({ "content": "An answer to them", "replyTo": p1 }),
+    );
+    let quoted = tr::heard::quoting(&pal.name, &one);
+    settle(cx, window, "the link's chip, and the reply", |window| {
         chip(window).is_some()
+            && row_of(window, link)
+                .and_then(|row| row.label().map(|name| name.contains(&quoted)))
+                .unwrap_or_default()
+            && reply_line(window, answer).is_some_and(|line| line.contains(&one))
     });
+    cx.update_window(window, |_, window, _| {
+        let telling: Vec<String> = window
+            .elements()
+            .iter()
+            .filter_map(|element| element.label().map(str::to_owned))
+            .filter(|label| label.contains("The first blocked message"))
+            .collect();
+        assert_eq!(telling, Vec::<String>::new(), "their words are nowhere");
+    })
+    .unwrap();
+    shot(cx, window, "quoted-while-blocked");
     cx.update_window(window, |_, window, cx| {
         let chip = chip(window).unwrap();
         click(window, &chip, cx);
@@ -443,7 +480,7 @@ fn blocked_runs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cas
     });
     cx.update_window(window, |_, window, cx| {
         let summary = window.find(SharedString::from(format!("thread-summary-{}", thread.0)));
-        click(window, &summary, cx);
+        click_summary(window, &summary, cx);
     })
     .unwrap();
     settle(cx, window, "the thread's head collapsed", |window| {
@@ -553,7 +590,13 @@ fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast
         let shown = cx
             .update_window(window, |_, window, cx| {
                 window.render_frame(cx);
-                if in_row(window, tagged, &chip).is_some() {
+                // Drawn is not enough: a row is drawn while only its top is in view.
+                let foot = window
+                    .find(SharedString::from("messages"))
+                    .bounds()
+                    .bottom();
+                if in_row(window, tagged, &chip).is_some_and(|chip| chip.bounds().bottom() <= foot)
+                {
                     return true;
                 }
                 let above = general_box(window).top_center() - point(px(0.), px(80.));
@@ -650,9 +693,10 @@ fn own_chip_drawn(
                 .height
         };
         let (emoji, count) = (height("reaction-emoji"), height("reaction-count"));
+        // The emoji is set solid, and the count, of 14 pixels, in a line of 20.
         assert!(
-            emoji > count * 1.15,
-            "the emoji is drawn larger than its count: {emoji:?} beside {count:?}"
+            (emoji - count * (1.5 * 14. / 20.)).abs() < px(0.5),
+            "the emoji is half again as large as its count: {emoji:?} beside a line of {count:?}"
         );
     })
     .unwrap();
@@ -1632,27 +1676,56 @@ fn check_code(
         ink(&image, first, scale, |_, _| true).count() > 20,
         "the first line shows at the block's left: {first:?}"
     );
-    // Reached by Tab, back from the message box: the long block, never the short one.
+    // Reached by Tab from its message, as the short block never is.
     click_box(cx, window, "general");
-    let mut presses = 0;
-    loop {
-        press(cx, window, "shift-tab");
-        settle(cx, window, "a key's effect", |_| true);
-        let (on_long, on_short) = cx
-            .update_window(window, |_, window, _| {
-                let focused = |message| {
-                    code_of(window, message).and_then(|code| code.try_focused().ok().flatten())
-                        == Some(true)
-                };
-                (focused(long), focused(short))
-            })
-            .unwrap();
-        assert!(!on_short, "a code block that fits is no Tab stop");
-        if on_long {
-            break;
+    let row = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, _| focused_row(window))
+            .unwrap()
+    };
+    for (message, stops) in [(short, false), (long, true)] {
+        let mut presses = 0;
+        while row(cx).is_none() {
+            press(cx, window, "shift-tab");
+            settle(cx, window, "a key's effect", |_| true);
+            presses += 1;
+            assert!(presses < 20, "Shift+Tab never reached a row");
         }
-        presses += 1;
-        assert!(presses < 60, "Shift+Tab never reached the long code block");
+        let mut presses = 0;
+        press(cx, window, "end");
+        settle(cx, window, "a key's effect", |_| true);
+        while row(cx) != Some(message) {
+            press(cx, window, "up");
+            settle(cx, window, "a key's effect", |_| true);
+            presses += 1;
+            assert!(presses < 60, "Up never reached the message with the block");
+        }
+        let mut presses = 0;
+        let reached = loop {
+            press(cx, window, "tab");
+            settle(cx, window, "a key's effect", |_| true);
+            let (on_code, within) = cx
+                .update_window(window, |_, window, _| {
+                    let code = code_of(window, message).expect("the message's block is drawn");
+                    let within = window.elements().into_iter().any(|element| {
+                        element.try_focused().ok().flatten() == Some(true)
+                            && element
+                                .path()
+                                .iter()
+                                .any(|id| row_message(id) == Some(message))
+                    });
+                    (code.try_focused().ok().flatten() == Some(true), within)
+                })
+                .unwrap();
+            if on_code || !within {
+                break on_code;
+            }
+            presses += 1;
+            assert!(presses < 20, "Tab never left the message with the block");
+        };
+        assert_eq!(
+            reached, stops,
+            "a code block is a Tab stop only where it does not fit"
+        );
     }
     shot(
         cx,

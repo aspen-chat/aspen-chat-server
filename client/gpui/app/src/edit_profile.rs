@@ -21,7 +21,7 @@ use aspen_wire::{IconId, UserId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
-use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use image::{DynamicImage, RgbaImage};
@@ -522,6 +522,7 @@ impl Render for EditProfile {
                 h_flex().justify_end().child(
                     Button::new("save-profile")
                         .primary()
+                        .large()
                         .label(if self.saving {
                             tr::profile::saving()
                         } else {
@@ -888,6 +889,7 @@ pub mod crop {
                     h_flex().justify_end().child(
                         Button::new("crop-use")
                             .primary()
+                            .large()
                             .label(tr::crop::r#use())
                             .disabled(!usable)
                             .on_click(

@@ -518,8 +518,8 @@ impl Render for PollCard {
             write_ins: store.my_write_ins(self.poll).iter().copied().collect(),
             removals: false,
         };
+        let choices = polls::choices(&poll, |writer| store.silenced(writer));
         drop(store);
-        let choices = polls::choices(&poll);
         reader.removals = choices
             .iter()
             .any(|choice| reader.may_remove(&poll, choice));
@@ -620,6 +620,7 @@ impl Render for PollCard {
                             Button::new("poll-close")
                                 .ghost()
                                 .xsmall()
+                                .px_1p5()
                                 .label(if self.closing {
                                     tr::poll::closing()
                                 } else {
@@ -852,7 +853,6 @@ impl Render for VotersDialog {
                 list.child(
                     Button::new("poll-voters-more")
                         .outline()
-                        .small()
                         .label(tr::show_more())
                         .on_click(cx.listener(|dialog, _, _, cx| dialog.read_more(cx))),
                 )

@@ -16,6 +16,7 @@ use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::handoff::{self, Passkeys};
 use crate::icons::Icon;
+use crate::layout::BesideLarge as _;
 use crate::manage::{failed, field_label, hint, labelled};
 use crate::root::AccountsHandle;
 use crate::settings_search::{Reveal, Setting, Surface, anchor};
@@ -779,6 +780,7 @@ impl SecurityPanel {
                             .child(
                                 Button::new("security-password-cancel")
                                     .outline()
+                                    .beside_large()
                                     .label(tr::security::cancel())
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.password = None;
@@ -788,6 +790,7 @@ impl SecurityPanel {
                             .child(
                                 Button::new("security-password-submit")
                                     .primary()
+                                    .large()
                                     .label(match (form.pending, has_password) {
                                         (true, true) => tr::security::changing_password(),
                                         (true, false) => tr::security::setting_password(),
@@ -901,6 +904,7 @@ impl SecurityPanel {
                             .child(
                                 Button::new("security-totp-cancel")
                                     .outline()
+                                    .beside_large()
                                     .label(tr::security::cancel())
                                     .on_click(cx.listener(|panel, _, _, cx| {
                                         panel.totp = None;
@@ -910,6 +914,7 @@ impl SecurityPanel {
                             .child(
                                 Button::new("security-totp-turn-on")
                                     .primary()
+                                    .large()
                                     .label(if setup.pending {
                                         tr::two_factor::verifying()
                                     } else {
@@ -969,6 +974,7 @@ impl SecurityPanel {
                     .child(
                         Button::new("security-passkey-add")
                             .primary()
+                            .large()
                             .icon(Icon::Key.sized(16.))
                             .label(if pending {
                                 passkeys.waiting()
@@ -1043,7 +1049,6 @@ impl SecurityPanel {
                 .child(
                     Button::new(SharedString::from(format!("security-passkey-rename-{id}")))
                         .outline()
-                        .small()
                         .icon(Icon::PencilSimple.sized(14.))
                         .accessibility_label(rename.clone())
                         .tooltip(rename)
@@ -1055,7 +1060,6 @@ impl SecurityPanel {
                     Button::new(SharedString::from(format!("security-passkey-remove-{id}")))
                         .outline()
                         .danger()
-                        .small()
                         .icon(Icon::Trash.sized(14.))
                         .accessibility_label(remove.clone())
                         .tooltip(remove)
@@ -1164,7 +1168,6 @@ impl SecurityPanel {
             Button::new(SharedString::from(format!("security-unlink-{id}")))
                 .outline()
                 .danger()
-                .small()
                 .icon(Icon::LinkBreak.sized(14.))
                 .accessibility_label(unlink.clone())
                 .tooltip(unlink)

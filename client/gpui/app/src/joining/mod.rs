@@ -24,7 +24,7 @@ use aspen_client_markup::links::{AspenLink, pasted_invite};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::v_flex;
-use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -145,6 +145,7 @@ impl Render for JoinForm {
             .child(
                 Button::new("join-continue")
                     .primary()
+                    .large()
                     .w_full()
                     .label(tr::r#continue())
                     .disabled(empty)
@@ -236,6 +237,7 @@ impl Render for CreateCommunity {
             .child(
                 Button::new("create-community-submit")
                     .primary()
+                    .large()
                     .w_full()
                     .label(if self.pending {
                         tr::creating()
@@ -447,6 +449,7 @@ pub fn empty_home(
             div().mt_2().child(
                 Button::new("empty-create-community")
                     .primary()
+                    .large()
                     .label(tr::create_community())
                     .on_click(move |_, window, cx| {
                         open_add_community(&sync, &navigate, None, AddStep::Create, window, cx)

@@ -12,7 +12,7 @@ use aspen_client_io::Io;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Sizable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::*;
 use std::io::Cursor;
 use std::rc::Rc;
@@ -167,7 +167,6 @@ pub fn invite_qr(
     let (io, saved, label_saved) = (io.clone(), drawing.clone(), label.clone());
     let download = Button::new(ElementId::NamedChild(Arc::new(id.clone()), "save".into()))
         .outline()
-        .small()
         .icon(Icon::DownloadSimple.sized(14.))
         .label(tr::qr::download())
         .named_menu(tr::qr::download(), move |menu, _, _| {

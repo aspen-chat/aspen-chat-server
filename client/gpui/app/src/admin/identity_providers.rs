@@ -9,6 +9,7 @@
 use super::parts::{choice_checkbox, field, read_failed, section, subheading};
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
+use crate::layout::BesideLarge as _;
 use crate::manage::{Send, failed, field_label, open_confirm_then};
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
@@ -361,7 +362,6 @@ impl IdentityProviders {
                 .child(
                     Button::new(SharedString::from(format!("{id}-replace-secret")))
                         .outline()
-                        .small()
                         .label(a::replace_secret())
                         .on_click(cx.listener(move |view, _, _, cx| {
                             if let Some(form) = view.form(editing) {
@@ -455,7 +455,6 @@ impl IdentityProviders {
                 h_flex().child(
                     Button::new(SharedString::from(format!("{id}-keep-secret")))
                         .outline()
-                        .small()
                         .label(a::keep_secret())
                         .on_click(cx.listener(|view, _, window, cx| {
                             if let Some(form) = &mut view.editing {
@@ -480,7 +479,7 @@ impl IdentityProviders {
                     .children(editing.then(|| {
                         Button::new(SharedString::from(format!("{id}-cancel")))
                             .outline()
-                            .small()
+                            .beside_large()
                             .label(tr::cancel())
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.editing = None;
@@ -490,7 +489,7 @@ impl IdentityProviders {
                     .child(
                         Button::new(SharedString::from(format!("{id}-submit")))
                             .primary()
-                            .small()
+                            .large()
                             .label(match (form.pending, editing) {
                                 (true, true) => a::saving(),
                                 (true, false) => a::adding(),
@@ -583,7 +582,6 @@ impl IdentityProviders {
                     .child(
                         Button::new(SharedString::from(format!("idp-{}-edit", id.0)))
                             .outline()
-                            .small()
                             .label(a::edit())
                             .accessibility_label(a::edit_label(&provider.name))
                             .on_click(cx.listener(move |view, _, window, cx| {
@@ -594,10 +592,9 @@ impl IdentityProviders {
                     .child(
                         Button::new(SharedString::from(format!("idp-{}-remove", id.0)))
                             .outline()
-                            .small()
                             .label(a::remove())
                             .accessibility_label(a::remove_label(&provider.name))
-                            .text_color(tokens.danger)
+                            .danger()
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 view.remove(&remove, window, cx)
                             })),
@@ -651,7 +648,6 @@ impl IdentityProviders {
                     .child(
                         Button::new(SharedString::from(format!("idp-{key}-copy")))
                             .outline()
-                            .small()
                             .label(if copied { a::copied() } else { a::copy() })
                             .accessibility_label(a::copy_label(&label))
                             .on_click(

@@ -7,7 +7,7 @@ use super::parts::{read_failed, section};
 use crate::edit_profile::within;
 use crate::failure::failure_text;
 use crate::icons::Icon;
-use crate::layout::IconButton as _;
+use crate::layout::{BesideLarge as _, IconButton as _};
 use crate::manage::{failed, hint, labelled};
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
@@ -321,8 +321,8 @@ impl ReportCategories {
                         .justify_end()
                         .child(
                             Button::new(SharedString::from(format!("category-cancel-{id}")))
-                                .ghost()
-                                .small()
+                                .outline()
+                                .beside_large()
                                 .label(tr::cancel())
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.editing = None;
@@ -332,7 +332,7 @@ impl ReportCategories {
                         .child(
                             Button::new(SharedString::from(format!("category-save-{id}")))
                                 .primary()
-                                .small()
+                                .large()
                                 .label(tr::reports::save())
                                 .on_click(cx.listener(|view, _, _, cx| view.save(cx))),
                         ),
@@ -384,7 +384,6 @@ impl ReportCategories {
                 .child(
                     Button::new(SharedString::from(format!("category-edit-{id}")))
                         .outline()
-                        .small()
                         .label(tr::reports::edit())
                         .accessibility_label(edit_label)
                         .on_click(
@@ -401,7 +400,6 @@ impl ReportCategories {
             };
             Button::new(SharedString::from(format!("category-hidden-{id}")))
                 .outline()
-                .small()
                 .label(label)
                 .accessibility_label(said)
                 .on_click(cx.listener(move |view, _, _, cx| view.set_hidden(id, !hidden, cx)))
@@ -506,7 +504,7 @@ impl Render for ReportCategories {
                 h_flex().child(
                     Button::new("category-add")
                         .primary()
-                        .small()
+                        .large()
                         .label(tr::reports::add())
                         .disabled(self.add_pending || self.adding.values(cx).0.is_empty())
                         .on_click(cx.listener(|view, _, window, cx| view.add(window, cx))),

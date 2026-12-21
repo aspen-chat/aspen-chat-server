@@ -148,6 +148,7 @@ pub fn panel(sync: &Sync, calls: &Entity<Calls>, titled: bool, cx: &App) -> Opti
         let calls = calls.clone();
         Button::new("files-offer")
             .outline()
+            .large()
             .icon(Icon::FileArrowUp.sized(16.))
             .label(tr::files::offer())
             .on_click(move |_, window, cx| open_offer(&calls, relay_mbps, window, cx))
@@ -343,6 +344,7 @@ fn small(id: String, label: String) -> Button {
     Button::new(ElementId::Name(id.into()))
         .outline()
         .xsmall()
+        .h(px(26.))
         .label(label)
 }
 
@@ -765,6 +767,7 @@ impl Render for OfferForm {
                     .child(
                         Button::new("offer-choose")
                             .outline()
+                            .large()
                             .label(if self.file.is_none() {
                                 tr::files::choose_file()
                             } else {
@@ -807,6 +810,7 @@ impl Render for OfferForm {
                 h_flex().justify_end().child(
                     Button::new("offer-send")
                         .primary()
+                        .large()
                         .label(tr::files::send())
                         .disabled(self.file.is_none() || self.how.is_none())
                         .on_click(cx.listener(|form, _, window, cx| form.offer(window, cx))),
@@ -997,6 +1001,7 @@ impl Render for ReceiveForm {
                 h_flex().justify_end().child(
                     Button::new("receive-accept")
                         .primary()
+                        .large()
                         .label(tr::files::receive())
                         .disabled(self.mode.is_none())
                         .on_click(cx.listener(|form, _, window, cx| form.receive(window, cx))),

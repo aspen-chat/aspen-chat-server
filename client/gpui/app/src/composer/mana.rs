@@ -22,8 +22,8 @@ use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::{ChannelId, CommunityId};
 use gpui_kit::base::LogicalStyledExt as _;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
@@ -273,8 +273,7 @@ impl Render for TopSenders {
                         may_ban.then(|| {
                             Button::new(("top-sender-ban", at))
                                 .outline()
-                                .xsmall()
-                                .text_color(theme.danger)
+                                .danger()
                                 .label(tr::members::ban())
                                 .accessibility_label(tr::members::ban_heading(&name))
                                 .on_click(move |_, window, cx| {

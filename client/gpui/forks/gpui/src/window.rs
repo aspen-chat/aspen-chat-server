@@ -1763,6 +1763,8 @@ pub struct Window {
     element_scale: ElementScale,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+    /// Aspen fork: what [`Window::reveal_as_drawn`] asked of the frame being painted, and where.
+    pub(crate) reveals: Vec<(DispatchNodeId, crate::RevealFocus)>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
     /// input session can restart the IME connection).
@@ -1848,6 +1850,8 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     debug_frame_overlay: crate::debug_overlay::DebugFrameOverlay,
     pub(crate) a11y: A11y,
+    /// Aspen fork: what assistive technology has asked for that no task has come to yet.
+    a11y_requests: Option<async_channel::Receiver<accesskit::ActionRequest>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2315,6 +2319,7 @@ impl Window {
         // (`accesskit_dom`); 0.3.0 leaves a browser's window without one. The channels are
         // unbounded, so `try_send` fails only once the window has gone, as `send_blocking` would,
         // which a browser's thread cannot call.
+        let mut a11y_requests = None; // Aspen fork
         if !accessibility_force_disabled {
             let mut initial_root_node = accesskit::Node::new(accesskit::Role::Window);
             if let Some(title) = &initial_window_title {
@@ -2330,6 +2335,7 @@ impl Window {
             let (deactivation_sender, deactivation_receiver) = async_channel::unbounded::<()>();
             let (action_sender, action_receiver) =
                 async_channel::unbounded::<accesskit::ActionRequest>();
+            a11y_requests = Some(action_receiver.clone()); // Aspen fork
 
             platform_window.a11y_init(crate::A11yCallbacks {
                 activation: {
@@ -3060,6 +3066,7 @@ impl Window {
             element_opacity: 1.0,
             element_scale: ElementScale::NONE,
             requested_autoscroll: None,
+            reveals: Vec::new(), // Aspen fork
             last_text_input_configuration: None,
             focused_text_input: None,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -3132,6 +3139,7 @@ impl Window {
                 accessibility_force_disabled,
                 initial_window_title,
             ),
+            a11y_requests,
         })
     }
 
@@ -3373,6 +3381,24 @@ impl Window {
         ancestors.iter().rev().find_map(|id| {
             self.rendered_frame.dispatch_tree.focusable_node_id(*id)?;
             FocusHandle::for_id(*id, &cx.focus_handles)
+        })
+    }
+
+    /// Aspen fork: while focus-lost listeners are being dispatched, whether what was focused before
+    /// is `handle`, or was within it.
+    pub fn focus_lost_from(&self, handle: &FocusHandle) -> bool {
+        self.focus_lost_path.contains(&handle.id)
+    }
+
+    /// Aspen fork: while focus-lost listeners are being dispatched, whether focus was lost because
+    /// what had it is no longer drawn, rather than given up ([`Window::blur`]) by something still
+    /// drawn.
+    pub fn focus_lost_with_its_element(&self) -> bool {
+        self.focus_lost_path.last().is_some_and(|leaf| {
+            self.rendered_frame
+                .dispatch_tree
+                .focusable_node_id(*leaf)
+                .is_none()
         })
     }
 
@@ -4942,6 +4968,7 @@ impl Window {
         if self.focus != focus_before_listeners {
             self.refresh();
         }
+        self.reveal_drawn(cx); // Aspen fork
         self.needs_present.set(true);
 
         #[cfg(feature = "profiler")]
@@ -7435,6 +7462,18 @@ impl Window {
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
+        // Aspen fork: a key goes to what assistive technology moved focus to before it was pressed.
+        // Requests wait for a task's turn, which keys do not, so on a busy thread one would
+        // otherwise go to what had the focus until then, or to nothing.
+        if matches!(event, PlatformInput::KeyDown(_)) {
+            while let Some(request) = self
+                .a11y_requests
+                .as_ref()
+                .and_then(|requests| requests.try_recv().ok())
+            {
+                self.handle_a11y_action(request, cx);
+            }
+        }
         let update_count_before = self.invalidator.update_count();
         // Track input modality for focus-visible styling and hover suppression.
         // Hover is suppressed during keyboard modality so that keyboard navigation
@@ -8580,7 +8619,7 @@ impl Window {
             .unwrap_or_else(|| self.rendered_frame.dispatch_tree.root_node_id())
     }
 
-    fn dispatch_action_on_node(
+    pub(crate) fn dispatch_action_on_node(
         &mut self,
         node_id: DispatchNodeId,
         action: &dyn Action,
@@ -9253,6 +9292,7 @@ impl Window {
                     && let Some(handle) = FocusHandle::for_id(focus_id, &cx.focus_handles)
                 {
                     self.focus(&handle, cx);
+                    handle.reveal(self, cx); // Aspen fork: as a browser does
                 }
             }
             accesskit::Action::Blur => {

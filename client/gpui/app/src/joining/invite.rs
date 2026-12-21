@@ -15,7 +15,7 @@ use aspen_client_core::route::Destination;
 use aspen_client_core::sync::{InviteLookup, Sync};
 use aspen_wire::CommunityId;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, v_flex};
 use gpui_kit::*;
 
 enum Lookup {
@@ -232,6 +232,7 @@ impl InviteScreen {
             shown.push(
                 Button::new("invite-open")
                     .primary()
+                    .large()
                     .w_full()
                     .label(tr::open_community())
                     .on_click(cx.listener(move |screen, _, window, cx| {
@@ -243,6 +244,7 @@ impl InviteScreen {
             shown.push(
                 Button::new("invite-join")
                     .primary()
+                    .large()
                     .w_full()
                     .label(if self.joining {
                         tr::joining()

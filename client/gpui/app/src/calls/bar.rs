@@ -13,7 +13,7 @@ use super::live::{
     self, Calls, CameraFailure, ShareFailure, ShareOffer, Sharing, Unsent, UnsentSource,
 };
 use crate::icons::Icon;
-use crate::layout::{IconButton as _, in_grid, touch_only};
+use crate::layout::{IconButton as _, in_grid, toned, touch_only};
 #[cfg(native_media)]
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
@@ -270,11 +270,19 @@ pub(crate) fn share_button(calls: &Entity<Calls>, cx: &App) -> Option<AnyElement
     if !connected || !state.grants.share_screen {
         return None;
     }
-    let button = Button::new("voice-share").icon(Icon::Screencast.sized(18.));
+    let tokens = cx.tokens();
+    let button = Button::new("voice-share")
+        .small()
+        .icon(Icon::Screencast.sized(18.));
     share_control(button, calls, held, |button, label, sharing| {
         match sharing {
-            Sharing::No | Sharing::Choosing => button.ghost(),
-            Sharing::Shared => button.danger(),
+            Sharing::No | Sharing::Choosing => button.ghost().text_color(tokens.ink_muted),
+            Sharing::Shared => button.custom(toned(
+                tokens.danger,
+                tokens.danger_soft,
+                Hsla::from(tokens.danger_soft).opacity(0.8),
+                cx,
+            )),
         }
         .label(label)
     })

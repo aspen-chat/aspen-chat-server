@@ -14,7 +14,7 @@
 //! The download reads Cisco's release for this machine ([`openh264::RELEASE`]), unpacks it, and
 //! keeps it only once its SHA-256 is one of Cisco's releases and it makes a decoder
 //! ([`openh264::unpack`]). Its progress, success, and failure show wherever the entry is drawn, and
-//! a failure offers trying again.
+//! a failure offers trying again, scrolled into view where some of the entry is ([`refusal`]).
 
 use crate::dialogs::{self, Enter};
 use crate::manage::{failed, hint};
@@ -32,6 +32,7 @@ use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -353,7 +354,7 @@ impl Entry {
 }
 
 impl RenderOnce for Entry {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let h264 = cx.global::<H264>();
         let size = h264.setup.release.as_ref().map(|(_, bytes)| *bytes);
         let (found, fetching, unremoved) = (
@@ -361,8 +362,23 @@ impl RenderOnce for Entry {
             h264.fetching.clone(),
             h264.unremoved.clone(),
         );
+        let failure = match &fetching {
+            Fetching::Failed(failure) => Some(failure.said()),
+            Fetching::Idle | Fetching::Done | Fetching::Running { .. } => None,
+        };
+        let refused = failure.clone().or_else(|| unremoved.clone());
+        let known = window.use_keyed_state("openh264-refused", cx, |_, _| refused.clone());
+        let arrived = known.update(cx, |known, _| {
+            let arrived = refused.is_some() && *known != refused;
+            *known = refused;
+            arrived
+        });
         let notice = || hint(CISCO_NOTICE, cx);
-        let body = v_flex().gap_2();
+        let shown = Rc::new(Cell::new(None));
+        let body = v_flex()
+            .relative()
+            .gap_2()
+            .when(arrived, |body| body.child(reveals(shown.clone())));
         match (&found, &fetching) {
             (Some(_), Fetching::Done) if self.place == Place::Question => {
                 body.child(status("openh264-done", tr::openh264::done(), cx))
@@ -394,7 +410,10 @@ impl RenderOnce for Entry {
                             ),
                         )
                         .child(hint(tr::openh264::remove_hint(), cx))
-                        .children(failed("openh264-unremoved", unremoved, cx)),
+                        .children(
+                            failed("openh264-unremoved", unremoved, cx)
+                                .map(|why| refusal(shown).child(why)),
+                        ),
                 }
             }
             (None, Fetching::Running { received, total }) => {
@@ -412,10 +431,6 @@ impl RenderOnce for Entry {
                 .child(notice())
             }
             (None, Fetching::Idle | Fetching::Done | Fetching::Failed(_)) => {
-                let failure = match &fetching {
-                    Fetching::Failed(failure) => Some(failure.said()),
-                    Fetching::Idle | Fetching::Done | Fetching::Running { .. } => None,
-                };
                 let again = failure.is_some();
                 let size = figures::size(size.unwrap_or_default());
                 body.child(div().text_sm().child(match self.place {
@@ -426,24 +441,55 @@ impl RenderOnce for Entry {
                     body.child(hint(tr::openh264::without_it(), cx))
                 })
                 .child(notice())
-                .children(failed("openh264-failed", failure, cx))
                 .child(
-                    h_flex()
-                        .when(self.place == Place::Question, |row| row.justify_end())
+                    refusal(shown)
+                        .children(failed("openh264-failed", failure, cx))
                         .child(
-                            Button::new("openh264-accept")
-                                .primary()
-                                .label(if again {
-                                    tr::openh264::try_again()
-                                } else {
-                                    tr::openh264::accept()
-                                })
-                                .on_click(|_, _, cx| accept(cx)),
+                            h_flex()
+                                .when(self.place == Place::Question, |row| row.justify_end())
+                                .child(
+                                    Button::new("openh264-accept")
+                                        .primary()
+                                        .label(if again {
+                                            tr::openh264::try_again()
+                                        } else {
+                                            tr::openh264::accept()
+                                        })
+                                        .on_click(|_, _, cx| accept(cx)),
+                                ),
                         ),
                 )
             }
         }
     }
+}
+
+/// Where why something was refused stands, with what to do about it, which leaves its bounds in
+/// `shown` for [`reveals`].
+fn refusal(shown: Rc<Cell<Option<Bounds<Pixels>>>>) -> Div {
+    v_flex().relative().gap_2().child(
+        canvas(move |bounds, _, _| shown.set(Some(bounds)), |_, _, _, _| {})
+            .absolute()
+            .size_full(),
+    )
+}
+
+/// Laid over the entry in the frame a refusal arrives in, brings the [`refusal`] into view: it
+/// takes room the entry did not have and no focus, so it may land below the fold of what scrolls
+/// around it. A reader who has scrolled the entry away is left where they are.
+fn reveals(shown: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |entry, _, window, _| {
+            if window.content_mask().bounds.intersects(&entry)
+                && let Some(refusal) = shown.get()
+            {
+                window.reveal_as_drawn(refusal);
+            }
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 /// A line that says how H.264 stands (the library playing it, or the download), which assistive

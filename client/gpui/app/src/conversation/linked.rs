@@ -1,12 +1,14 @@
 //! The messages a message links to, each drawn beneath it for reference (`LinkedMessages`,
 //! `EmbeddedMessage.tsx`): who wrote it and when, with the way to it, then its text, files, and
-//! link cards, and nothing to act on; one deleted, or not the reader's to see, says so instead.
+//! link cards, and nothing to act on; one deleted, or not the reader's to see, says so instead,
+//! and one by someone the reader blocked shows none of what it says.
 //! What a link finds comes with the history the message was read in, and for a message that
 //! arrived or was edited since, from a read of its links (`Sync::ensure_links`).
 
 use super::Conversation;
 use crate::attachments::{self, MediaDrawing, MessageMenu, OnMedia};
 use crate::avatar::{AvatarSize, avatar};
+use crate::blocking::hidden_message;
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing};
 use crate::markdown::{self, Drawing};
@@ -138,6 +140,9 @@ impl Conversation {
             )
             .children(badge.map(|badge| badge_mark(badge, cx)))
             .child(jump);
+        if store.silenced(linked.author) {
+            return frame(inner().child(head).child(hidden_message(cx)), cx).into_any_element();
+        }
         let drawing = Drawing {
             message: id,
             store,

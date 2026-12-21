@@ -6,8 +6,8 @@
 use super::library::{self, Chosen, LibraryError, Refusal, Refused};
 use super::{FontRole, font_for};
 use crate::icons::Icon;
-use crate::manage::drawn_hint;
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::manage::{drawn_hint, labelled_setting};
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::settings::column;
 use crate::spoken::said;
 use crate::theme::ActiveTokens as _;
@@ -18,7 +18,7 @@ use aspen_client_core::net::Storage;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -172,46 +172,29 @@ impl FontsSection {
             FontRole::Text => "settings-font-text",
             FontRole::Code => "settings-font-code",
         };
-        v_flex()
-            .gap_1()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(label.clone()),
-            )
-            .child(
-                h_flex().flex_row_dir(cx).child(
-                    Button::new(id)
-                        .outline()
-                        .child(div().font(shown_font).child(shown.clone()))
-                        .icon(Icon::CaretDown.sized(14.))
-                        .accessibility_label(format!("{label}, {shown}"))
-                        .named_menu(label, move |menu, _, _| {
-                            options.iter().fold(menu, |menu, (family, name, font)| {
-                                let (view, family) = (view.clone(), family.clone());
-                                let (drawn, font) = (name.clone(), font.clone());
-                                menu.item(
-                                    PopupMenuItem::element(move |_, _| {
-                                        div().font(font.clone()).child(drawn.clone())
-                                    })
-                                    .accessibility_label(name.clone())
-                                    .checked(family == chosen)
-                                    .on_click(
-                                        move |_, _, cx| {
-                                            let _ = view.update(
-                                                cx,
-                                                |section: &mut FontsSection, cx| {
-                                                    section.choose(role, family.clone(), cx)
-                                                },
-                                            );
-                                        },
-                                    ),
-                                )
+        labelled_setting(
+            label.clone().into(),
+            dropdown(id, label.clone(), shown)
+                .font(shown_font)
+                .named_menu(label, move |menu, _, _| {
+                    options.iter().fold(menu, |menu, (family, name, font)| {
+                        let (view, family) = (view.clone(), family.clone());
+                        let (drawn, font) = (name.clone(), font.clone());
+                        menu.item(
+                            PopupMenuItem::element(move |_, _| {
+                                div().font(font.clone()).child(drawn.clone())
                             })
-                        }),
-                ),
-            )
+                            .accessibility_label(name.clone())
+                            .checked(family == chosen)
+                            .on_click(move |_, _, cx| {
+                                let _ = view.update(cx, |section: &mut FontsSection, cx| {
+                                    section.choose(role, family.clone(), cx)
+                                });
+                            }),
+                        )
+                    })
+                }),
+        )
     }
 
     /// The library's families, each in itself with how many files it holds and a way to remove
@@ -267,7 +250,6 @@ impl FontsSection {
                         .child(
                             Button::new(("settings-font-remove", at))
                                 .outline()
-                                .small()
                                 .label(tr::fonts::remove())
                                 .accessibility_label(tr::fonts::remove_family(&family.name))
                                 .on_click(move |_, _, cx| {

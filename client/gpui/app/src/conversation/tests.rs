@@ -11,6 +11,7 @@ use crate::threads::ThreadPanel;
 use aspen_client_core::composer::drafts::Drafts;
 use aspen_client_core::deployments::{Deployments, DeploymentsOptions};
 use aspen_client_core::i18n::tr;
+use aspen_client_core::identity::identity_of;
 use aspen_client_core::net::stream::{Connector, Incoming};
 use aspen_client_core::net::{
     Client, ClientOptions, Enough, MediaRead, MediaReader, MemoryDeviceCredentialStore,
@@ -611,6 +612,151 @@ fn a_row_is_named_by_all_its_message_says(cx: &mut TestAppContext) {
         names(&open, cx)[2],
         format!("{NAMED}{at}").replace("hidden spoiler", SECRET)
     );
+}
+
+const RUDE: &str = "11111111-1111-7111-8111-000000000002";
+const ELSEWHERE: &str = "eeeeeeee-eeee-7eee-8eee-000000000004";
+const ECHOED: &str = "eeeeeeee-eeee-7eee-8eee-000000000005";
+
+/// `deployment`, its channel holding a message by [`RUDE`] and an echo of their reply in a thread,
+/// then [`TOLD`], which answers that message and links to another of theirs with a covered picture.
+fn told_of_another(request: &Request) -> Response {
+    if path(request) != format!("/api/v1/channels/{CHANNEL}/messages") {
+        return deployment(request);
+    }
+    let by_them = |id: &str, channel: &str, content: &str| {
+        let mut message = message(id, channel, content, None);
+        message["author"] = RUDE.into();
+        message
+    };
+    let mut echo = by_them(REPLY, CHANNEL, "");
+    echo["kind"] = "threadEcho".into();
+    echo["echoOf"] = ECHOED.into();
+    let mut linked = by_them(ELSEWHERE, THREAD, "A rude link with ||a secret||");
+    linked["attachments"] = json!([PICTURE]);
+    let mut told = message(TOLD, CHANNEL, "Did you see this?", None);
+    told["replyTo"] = STARTER.into();
+    told["linkedMessages"] = json!([ELSEWHERE]);
+    let picture = record_json(
+        "attachment",
+        json!({
+            "id": PICTURE, "fileName": "img.png", "mimeType": "image/png", "spoiler": true,
+            "downloadUrl": "https://files.invalid/img.png", "inline": true,
+            "description": "A rude picture",
+        }),
+    );
+    json(
+        200,
+        json!({
+            "data": [by_them(STARTER, CHANNEL, "A rude remark"), echo, told],
+            "included": {
+                "users": [record_json("user", json!({ "id": RUDE, "name": "rude" }))],
+                "attachments": [picture],
+                "messages": [by_them(ECHOED, THREAD, "A rude reply"), linked],
+                "linkedMessages": [
+                    { "community": COMMUNITY, "id": ELSEWHERE, "state": "available" },
+                ],
+            },
+            "moreBefore": false, "moreAfter": false,
+        }),
+    )
+}
+
+/// `told_of_another`, the reader having blocked [`RUDE`].
+fn told_of_someone_blocked(request: &Request) -> Response {
+    if path(request) == "/api/v1/users/@me/blocks" {
+        let block = json!({ "user": RUDE, "createdAt": SERVER_TIME });
+        return json(
+            200,
+            json!({ "data": [block], "included": {}, "nextCursor": null }),
+        );
+    }
+    told_of_another(request)
+}
+
+/// The names of the rows drawn, and all the tree says beside them.
+fn rows_and_rest(open: &Open, cx: &mut TestAppContext) -> (Vec<String>, String) {
+    let heard = open.heard(cx);
+    let (rows, rest): (Vec<_>, Vec<_>) = heard.iter().partition(|aria| aria["role"] == "Article");
+    (
+        rows.iter()
+            .map(|aria| aria["label"].as_str().unwrap_or_default().to_owned())
+            .collect(),
+        rest.iter().map(|aria| aria.to_string()).collect(),
+    )
+}
+
+/// What [`told_of_another`]'s channel shows of [`RUDE`]'s messages while nobody is blocked.
+fn shows_their_words(open: &Open, cx: &mut TestAppContext) {
+    let (names, drawn) = rows_and_rest(open, cx);
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(names[0].starts_with("rude, A rude remark, "), "{names:?}");
+    assert!(names[1].contains("A rude reply"), "{names:?}");
+    assert!(
+        names[2].starts_with(
+            "me, Replying to rude, Did you see this? Quoting rude: A rude link with hidden \
+             spoiler, Image hidden as a spoiler, "
+        ),
+        "{names:?}"
+    );
+    for shown in ["A rude link with", "A rude remark"] {
+        assert!(drawn.contains(shown), "{shown:?} is not drawn: {drawn}");
+    }
+}
+
+/// What it shows once they are: their own messages fold into a run, and the message answering and
+/// linking to theirs says who wrote those and none of their words, drawn or named.
+fn shows_none_of_their_words(open: &Open, cx: &mut TestAppContext) {
+    let (names, drawn) = rows_and_rest(open, cx);
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(names[0], "2 blocked messages");
+    assert!(
+        names[1].starts_with(
+            "me, Replying to rude, Did you see this? Quoting rude: 1 blocked message, "
+        ),
+        "{names:?}"
+    );
+    assert!(
+        drawn.contains("Replying to rude 1 blocked message"),
+        "the reply's line says it is blocked: {drawn}"
+    );
+    let all = format!("{}{drawn}", names.concat());
+    for unsaid in ["A rude", "a secret"] {
+        assert!(!all.contains(unsaid), "{unsaid:?} is said: {all}");
+    }
+}
+
+fn open_told_of_another(deployment: fn(&Request) -> Response, cx: &mut TestAppContext) -> Open {
+    let io = Io::new().unwrap();
+    cx.update(|cx| Media::install_reading(&io, Rc::new(Files), cx));
+    let open = open_on(deployment, None, false, cx);
+    VisualTestContext::from_window(open.window, cx).simulate_accessibility_activation();
+    assert!(open.draws(TOLD, cx), "the channel never loaded");
+    open
+}
+
+#[gpui_kit::test]
+fn the_words_of_someone_blocked_are_hidden_wherever_a_row_quotes_them(cx: &mut TestAppContext) {
+    let open = open_told_of_another(told_of_someone_blocked, cx);
+    shows_none_of_their_words(&open, cx);
+}
+
+/// A block made on another deployment the account uses hides them as one made here does, in a
+/// channel already open, and lifting it shows them again.
+#[gpui_kit::test]
+fn a_block_made_elsewhere_hides_their_words_while_the_channel_is_open(cx: &mut TestAppContext) {
+    let open = open_told_of_another(told_of_another, cx);
+    shows_their_words(&open, cx);
+    let domain = "chat.example.org";
+    let them = identity_of(id(RUDE), None, None, domain, None);
+    open.sync
+        .set_blocked_identities(domain, None, HashSet::from([them]));
+    open.settle(cx);
+    shows_none_of_their_words(&open, cx);
+    open.sync
+        .set_blocked_identities(domain, None, HashSet::new());
+    open.settle(cx);
+    shows_their_words(&open, cx);
 }
 
 #[gpui_kit::test]

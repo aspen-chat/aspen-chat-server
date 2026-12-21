@@ -75,6 +75,10 @@ impl MessageEditor {
         }))
     }
 
+    pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        self.field.holds_focus(window, cx)
+    }
+
     /// Saves the text, closing the editor once the deployment has it; text unchanged closes it
     /// at once, and text emptied or over the limit saves nothing, since a message is deleted,
     /// not emptied, and the deployment refuses one too long.

@@ -111,7 +111,6 @@ pub fn card(
                     let pressed = button.id.clone();
                     let on_press = on_press.clone();
                     Button::new(SharedString::from(format!("card-{id}-{}", button.id)))
-                        .small()
                         .map(|drawn| match button.style {
                             ButtonStyle::Primary => drawn.primary(),
                             ButtonStyle::Danger => drawn.danger(),

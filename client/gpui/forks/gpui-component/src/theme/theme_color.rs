@@ -175,6 +175,8 @@ pub struct ThemeColor {
     pub info_hover: Hsla,
     /// Border color for inputs such as Input, Select, etc.
     pub input: Hsla,
+    /// Aspen fork: what an input is drawn on ([`crate::Theme::input_background`]).
+    pub input_background: Hsla,
     /// Link text color.
     pub link: Hsla,
     /// Active link text color.
@@ -468,6 +470,7 @@ define_theme_tokens! {
     info_foreground,
     info_hover,
     input,
+    input_background,
     link,
     link_active,
     link_hover,

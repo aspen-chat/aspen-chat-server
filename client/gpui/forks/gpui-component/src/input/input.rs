@@ -1022,6 +1022,7 @@ impl RenderOnce for Input {
                 this.text_base()
                     .when(!is_multi_line, |this| this.h(rems(2.625)))
             })
+            // Aspen fork: after the text size, which sets a line height of its own.
             .line_height(LINE_HEIGHT)
             .items_center()
             .when(presentation.is_multi_line(), |this| {

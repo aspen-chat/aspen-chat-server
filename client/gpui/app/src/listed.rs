@@ -10,6 +10,7 @@
 
 use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::avatar::{AvatarSize, avatar};
+use crate::blocking::hidden_message;
 use crate::embed::{self, BrowserView};
 use crate::gallery::Gallery;
 use crate::heard::{Teller, joined};
@@ -622,11 +623,7 @@ pub fn row(
         None => tr::loading(),
     };
     let body = match listed.message {
-        _ if blocked => div()
-            .italic()
-            .text_color(tokens.ink_faint)
-            .child(tr::blocking::blocked_messages(1))
-            .into_any_element(),
+        _ if blocked => hidden_message(cx).into_any_element(),
         Some(message) => bodies
             .read(cx)
             .body(message, listed.community, listed.column, &store, cx),
@@ -735,7 +732,12 @@ pub fn row(
     let Some(message) = listed.message else {
         return frame.into_any_element();
     };
-    let text: SharedString = message.content.clone().into();
+    // Nothing to copy of what is hidden.
+    let text: SharedString = if blocked {
+        SharedString::default()
+    } else {
+        message.content.clone().into()
+    };
     let link: SharedString = message_url(
         sync.client().base_url(),
         listed

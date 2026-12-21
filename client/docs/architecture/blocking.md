@@ -39,6 +39,9 @@ messages never move `lastMessage`.
 - A linked message inside a run opens the run.
 - A thread's starter collapses the same way.
 - A pin by someone blocked is not quoted.
+- A linked message, a reply's line, and a search result show their words all the same. The GPUI
+  client hides them there too ([gpui-client.md](gpui-client.md), A blocked person's words are hidden
+  everywhere).
 
 ## DMs
 

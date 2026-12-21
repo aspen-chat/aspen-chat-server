@@ -518,9 +518,10 @@ impl RecordStore {
         true
     }
 
-    /// Topic `Silenced`: whether the user is silenced and hidden in calls here, which a block
-    /// made here or on any other deployment the caller uses does (`set_blocked_identities`).
-    /// Only a block made here does anything more.
+    /// Topic `Silenced`: whether the caller blocked the user, here or on any other deployment they
+    /// use (`set_blocked_identities`): silenced and hidden in calls, and their words hidden
+    /// wherever a message of theirs is shown, spoken, or quoted. Only a block made here changes
+    /// what the server counts and whether the two may write to each other ([`Self::blocked`]).
     pub fn silenced(&self, user: UserId) -> bool {
         self.blocked.contains(&user) || self.blocked_elsewhere(user)
     }

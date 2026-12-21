@@ -74,6 +74,12 @@ impl PopoverState {
         self.open
     }
 
+    /// Aspen fork: what had focus as the popover opened, which closing gives it back to.
+    #[doc(hidden)]
+    pub fn previous_focus(&self) -> Option<FocusHandle> {
+        self.previous_focus_handle.clone()
+    }
+
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open {
             self.toggle_open(window, cx);

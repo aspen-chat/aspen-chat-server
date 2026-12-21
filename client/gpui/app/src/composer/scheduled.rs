@@ -395,7 +395,6 @@ impl ScheduledList {
         let button = |what: &str, label: String| {
             Button::new(key(what))
                 .outline()
-                .small()
                 .label(label)
                 .disabled(pending)
         };

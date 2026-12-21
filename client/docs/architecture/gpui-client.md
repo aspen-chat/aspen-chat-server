@@ -604,58 +604,86 @@ and holds the view by the row at its top and an offset into it. It does what the
   `ShownSet`): its window, and the messages its rows draw from outside it, what a reply answers and
   the reply an echo repeats; a thread's panel holds its starter. The store's trims spare them while
   they are drawn.
-- **Keyboard and assistive technology.** Of the rows themselves, one is a stop of the Tab key: the
-  row focus is in, else the row it last went into while that is on screen, else the newest on
-  screen, settled once each frame is laid out. The controls inside rows are stops of their own, as
-  in the TypeScript client, and a row the keyboard moves focus into is brought into view. On a row
-  itself Up and Down move to the row before and after, and Home and End to the first and last the
-  window holds; the last brought into view leaves the list at its end, following what arrives, as
-  scrolling there does (the gpui fork's `ListState::scroll_to_reveal_item`). Focus anywhere in a row
+- **Keyboard and assistive technology.** The list is one stop of the Tab key: the row focus is in,
+  else the row it last went into, else the newest on screen, settled once each frame is laid out and
+  drawn wherever it is (the gpui fork's `ListState::keep_drawn`), so Tab comes back to it though the
+  reader has scrolled away. Whatever is in a row (its author, links, mentions, spoilers, files,
+  players, poll, card, reactions, actions) is a stop only while focus is in that row (the fork's
+  `tab_stops_while_focused`): Tab from a row goes through what is in it, its actions last, and past
+  the last of them out of the list. In the TypeScript client those of every row drawn are stops
+  always, which puts a dozen of them between the message box and the newest message, and those of
+  every other row drawn between it and whatever is before the list; whoever hears the app by a
+  screen reader hears each. A thread's starter is a row as they are, and a stop of its own at the
+  head of the panel. Up and Down move to the row before and after, from a control in a row too,
+  unless the control does something of its own with them, and on a row itself Home and End go to the
+  first and last the window holds; the last brought into view leaves the list at its end, following
+  what arrives, as scrolling there does (the fork's `ListState::scroll_to_reveal_item`). A row the
+  keyboard moves focus into is brought into view. Focus is never left on what is gone
+  (`Conversation::focus_lost`): from a control that goes from its row, as a spoiler does once
+  revealed, it goes to the row, and from a row that leaves, as its message is deleted, to the row
+  after it, or before the last; where the pointer was used last it goes to the message box instead,
+  so no row shows as focused for it. Closing the editor of a message opened by the keyboard gives
+  focus to its row, and of one opened by the pointer to the message box. Focus anywhere in a row
   shows its actions as the pointer does, and Shift+F10 or the Menu key opens its menu. A row whose
-  actions are not drawn holds an unseen button, "Show message actions", a Tab stop that hands focus
-  to the first of them, or to the last when Shift+Tab reached it, as `ActionsStandIn` does, so Tab
-  and Shift+Tab pass through a row's actions as though they were always drawn, and a screen reader
-  moving through the messages without moving focus finds them in every row. The actions' focus
-  handles are the conversation's (`message_actions::ActionsFocus`), kept while the bar is put away,
-  so focus can be handed to a button before it is drawn, and a dialog one of them opened gives focus
-  back to it on closing, the bar drawn again for it; a press gives a gpui-kit button no focus, so
-  Add reaction and View reactions take it as they are pressed. A message being edited offers none,
-  and a system notice, a row like the rest, has neither actions nor menu. Each row is an article
-  named by the whole message, since a row focus is on is said by its name alone (`heard::Heard`,
-  made from the records by `heard::Teller`): who wrote it, whether or not the row shows them; whom
-  it answers; its words (`markdown::words`: without marks, a custom emoji by name, a tag and a link
-  within Aspen as they are shown, and a hidden spoiler as "hidden spoiler", never its words); what
-  it carries (files with their descriptions, a poll, a card, reactions), that it tags the reader, is
-  edited, pinned, or has replies; and last when it was sent. A notice, a call, and a closed blocked
-  run are named by all they say. The name follows what the message says (`conversation::hearing`),
-  but for the row focus is in, whose name keeps still while the message says the same, reactions and
-  the marks after its words left to be heard when the row is next come to: Orca reads a focused name
-  again, whole, each time it changes. Every message the window holds is told to assistive
-  technology, drawn or not: a message out of view is an article of the same name with its text
-  within it, made from the store as the tree is written (`Conversation::unseen_row`, the gpui fork's
-  `List::unseen_items`) and laid out as nothing, with no height, along the edge of the list it lies
-  past. A channel opening or a page landing tells of them over the frames that follow, the nearest
-  to what is on screen first, so a full window takes about a dozen; one told of stays told of.
-  Focusing one, or asking for it to be scrolled to, brings its row into view as a row key does
-  (`Conversation::reach_row`), and it is drawn from then on; a closed blocked run is told as the one
-  line it draws. On a computer, the time a grouped message does not show appears while the pointer
-  is over the row or focus is in it, after what the message ends with (`MessageItem`'s `trailing`),
-  and keeps its room unseen the rest of the time (`markdown::GroupTime`'s `visible`), so showing it
-  moves nothing: after the last word of its text, faint and held together by no-break spaces, as the
-  edited mark is (`markdown::AfterMark::Time`), drawn in no colour and offering no tooltip while
-  unseen, and not read out either way; or after the saved mark beside the poll, plugin card, files,
-  or last link card that ends it, level with the block's top, or under the block where the line has
-  no room, drawn `invisible` while unseen; or beside the code block or table that ends it, level
-  with its foot, or under the block (see How a message's text is drawn). Where it would reach under
-  the actions it is drawn just below them, measured from where the actions were last drawn
-  (`message_end::Trail`, `trailingDrop`), a move of where it is drawn (`relative` and `top`) that
-  changes no layout. The rows driver holds this: hovering a grouped poll, its time beside the card
-  under the actions and then under the card, moves neither its row nor the row above, and its time
-  beside a short code block and a short table and under a long code block. A concealed spoiler is a
-  button over its words (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a click reveals,
-  and its words are not read out until then. The list is a scroll view with a scroll bar; Page Up
-  and Page Down, and assistive technology's scrolling, move it a screen at a time.
-- **Runs of messages by people the reader blocked here** (`core::blocked_runs`, which
+  actions are not drawn holds an unseen button, "Show message actions", which pressed or given focus
+  hands it to the first of them (`ActionsStandIn`), so a screen reader moving through the messages
+  without moving focus finds them in every row. The rows of pins, search results, saved messages,
+  and activity are others (`listed::row`), whose link to the message and actions are stops always.
+  The actions' focus handles are the conversation's (`message_actions::ActionsFocus`), kept while
+  the bar is put away, so focus can be handed to a button before it is drawn, and a dialog one of
+  them opened gives focus back to it on closing, the bar drawn again for it; a press gives a
+  gpui-kit button no focus, so Add reaction and View reactions take it as they are pressed. A
+  message being edited offers none, and a system notice, a row like the rest, has neither actions
+  nor menu. Each row is an article named by the whole message, since a row focus is on is said by
+  its name alone (`heard::Heard`, made from the records by `heard::Teller`): who wrote it, whether
+  or not the row shows them; whom it answers; its words (`markdown::words`: without marks, a custom
+  emoji by name, a tag and a link within Aspen as they are shown, and a hidden spoiler as "hidden
+  spoiler", never its words); what it carries (files with their descriptions, a poll, a card,
+  reactions), that it tags the reader, is edited, pinned, or has replies; and last when it was sent.
+  A notice, a call, and a closed blocked run are named by all they say. The name follows what the
+  message says (`conversation::hearing`), but for the row focus is in, whose name keeps still while
+  the message says the same, reactions and the marks after its words left to be heard when the row
+  is next come to: Orca reads a focused name again, whole, each time it changes. Every message the
+  window holds is told to assistive technology, drawn or not: a message out of view is an article of
+  the same name with its text within it, made from the store as the tree is written
+  (`Conversation::unseen_row`, the gpui fork's `List::unseen_items`) and laid out as nothing, with
+  no height, along the edge of the list it lies past. A channel opening or a page landing tells of
+  them over the frames that follow, the nearest to what is on screen first, so a full window takes
+  about a dozen; one told of stays told of. Focusing one, or asking for it to be scrolled to, brings
+  its row into view as a row key does (`Conversation::reach_row`), and it is drawn from then on; a
+  closed blocked run is told as the one line it draws. On a computer, the time a grouped message
+  does not show appears while the pointer is over the row or focus is in it, after what the message
+  ends with (`MessageItem`'s `trailing`), and keeps its room unseen the rest of the time
+  (`markdown::GroupTime`'s `visible`), so showing it moves nothing: after the last word of its text,
+  faint and held together by no-break spaces, as the edited mark is (`markdown::AfterMark::Time`),
+  drawn in no colour and offering no tooltip while unseen, and not read out either way; or after the
+  saved mark beside the poll, plugin card, files, or last link card that ends it, level with the
+  block's top, or under the block where the line has no room, drawn `invisible` while unseen; or
+  beside the code block or table that ends it, level with its foot, or under the block (see How a
+  message's text is drawn). Where it would reach under the actions it is drawn just below them,
+  measured from where the actions were last drawn (`message_end::Trail`, `trailingDrop`), a move of
+  where it is drawn (`relative` and `top`) that changes no layout. The rows driver holds this:
+  hovering a grouped poll, its time beside the card under the actions and then under the card, moves
+  neither its row nor the row above, and its time beside a short code block and a short table and
+  under a long code block. A concealed spoiler is a button over its words
+  (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a click reveals, and its words are not
+  read out until then. The list is a scroll view with a scroll bar; Page Up and Page Down, and
+  assistive technology's scrolling, move it a screen at a time.
+- **A blocked person's words are hidden everywhere.** `RecordStore::silenced` says whose: anyone the
+  reader blocked, on this deployment or another the account uses. Their messages are runs, as below,
+  and wherever else one would be shown it is "1 blocked message" with its author and time kept, and
+  no words, files, or cards: under a message linking to it (`conversation::linked`), in the line
+  over a reply to it (`replies::Original::Blocked`), in the pins, saved messages, and activity feed,
+  whose menu then offers no copying of its text (`listed`), and among a search's results
+  (`heard::Teller::quoted`). An answer they wrote in on a poll is "Blocked answer" on its card and
+  in its result, still counted and voted for (`core::polls::choices`); a poll that keeps its voters
+  secret does not say who wrote one, so it shows. The rows' names say the same, none of their
+  messages is read out arriving or notified of, and a channel open as a block is made or lifted
+  follows it. What is meant to be read whoever wrote it still is: a run or a thread's starter the
+  reader opens, and a report's messages before a moderator. The TypeScript client shows their words
+  in linked messages, replies, search results, and polls, and collapses only the messages of people
+  blocked on the deployment shown.
+- **Runs of messages by people the reader blocked** (`core::blocked_runs`, which
   `spec/blocked_run_vectors.json` holds to the TypeScript client's `windowParts`) are one row each,
   as `BlockedRun` draws them: closed, the row of the run's newest message says how many with Show
   beside it, and the rest are drawn as nothing, so the list keeps one item per message; open, a line
@@ -928,7 +956,8 @@ the same offer and download where there is none, and a button that removes Cisco
 since Cisco's licence asks that the reader can turn it off. The download shows its progress wherever
 the entry is drawn, says plainly that it worked or why it did not (Cisco's server unreachable, its
 status, what arrived not being the codec, the data directory refusing the file), and offers trying
-again. A video handed to the browser for want of a library says, in a notice, where Settings
+again, brought into view where any of the entry is, since the reason takes room below the fold and
+no focus. A video handed to the browser for want of a library says, in a notice, where Settings
 downloads one. The same library decodes H.264 in calls (see WebRTC's Video), for calls joined once
 it is there. A call joined without one does not accept H.264, so the voice server sends none of a
 video sent in it and marks the video's section `unplayable` with the codec
@@ -2166,6 +2195,9 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   one that is not a form ignores it (`Enter::Nothing`), its buttons the only way out. A button, or
   anything else a click acts on, that has the focus is pressed by it whichever the dialog is
   (`enter_presses_what_has_the_focus`). `--example integration` presses Enter in one of each.
+- **A dialog gives focus back as it closes** to what had it as the dialog opened, and one opened
+  from a menu to what had it before the menu, since a screen reader's user left on nothing would
+  start again from the window's top. `dialogs.rs`'s tests hold both.
 - **The caller's profile** (`app::edit_profile`): the picture, display name, pronouns, status with
   its emoji, and bio, each cut to the deployment's `Limits`, saved as one merge patch
   (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a
@@ -3318,11 +3350,21 @@ by construction where it can:
   Shift+Tab comes back to the tab. In a list alone on one pane the keys only move, since showing a
   section takes the list away, and Enter shows one, which takes the focus and says its name. A
   window too short for the list scrolls it to the tab the keys move to.
+- **What the keyboard reaches is in view.** When Tab, an arrow, Home, End, or a Page key moves the
+  focus, or assistive technology does, every `div` that scrolls around it scrolls the least that
+  shows it, inside out, wherever it is drawn and with nothing asked of the view (the `gpui` fork's
+  `RevealFocus`). A press moves nothing under the pointer, and focus the app moves itself stays the
+  app's to bring into view (`FocusHandle::reveal`). The conversation is a `List`, which keeps its
+  own place (see The message list). What appears without taking the focus and must be seen is
+  brought into view by the frame that draws it (`Window::reveal_as_drawn`): why the H.264 codec was
+  not downloaded or removed, with Try again. `--example settings` holds it for every stop of every
+  section, both ways, in a short window and in one zoomed for larger text.
 - **A hint describes its control**, one sentence said after its name and state (`aria_description`),
   and what is drawn of it is left out of the tree (`manage::drawn_hint`), so it is heard once. A
-  sample of how text will look is left out too. A control whose menu chooses a value is named by
-  both ("Language, English"). Words that are all a place holds, as that nobody is blocked, are a Tab
-  stop (`settings::stop`), or someone moving by Tab would pass them unheard.
+  sample of how text will look is left out too. A control whose menu chooses a value
+  (`named_menu::dropdown`) is named by what is chosen there and described by the choice made, before
+  its hint if it has one ("Language", "English"). Words that are all a place holds, as that nobody
+  is blocked, are a Tab stop (`settings::stop`), or someone moving by Tab would pass them unheard.
 - **A refused field is corrected in place**: every form that shows why a submission was refused
   clears it when its field is edited (`InputEvent::Change`), as the web client's invalid fields do.
 - **Announcements.** `announce::announcer`, drawn once by `Root`, is the one polite live region:

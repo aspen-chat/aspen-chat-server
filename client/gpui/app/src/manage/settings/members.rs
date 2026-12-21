@@ -34,9 +34,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
@@ -286,7 +284,6 @@ impl Members {
             let view = cx.entity().downgrade();
             Button::new(("member-roles", at))
                 .outline()
-                .small()
                 .label(tr::members::edit_roles())
                 .child(Icon::CaretDown.sized(12.))
                 .accessibility_label(tr::members::roles_of(&name))
@@ -312,7 +309,6 @@ impl Members {
         let clear = (moderation.may_clear_nickname && nickname.is_some()).then(|| {
             Button::new(("member-clear-nickname", at))
                 .outline()
-                .small()
                 .label(tr::profile::clear_nickname())
                 .accessibility_label(tr::profile::clear_nickname_label(&name))
                 .disabled(pending)
@@ -329,8 +325,7 @@ impl Members {
             );
             Button::new(("member-ban", at))
                 .outline()
-                .small()
-                .text_color(theme.danger)
+                .danger()
                 .label(tr::members::ban())
                 .accessibility_label(tr::members::ban_heading(&name))
                 .on_click(move |_, window, cx| {
@@ -349,7 +344,6 @@ impl Members {
         let confirming = self.confirming == Some(user);
         let remove = moderation.may_remove.then(|| {
             let button = Button::new(("member-remove", at))
-                .small()
                 .label(if pending {
                     tr::members::removing()
                 } else {
@@ -363,7 +357,7 @@ impl Members {
             } else {
                 button
                     .outline()
-                    .text_color(theme.danger)
+                    .danger()
                     .on_click(cx.listener(move |members, _, _, cx| {
                         members.confirming = Some(user);
                         cx.notify();
@@ -522,7 +516,6 @@ impl Members {
                                         .child(
                                             Button::new(("lift-ban", at))
                                                 .outline()
-                                                .small()
                                                 .label(if busy {
                                                     tr::members::lifting()
                                                 } else {
@@ -557,7 +550,6 @@ impl Members {
             .children(more.then(|| {
                 Button::new("bans-more")
                     .outline()
-                    .small()
                     .label(tr::show_more())
                     .on_click(cx.listener(|members, _, window, cx| members.more_bans(window, cx)))
             }))

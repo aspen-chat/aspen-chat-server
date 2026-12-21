@@ -20,7 +20,7 @@ use aspen_client_io::Io;
 use futures::channel::oneshot;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -352,6 +352,7 @@ impl Render for ReauthDialog {
                     .children(typed.is_some().then(|| {
                         Button::new("reauth-confirm")
                             .primary()
+                            .large()
                             .label(if pending {
                                 tr::two_factor::verifying()
                             } else {

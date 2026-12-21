@@ -26,7 +26,9 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Disableable as _, Icon as KitIcon, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Map, Value};
@@ -291,6 +293,7 @@ impl Plugins {
                     plugin.id
                 )))
                 .primary()
+                .large()
                 .label(if everywhere {
                     tr::plugins::bring_account()
                 } else {

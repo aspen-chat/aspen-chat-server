@@ -132,6 +132,7 @@ impl Communities {
                                 )))
                                 .outline()
                                 .xsmall()
+                                .px_3()
                                 .label(tr::admin::open_community())
                                 .accessibility_label(tr::admin::open_community_label(&entry.name))
                                 .on_click(
@@ -146,7 +147,8 @@ impl Communities {
                                 )))
                                 .outline()
                                 .xsmall()
-                                .text_color(cx.tokens().danger)
+                                .px_3()
+                                .danger()
                                 .label(tr::admin::ban_community())
                                 .accessibility_label(tr::admin::ban_community_label(&entry.name))
                                 .on_click(

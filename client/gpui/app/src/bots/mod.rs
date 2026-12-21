@@ -120,7 +120,6 @@ impl RenderOnce for CopyField {
             .child(
                 Button::new(SharedString::from(format!("{}-copy", self.id)))
                     .outline()
-                    .small()
                     .icon(Icon::Copy.sized(14.))
                     .label(if copied {
                         tr::bots::copied()
@@ -682,6 +681,7 @@ impl BotsDialog {
             .child(
                 Button::new("bot-make")
                     .primary()
+                    .large()
                     .icon(Icon::Plus.sized(14.))
                     .label(if self.making {
                         tr::bots::making()
@@ -772,7 +772,6 @@ impl BotsDialog {
                     .child(
                         Button::new("bot-withdraw")
                             .outline()
-                            .small()
                             .label(tr::bots::withdraw())
                             .on_click(cx.listener(move |view, _, _, cx| view.withdraw(id, cx))),
                     )
@@ -823,7 +822,6 @@ impl BotsDialog {
                     .child(
                         Button::new("bot-profile")
                             .outline()
-                            .small()
                             .label(tr::profile::edit())
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 crate::edit_profile::open_bot(&view.sync, &view.io, id, window, cx)
@@ -832,7 +830,6 @@ impl BotsDialog {
                     .child(
                         Button::new("bot-picture")
                             .outline()
-                            .small()
                             .label(tr::profile::change_avatar())
                             .disabled(self.editor.picturing)
                             .on_click(cx.listener(move |view, _, window, cx| {
@@ -843,7 +840,6 @@ impl BotsDialog {
                         row.child(
                             Button::new("bot-picture-remove")
                                 .outline()
-                                .small()
                                 .label(tr::profile::remove_avatar())
                                 .disabled(self.editor.picturing)
                                 .on_click(
@@ -881,7 +877,6 @@ impl BotsDialog {
                         h_flex().child(
                             Button::new("bot-link-permissions")
                                 .ghost()
-                                .small()
                                 .icon(
                                     match self.editor.permissions_open {
                                         true => Icon::CaretDown,
@@ -937,7 +932,7 @@ impl BotsDialog {
                                 if confirming == Some(Confirming::Delete) {
                                     button.danger()
                                 } else {
-                                    button.outline().text_color(tokens.danger)
+                                    button.outline().danger()
                                 }
                             })
                             .label(tr::bots::delete())

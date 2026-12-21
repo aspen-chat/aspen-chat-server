@@ -309,6 +309,7 @@ impl Invites {
                     cx.notify();
                 });
             },
+            cx,
         );
         let communities = self.communities();
         let community = (!communities.is_empty()).then(|| {
@@ -394,7 +395,7 @@ impl Invites {
                 h_flex().child(
                     Button::new("invite-create")
                         .primary()
-                        .small()
+                        .large()
                         .label(if self.pending {
                             tr::admin::creating()
                         } else {
@@ -478,7 +479,9 @@ impl Invites {
                     .child(
                         Button::new(("invite-copy", at))
                             .ghost()
-                            .small()
+                            .xsmall()
+                            .h_6()
+                            .text_color(tokens.ink_muted)
                             .icon(Icon::Copy.sized(14.))
                             .label(if copied {
                                 tr::admin::copied()
@@ -493,7 +496,9 @@ impl Invites {
                     .child(
                         Button::new(("invite-qr", at))
                             .ghost()
-                            .small()
+                            .xsmall()
+                            .h_6()
+                            .text_color(tokens.ink_muted)
                             .icon(Icon::QrCode.sized(14.))
                             .label(tr::qr::qr_code())
                             .accessibility_label(tr::qr::invite_label(&code))
@@ -505,7 +510,8 @@ impl Invites {
                     .child(
                         Button::new(("invite-revoke", at))
                             .ghost()
-                            .small()
+                            .xsmall()
+                            .h_6()
                             .danger()
                             .label(tr::admin::revoke())
                             .accessibility_label(tr::admin::revoke_label(&code))

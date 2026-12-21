@@ -116,7 +116,7 @@ impl Draft {
                 h_flex().child(
                     Button::new(SharedString::from(format!("{id}-submit")))
                         .primary()
-                        .small()
+                        .large()
                         .label(submit)
                         .disabled(self.pending || self.values(cx).is_none())
                         .on_click(move |_, window, cx| on_submit(window, cx)),
@@ -329,7 +329,6 @@ impl VoiceServers {
                 h_flex().child(
                     Button::new(SharedString::from(id))
                         .outline()
-                        .small()
                         .label(if copied {
                             tr::copied()
                         } else {
@@ -362,7 +361,6 @@ impl VoiceServers {
             let name = server.name.clone();
             Button::new(SharedString::from(format!("voice-remove-{key}")))
                 .outline()
-                .small()
                 .danger()
                 .label(tr::admin::voice_server_admin::remove())
                 .on_click(move |_, window, cx| {
@@ -467,7 +465,6 @@ impl VoiceServers {
                     .child(
                         Button::new(SharedString::from(format!("voice-setup-{key}")))
                             .outline()
-                            .small()
                             .label(tr::admin::voice_server_admin::setup())
                             .aria_expanded(setup)
                             .on_click(cx.listener(move |view, _, _, cx| {
@@ -479,7 +476,6 @@ impl VoiceServers {
                     .child(
                         Button::new(SharedString::from(format!("voice-edit-{key}")))
                             .outline()
-                            .small()
                             .label(tr::admin::voice_server_admin::edit())
                             .aria_expanded(editing)
                             .on_click(cx.listener(move |view, _, window, cx| {
@@ -566,7 +562,6 @@ impl Render for VoiceServers {
                 .child(
                     Button::new("voice-add-open")
                         .outline()
-                        .small()
                         .label(tr::admin::voice_server_admin::add())
                         .on_click(cx.listener(|view, _, window, cx| {
                             view.adding = Some(Draft::new("", "", DEFAULT_CAPACITY, window, cx));

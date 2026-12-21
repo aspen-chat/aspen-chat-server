@@ -41,7 +41,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::v_flex;
-use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon as KitIcon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::Cell;
@@ -357,7 +357,7 @@ impl Home {
             div().relative().w_full().children(on_sight).child(
                 Button::new("dms-older")
                     .ghost()
-                    .small()
+                    .px_2()
                     .w_full()
                     .label(if loading {
                         tr::dms::loading_older()
@@ -937,7 +937,7 @@ pub(super) fn round_entry(
         .w(px(56.))
         .py_1()
         .cursor_pointer()
-        .track_focus(&focus)
+        .track_focus(&focus.tab_stop(true))
         .test_support()
         .role(Role::Link)
         .aria_selected(current);

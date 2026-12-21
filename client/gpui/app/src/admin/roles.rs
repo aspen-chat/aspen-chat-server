@@ -419,7 +419,6 @@ impl DeploymentRoles {
                 list.child(
                     Button::new("deployment-role-create")
                         .outline()
-                        .small()
                         .icon(Icon::Plus.sized(14.))
                         .label(tr::roles::create())
                         .on_click(cx.listener(|view, _, _, cx| view.create(cx))),
@@ -536,6 +535,7 @@ impl DeploymentRoles {
                 .child(
                     Button::new("deployment-role-save")
                         .primary()
+                        .large()
                         .label(if self.saving {
                             tr::roles::saving()
                         } else {
@@ -559,7 +559,7 @@ impl DeploymentRoles {
                             if self.confirming_delete {
                                 button.danger()
                             } else {
-                                button.outline()
+                                button.outline().danger()
                             }
                         })
                         .label(tr::roles::delete())

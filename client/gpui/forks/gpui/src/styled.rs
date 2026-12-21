@@ -12,6 +12,16 @@ pub use gpui_macros::{
 };
 const ELLIPSIS: SharedString = SharedString::new_static("…");
 
+/// Aspen fork: a step of the text scale sets its line height with its size, as Tailwind's do;
+/// upstream's set the size alone. `size` is in rems and `line` a multiple of it. A line height
+/// other than the step's is set after it.
+fn text_step<E: Styled>(mut element: E, size: f32, line: f32) -> E {
+    let style = element.text_style();
+    style.font_size = Some(rems(size).into());
+    style.line_height = Some(relative(line));
+    element
+}
+
 /// A trait for elements that can be styled.
 /// Use this to opt-in to a utility CSS-like styling API.
 // gate on rust-analyzer so rust-analyzer never needs to expand this macro, it takes up to 10 seconds to expand due to inefficiencies in rust-analyzers proc-macro srv
@@ -542,51 +552,44 @@ pub trait Styled: Sized {
 
     /// Sets the text size to 'extra small'.
     /// [Docs](https://tailwindcss.com/docs/font-size#setting-the-font-size)
-    fn text_xs(mut self) -> Self {
-        self.text_style().font_size = Some(rems(0.75).into());
-        self
+    fn text_xs(self) -> Self {
+        text_step(self, 0.75, 1.0 / 0.75)
     }
 
     /// Sets the text size to 'small'.
     /// [Docs](https://tailwindcss.com/docs/font-size#setting-the-font-size)
-    fn text_sm(mut self) -> Self {
-        self.text_style().font_size = Some(rems(0.875).into());
-        self
+    fn text_sm(self) -> Self {
+        text_step(self, 0.875, 1.25 / 0.875)
     }
 
     /// Sets the text size to 'base'.
     /// [Docs](https://tailwindcss.com/docs/font-size#setting-the-font-size)
-    fn text_base(mut self) -> Self {
-        self.text_style().font_size = Some(rems(1.0).into());
-        self
+    fn text_base(self) -> Self {
+        text_step(self, 1.0, 1.5)
     }
 
     /// Sets the text size to 'large'.
     /// [Docs](https://tailwindcss.com/docs/font-size#setting-the-font-size)
-    fn text_lg(mut self) -> Self {
-        self.text_style().font_size = Some(rems(1.125).into());
-        self
+    fn text_lg(self) -> Self {
+        text_step(self, 1.125, 1.75 / 1.125)
     }
 
     /// Sets the text size to 'extra large'.
     /// [Docs](https://tailwindcss.com/docs/font-size#setting-the-font-size)
-    fn text_xl(mut self) -> Self {
-        self.text_style().font_size = Some(rems(1.25).into());
-        self
+    fn text_xl(self) -> Self {
+        text_step(self, 1.25, 1.75 / 1.25)
     }
 
     /// Sets the text size to 'extra extra large'.
     /// [Docs](https://tailwindcss.com/docs/font-size#setting-the-font-size)
-    fn text_2xl(mut self) -> Self {
-        self.text_style().font_size = Some(rems(1.5).into());
-        self
+    fn text_2xl(self) -> Self {
+        text_step(self, 1.5, 2.0 / 1.5)
     }
 
     /// Sets the text size to 'extra extra extra large'.
     /// [Docs](https://tailwindcss.com/docs/font-size#setting-the-font-size)
-    fn text_3xl(mut self) -> Self {
-        self.text_style().font_size = Some(rems(1.875).into());
-        self
+    fn text_3xl(self) -> Self {
+        text_step(self, 1.875, 2.25 / 1.875)
     }
 
     /// Sets the font style of the element to italic.

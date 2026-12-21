@@ -12,7 +12,8 @@
 //! it. What a section was in the middle of is kept while another is shown. In a narrow window the
 //! list comes first, the section picked takes its place and the focus, and the way back returns to
 //! the section's tab. The same screens right to left, at more contrast, and in forced colours; and
-//! a window too short for the list scrolls it to the section the keys move to. The deployment must
+//! a window too short for the list scrolls it to the section the keys move to, and each section to
+//! what Tab and Shift+Tab reach, at the usual size and zoomed for larger text. The deployment must
 //! allow registration without an invite. A development build only, since the address is plain HTTP
 //! at this machine.
 
@@ -41,6 +42,11 @@ const WIDE: Size<Pixels> = size(px(1180.), px(820.));
 const NARROW: Size<Pixels> = size(px(420.), px(820.));
 /// Too short for every section's row.
 const SHORT: Size<Pixels> = size(px(1180.), px(420.));
+
+/// A window whose layout at [`LARGER`] is wide enough for the list beside a section, and short.
+const SHORT_LARGER: Size<Pixels> = size(px(1770.), px(630.));
+/// The zoom of someone who reads larger text.
+const LARGER: f32 = 1.5;
 
 /// The most Tab stops a section may have, however it grows: a section past this is one to split,
 /// or to give a composite control of its own.
@@ -273,7 +279,61 @@ fn keyboard(drive: &mut Drive) {
     assert_eq!(after, ["settings-about", "sign-out", "close"]);
 }
 
-/// Every description in Settings is one sentence, and what is drawn of it is not said again.
+/// Each stop of every section lies in view as Tab reaches it, and as Shift+Tab does on the way
+/// back, in a window too short for the sections, `drawn` as it says.
+fn in_view(drive: &mut Drive, drawn: &str) {
+    drive.press("home");
+    let mut scrolled = 0;
+    for (at, section) in drive.listed().into_iter().enumerate() {
+        if at > 0 {
+            drive.press("down");
+        }
+        drive.at(section, drawn);
+        let mut stops = 0;
+        let mut top = None;
+        for key in ["tab", "shift-tab"] {
+            loop {
+                drive.press(key);
+                let shown = drive.read(|window| {
+                    let focused = focused(window)?;
+                    let panel = window.find("settings").bounds();
+                    within(&focused, "settings").then(|| {
+                        let stop = focused.bounds();
+                        assert!(
+                            stop.top() >= panel.top() - px(0.5)
+                                && (stop.bottom() <= panel.bottom() + px(0.5)
+                                    || (stop.top() - panel.top()).abs() < px(1.)),
+                            "{drawn}, {section:?}: {key} reached {} at {stop:?}, out of {panel:?}",
+                            id_of(&focused),
+                        );
+                        window
+                            .elements()
+                            .into_iter()
+                            .find(|element| {
+                                within(element, "settings") && element.path() != focused.path()
+                            })
+                            .map(|element| element.bounds().top())
+                    })
+                });
+                let Some(first) = shown else {
+                    break;
+                };
+                stops += 1;
+                scrolled += usize::from(top.replace(first).is_some_and(|top| top != first));
+            }
+            if key == "tab" {
+                // From what follows the section, or from the list, back into its last stop.
+                drive.save(&format!("in-view-{drawn}-{}", at + 1));
+            }
+        }
+        assert!(stops > 0, "{section:?} has no stops");
+        println!("{drawn}, {section:?}: {stops} stops reached in view");
+    }
+    assert!(scrolled > 0, "{drawn}: nothing had to scroll");
+}
+
+/// Every hint in Settings is one sentence of its control's description, and what is drawn of it is
+/// not said again. A dropdown's description is the choice made, and then its hint if it has one.
 fn hints(drive: &mut Drive) {
     let mut described = 0;
     for section in drive.listed() {
@@ -283,13 +343,19 @@ fn hints(drive: &mut Drive) {
                 .elements()
                 .into_iter()
                 .filter(|element| within(element, "settings"))
-                .filter_map(|element| Some((id_of(&element), element.description()?.to_owned())))
+                .filter_map(|element| {
+                    let (id, described) = (id_of(&element), element.description()?);
+                    let hint = match id.as_str() {
+                        "settings-language-choice" => described.split_once(". ")?.1,
+                        _ => described,
+                    };
+                    hint.ends_with('.').then(|| (id, hint.to_owned()))
+                })
                 .collect();
             for (id, hint) in &hints {
                 // A sentence ends once; a full stop inside a word (a version) ends none.
-                let ends = hint.matches(". ").count() + usize::from(hint.ends_with('.'));
                 assert!(
-                    ends <= 1,
+                    !hint.contains(". "),
                     "{section:?}: {id}'s description runs on: {hint:?}"
                 );
                 assert!(
@@ -546,8 +612,18 @@ fn looks(drive: &mut Drive) {
             );
         });
     }
+    in_view(drive, "short");
+    let zoom = |factor: f32, size: Size<Pixels>, drive: &mut Drive| {
+        drive.cx.simulate_window_resize(drive.window, size);
+        drive
+            .cx
+            .update_window(drive.window, |_, window, cx| window.set_zoom(factor, cx))
+            .unwrap();
+    };
+    zoom(LARGER, SHORT_LARGER, drive);
+    in_view(drive, "larger");
+    zoom(1., WIDE, drive);
     drive.press("escape");
-    drive.cx.simulate_window_resize(drive.window, WIDE);
     drive.settle("Settings closed", |window| {
         window.try_find("settings").is_none()
     });
@@ -570,10 +646,18 @@ fn mirrored(drive: &mut Drive) {
     show_section(&mut drive.cx, drive.window, Section::Language);
     drive.read(|window| {
         let language = window.find("settings-language-choice");
-        let label = language.label().unwrap_or_default();
+        assert_eq!(
+            language.label(),
+            Some(tr::settings::language_label().as_str())
+        );
+        // What is chosen, and then the hint, are said after its name.
+        let hint = tr::settings::hints::language();
+        let described = language.description().unwrap_or_default();
         assert!(
-            label.starts_with(&format!("{}, ", tr::settings::language_label())),
-            "the language chosen is not said: {label}"
+            described
+                .strip_suffix(&format!(". {hint}"))
+                .is_some_and(|shown| !shown.is_empty()),
+            "the language chosen is not said: {described}"
         );
     });
     click_id(drive, "settings-language-choice");

@@ -129,19 +129,21 @@ fn click_where(
     settle(cx, window, label, |window| {
         window.find_all_by_label(label).iter().any(&keep)
     });
-    // A card taller than the window scrolls within its dialog.
-    let in_dialog = cx
+    // A card taller than the window scrolls within its dialog, and a menu over one, which may
+    // reach past it, does not.
+    let scrolls = cx
         .update_window(window, |_, window, _| {
             !window.find_all_by_role(Role::Dialog).is_empty()
+                && window.find_all_by_role(Role::Menu).is_empty()
         })
         .unwrap();
-    if in_dialog {
+    if scrolls {
         support::drive::reveal_where(
             cx,
             window,
             label,
             |window| window.find_all_by_label(label).into_iter().find(&keep),
-            |window| window.find_all_by_role(Role::Dialog).into_iter().last(),
+            support::drive::dialog_surface,
         );
     }
     cx.update_window(window, |_, window, cx| {

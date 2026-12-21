@@ -398,6 +398,17 @@ pub fn click_at(window: &mut Window, position: Point<Pixels>, cx: &mut App) {
     window.pointer_up(position, MouseButton::Left, cx);
 }
 
+/// Clicks a thread's `summary` on its count: the message beneath, if the pointer was over it, has
+/// its actions over the rest of the line.
+pub fn click_summary(window: &mut Window, summary: &ElementSnapshot, cx: &mut App) {
+    let bounds = summary.bounds();
+    click_at(
+        window,
+        point(bounds.left() + px(24.), bounds.center().y),
+        cx,
+    );
+}
+
 /// Double clicks the middle of `element`.
 pub fn double_click(window: &mut Window, element: &ElementSnapshot, cx: &mut App) {
     double_click_at(window, element.bounds().center(), cx);
@@ -477,7 +488,7 @@ pub fn reveal_in(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
     label: &str,
-    scroller: impl Fn(&Window) -> Option<ElementSnapshot>,
+    scroller: impl Fn(&mut Window) -> Option<ElementSnapshot>,
 ) {
     reveal_where(
         cx,
@@ -547,6 +558,21 @@ pub fn choose_in_settings(
     click_menu_item(cx, window, name);
 }
 
+/// Waits until the dropdown labelled `label` says that `value` is chosen.
+pub fn chosen(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, value: &str) {
+    settle_on(
+        cx,
+        window,
+        &format!("{value} chosen of {label}"),
+        |window| {
+            window
+                .find_all_by_label(label)
+                .iter()
+                .any(|dropdown| dropdown.description() == Some(value))
+        },
+    );
+}
+
 /// Chooses the language named `name` in Settings, which is open.
 pub fn choose_language(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
     choose_in_settings(
@@ -564,7 +590,7 @@ pub fn reveal_where(
     window: AnyWindowHandle,
     what: &str,
     target: impl Fn(&Window) -> Option<ElementSnapshot>,
-    scroller: impl Fn(&Window) -> Option<ElementSnapshot>,
+    scroller: impl Fn(&mut Window) -> Option<ElementSnapshot>,
 ) {
     settle(cx, window, |window| {
         scroller(window).is_some() && target(window).is_some()
@@ -610,6 +636,14 @@ pub fn reveal_where(
         cx.run_until_parked();
     }
     panic!("{what} never scrolled into view");
+}
+
+/// The topmost dialog's surface, for [`reveal_where`]: the dialog's name is on its layer, which
+/// covers the window.
+pub fn dialog_surface(window: &mut Window) -> Option<ElementSnapshot> {
+    let dialog = window.find_all_by_role(Role::Dialog).pop()?;
+    let layer = dialog.path().last()?.clone();
+    window.within(layer).try_find("surface")
 }
 
 /// Whether `element` lies inside the element whose id is the name `id`, or the name `id` with

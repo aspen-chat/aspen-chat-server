@@ -228,6 +228,7 @@ impl Render for OtherServerForm {
             .child(
                 Button::new("other-server-submit")
                     .primary()
+                    .large()
                     .w_full()
                     .label(if self.pending {
                         tr::deployments::signing_in_short()
@@ -382,8 +383,13 @@ impl Render for OtherServers {
                         )
                         .child(
                             Button::new(ElementId::Name(format!("leave-server-{domain}").into()))
-                                .small()
-                                .map(|button| if confirming { button.danger() } else { button })
+                                .map(|button| {
+                                    if confirming {
+                                        button.danger()
+                                    } else {
+                                        button.outline().danger()
+                                    }
+                                })
                                 .label(if confirming {
                                     tr::deployments::leave_confirm(&domain)
                                 } else {

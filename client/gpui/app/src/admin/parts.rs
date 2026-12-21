@@ -489,8 +489,10 @@ pub fn choice_row<T: Copy + PartialEq + 'static>(
     options: Vec<(T, String)>,
     chosen: T,
     choose: impl Fn(T, &mut Window, &mut App) + 'static,
+    cx: &App,
 ) -> AnyElement {
     let choose = Rc::new(choose);
+    let muted = cx.tokens().ink_muted;
     h_flex()
         .id(SharedString::from(id.to_owned()))
         .role(Role::Group)
@@ -503,6 +505,8 @@ pub fn choice_row<T: Copy + PartialEq + 'static>(
             Button::new(SharedString::from(format!("{id}-{at}")))
                 .outline()
                 .small()
+                .px_3()
+                .when(!pressed, |button| button.text_color(muted))
                 .label(name)
                 .selected(pressed)
                 .toggled(pressed)
@@ -517,10 +521,12 @@ pub fn table_toggle(
     id: &str,
     as_table: bool,
     toggle: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
 ) -> Button {
     Button::new(SharedString::from(format!("{id}-as-table")))
         .ghost()
         .small()
+        .text_color(cx.tokens().ink_muted)
         .label(if as_table {
             tr::admin::show_charts()
         } else {

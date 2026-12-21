@@ -51,6 +51,8 @@ name it does not know is refused.
 - `screen-quality`: the size a shared screen is sent within and the frames a second it is captured
   at by the GPUI client's WebRTC shim (`client/gpui/webrtc/shim/shim.h`), against the TypeScript
   client's `SCREEN_QUALITY` (`client/packages/protocol/src/browserMedia.ts`).
+- `gpui-forks`: the crates forked in `client/gpui/forks/`, against the sections of its `README.md`,
+  one for each.
 
 It reads files alone and needs PyYAML (`python3-yaml`) for the YAML it reads. Formats with no
 parser in Python (Mermaid, HCL, Rust, Caddy, Xcode's project file, `.strings`) are read by patterns
@@ -1257,6 +1259,25 @@ def screen_quality() -> None:
     finish(findings)
 
 
+GPUI_FORKS = REPO / "client" / "gpui" / "forks"
+
+
+def gpui_forks() -> None:
+    """`GPUI_FORKS/README.md` says of each fork what differs from upstream and when to drop it, in
+    one section under the fork's directory name."""
+    held = sorted(manifest.parent.name for manifest in GPUI_FORKS.glob("*/Cargo.toml"))
+    readme = GPUI_FORKS / "README.md"
+    described = re.findall(r"^## `([^`]+)`$", read(readme), re.MULTILINE)
+    findings = []
+    for name in sorted({*held, *described}):
+        if name not in held:
+            findings.append(f"{named(readme)} describes `{name}`, which is no fork: remove its section")
+        elif described.count(name) != 1:
+            findings.append(f"{named(readme)} has {described.count(name)} sections named `{name}`: "
+                            "give each fork one")
+    finish(findings)
+
+
 RULES: dict[str, Callable[[], None]] = {
     "postgres-minimum": postgres_minimum,
     "postgres-extensions": postgres_extensions_rule,
@@ -1277,6 +1298,7 @@ RULES: dict[str, Callable[[], None]] = {
     "usage-descriptions": usage_descriptions,
     "gpui-linux-packages": gpui_linux_packages,
     "screen-quality": screen_quality,
+    "gpui-forks": gpui_forks,
 }
 
 
