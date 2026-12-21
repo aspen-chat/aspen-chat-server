@@ -42,7 +42,7 @@ pub fn line(
         .line_height(TYPING_LINE)
         .text_color(theme.muted_foreground);
     if parts.is_empty() {
-        return line.into_any_element();
+        return line.test_support().into_any_element();
     }
     let parts: Vec<(SentencePart, Option<String>)> = parts
         .into_iter()

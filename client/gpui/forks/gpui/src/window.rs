@@ -4142,6 +4142,21 @@ impl Window {
         self.scale_factor
     }
 
+    /// Aspen fork: the width layout gives a border at this window's scale: a whole number of
+    /// device pixels, as [`Window::pixel_snap`] rounds an authored length, but never less than
+    /// one unless it is none. What must match a sum of laid out lengths adds these and
+    /// [`Window::pixel_snap`]'s, not the lengths as written, which part from it by a device pixel
+    /// at a fractional scale.
+    pub fn laid_out_stroke(&self, width: Pixels) -> Pixels {
+        px(round_stroke_to_device_pixel(width.0, self.scale_factor) / self.scale_factor)
+    }
+
+    /// Aspen fork: the length layout gives what an element measures for itself (text, a field's
+    /// rows), rounded up to a whole device pixel so nothing measured is cut short.
+    pub fn laid_out_measure(&self, length: Pixels) -> Pixels {
+        px(ceil_to_device_pixel(length.0.max(0.), self.scale_factor) / self.scale_factor)
+    }
+
     /// Aspen fork: how much larger than the platform's own scale this window draws, 1 unless
     /// [`Window::set_zoom`] said otherwise.
     pub fn zoom(&self) -> f32 {

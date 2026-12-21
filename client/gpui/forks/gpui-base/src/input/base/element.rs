@@ -4145,7 +4145,6 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         // width and takes its rows in the same layout pass, so it is drawn at
         // its full height in the first frame it is drawn.
         let field = self.state.clone();
-        let scale_factor = window.scale_factor();
         let layout_id = window.request_measured_layout(
             style,
             move |known_dimensions, available_space, _, cx| {
@@ -4165,10 +4164,10 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     }
                     state.mode.max_rows().min(state.mode.rows())
                 });
-                size(
-                    width.unwrap_or_default(),
-                    ceil_to_device_pixel(rows * line_height, scale_factor),
-                )
+                // Aspen fork: layout rounds a measured size up to a whole device pixel itself.
+                // Rounded up here as well, the height would come back a hair over that pixel
+                // (34 × 1.8 = 61.2 → 62 / 1.8 → 62.000004) and be taken one device pixel taller.
+                size(width.unwrap_or_default(), rows * line_height)
             },
         );
         (layout_id, ())

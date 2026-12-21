@@ -689,9 +689,10 @@ What differs from the TypeScript client:
   before the stream's `ready` does not wait for the replay, and would otherwise land before messages
   older than it. The TypeScript client's store takes such a message in.
 - **The typing line, the channel mana bar, saved messages, and the scheduled list keep the app's
-  text size.** The TypeScript client draws them at the message text size too, and sizes the foot of
-  the channel list beside the typing line to match (`composer-foot-height`); this client's foot is
-  of fixed height (`app::foot`).
+  text size.** The TypeScript client draws them at the message text size too. Both clients size the
+  user bar at the channel list's foot to the composer at rest (`composer-foot-height` there,
+  `app::foot` here), so it follows the message box's text size and spacing with this typing line as
+  with that one.
 
 **Scroll diagnostics** (`app::scroll_diagnostics`) record what the list does with its offset, as
 `scrollDiagnostics.ts` does in a `VITE_SCROLL_DEBUG=1` build: in a debug build run with
@@ -1151,8 +1152,13 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   sample again within `MEMBER_RESAMPLE_SPREAD`, as the TypeScript client does.
 - **Right to left**, every row and pane mirrors, through gpui-kit's `LayoutDirection` and its
   logical spacing (`LogicalStyledExt`).
-- **The foot.** The user bar at the sidebar's foot is as tall as a channel's foot at rest, so the
-  rules over them meet in one line; both are drawn from `app::foot`'s dimensions.
+- **The foot.** The user bar at the sidebar's foot is as tall as a channel's foot at rest (the
+  typing line, and the form around an empty box of one line beside its buttons), so the rules over
+  them meet in one line at every zoom, message text size and spacing, and system text size; both
+  are drawn from `app::foot`'s dimensions, which it adds up as layout rounds each to the window's
+  device pixels. A reply, a file, the schedule bar, or a second line makes the composer alone
+  taller, its rule rising above the user bar's, as in the TypeScript client. `app/examples/foot.rs`
+  measures both tops at every setting and checks that each of those raises the composer's alone.
 
 `app/examples/sidebar.rs` drives all of this headlessly against a deployment, checks what each
 change leaves there, and saves a screen of each state; `app/examples/community_menu.rs` does the
