@@ -443,7 +443,8 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   `CEF_PATH` to a directory outside the tree, where the download survives `cargo clean`. Its tests
   run Chromium sandboxed, which on Ubuntu 24.04 needs unprivileged user namespaces allowed. The app
   finds the helper beside its own executable, or at `ASPEN_BROWSER`; the drivers `browser`,
-  `player`, and `plugin_view` use the one cargo built (`cargo build -p aspen-browser` first).
+  `player`, and `plugin_view` use the one cargo built (`cargo build -p aspen-browser` first), and
+  mute it (`ASPEN_BROWSER_MUTED`), since the pages they play are real ones.
 
 - **The forks** in `gpui/forks/` are workspaces of their own, so `cargo test --workspace` does not
   run their tests; run them from each fork's directory as `gpui/forks/README.md` says, with the

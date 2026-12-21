@@ -1420,26 +1420,27 @@ instead. Phones are to host the same shell in their system web view.
   bar included, with the window itself made full screen (`embed::full_screen`, whose layer the app's
   root draws). Escape leaves it wherever the focus is and never reaches the page, as in a browser;
   the page's own button, the page ending, and the view being dropped leave it too.
-- **Chromium's settings.** The main frame never leaves the shell; a popup or a link opening a new
-  window goes to the system's browser for `http` and `https` alone. Downloads, file pickers, and
-  permission prompts are refused. The profile is kept in memory; what CEF writes of its own goes in
-  a directory made for the run in the system's temporary directory, locked while the helper runs and
-  swept by the next helper once it is not (`Profile` in `browser/src/stdio.rs`). The shell's origin
-  may let its frame reach loopback and private addresses (Chromium's Local Network Access), so a
-  development deployment's view loads; a framed page may not reach them itself. The app's language
-  is Chromium's. On Linux the helper draws with `--ozone-platform=headless` and runs sandboxed; on
-  Ubuntu 24.04 that needs unprivileged user namespaces allowed (or `chrome-sandbox` set-uid root).
-  On Windows the helper runs unsandboxed until it is started through a bootstrap executable. On
-  macOS the helper is an app bundle of its own inside the app's
-  (`Contents/Frameworks/aspen-browser.app`), with CEF's framework and the helper apps Chromium
-  starts its subprocesses from in its own `Contents/Frameworks` (`desktop/macos/bundle.py`): the
-  browser loads the framework from there and names its bundle to CEF, which would otherwise look in
-  the outermost bundle, the app's; each subprocess enters its sandbox and loads the framework from
-  three levels up (`browser/src/mac.rs`). The browser's `NSApplication` speaks Chromium's
-  `CrAppProtocol` and `CrAppControlProtocol` and keeps out of the Dock by its activation policy,
-  since CEF reads `LSUIElement` as marking a subprocess. CEF's framework needs macOS 13, so on macOS
-  12 the helper does not start and the app shows the notice of a desktop whose helper will not
-  start.
+- **Chromium's settings.** With `ASPEN_BROWSER_MUTED` set, as the drivers set it
+  (`app/examples/support/pages.rs`), every page plays in silence. The main frame never leaves the
+  shell; a popup or a link opening a new window goes to the system's browser for `http` and `https`
+  alone. Downloads, file pickers, and permission prompts are refused. The profile is kept in memory;
+  what CEF writes of its own goes in a directory made for the run in the system's temporary
+  directory, locked while the helper runs and swept by the next helper once it is not (`Profile` in
+  `browser/src/stdio.rs`). The shell's origin may let its frame reach loopback and private addresses
+  (Chromium's Local Network Access), so a development deployment's view loads; a framed page may not
+  reach them itself. The app's language is Chromium's. On Linux the helper draws with
+  `--ozone-platform=headless` and runs sandboxed; on Ubuntu 24.04 that needs unprivileged user
+  namespaces allowed (or `chrome-sandbox` set-uid root). On Windows the helper runs unsandboxed
+  until it is started through a bootstrap executable. On macOS the helper is an app bundle of its
+  own inside the app's (`Contents/Frameworks/aspen-browser.app`), with CEF's framework and the
+  helper apps Chromium starts its subprocesses from in its own `Contents/Frameworks`
+  (`desktop/macos/bundle.py`): the browser loads the framework from there and names its bundle to
+  CEF, which would otherwise look in the outermost bundle, the app's; each subprocess enters its
+  sandbox and loads the framework from three levels up (`browser/src/mac.rs`). The browser's
+  `NSApplication` speaks Chromium's `CrAppProtocol` and `CrAppControlProtocol` and keeps out of the
+  Dock by its activation policy, since CEF reads `LSUIElement` as marking a subprocess. CEF's
+  framework needs macOS 13, so on macOS 12 the helper does not start and the app shows the notice of
+  a desktop whose helper will not start.
 - **Codecs.** CEF's standard builds play VP9 and AV1 but not H.264, so a provider that offers only
   H.264 does not play inline in a card. The owner has decided H.264 on the desktops: Cisco's
   OpenH264 on Linux, VideoToolbox on macOS, and Media Foundation on Windows, licensing alone never a
