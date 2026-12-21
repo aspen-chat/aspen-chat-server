@@ -4685,7 +4685,7 @@ mod test {
         assert_eq!(draw(cx), list_offset(22, 50.));
         touch(TouchPhase::Ended, cx);
 
-        // So does the thumb of its scrollbar, held at the end.
+        // A held thumb of its scrollbar keeps it still as a finger does.
         state.scrollbar_drag_started();
         state.splice(24..24, 1);
         assert_eq!(draw(cx), list_offset(22, 50.));
