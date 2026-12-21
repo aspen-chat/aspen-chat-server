@@ -251,7 +251,8 @@ fn settings_sections(
                 ));
             }
         }
-        if !of_role(&tree, "panel")
+        // AT-SPI has no role for a tab's panel, which is a scroll pane there, as a browser's is.
+        if !of_role(&tree, "scroll pane")
             .iter()
             .any(|panel| panel["name"] == shown.name().as_str())
         {
@@ -819,7 +820,9 @@ fn main() {
     // Past the ten seconds an arrival is read out within, as the web client's
     // (`announce::FRESH_MS`), so turning the setting on does not read it.
     linger(&mut cx, window, Duration::from_secs(10));
-    // Pressed as a screen reader presses it, below the fold of Settings' scrolled sections.
+    // Pressed as a screen reader presses it.
+    show_section(&mut cx, window, Section::Accessibility);
+    linger(&mut cx, window, Duration::from_millis(300));
     auditor.press("check box", &tr::settings::announce_messages());
     linger(&mut cx, window, Duration::from_millis(300));
     press(&mut cx, window, "escape");
