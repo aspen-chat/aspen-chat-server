@@ -45,7 +45,7 @@ mod tagging;
 mod typing;
 
 use crate::failure::failure_text;
-use crate::foot::{CONTROL, FORM_PAD_BOTTOM, FORM_PAD_TOP};
+use crate::foot::{CONTROL, FORM_PAD_BOTTOM, FORM_PAD_TOP, FORM_RULE};
 use crate::gallery::Gallery;
 use crate::icons::Icon;
 use crate::media::{Arrived, Media};
@@ -798,6 +798,8 @@ impl Render for Composer {
         let theme = cx.theme();
         let form = v_flex()
             .px_4()
+            .border_t(FORM_RULE)
+            .border_color(theme.border)
             .pt(FORM_PAD_TOP)
             .pb(FORM_PAD_BOTTOM)
             .gap_2()

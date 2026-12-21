@@ -526,6 +526,9 @@ pub struct ThemeConfigColors {
     /// Input selection background color.
     #[serde(rename = "selection.background")]
     pub selection: Option<SharedString>,
+    /// Aspen fork: input selection text color; unset, selected text keeps its own colours.
+    #[serde(rename = "selection.foreground")]
+    pub selection_foreground: Option<SharedString>,
     /// Sidebar background color.
     #[serde(rename = "sidebar.background")]
     pub sidebar: Option<SharedString>,
@@ -997,6 +1000,7 @@ impl ThemeColor {
         apply_background_color!(scrollbar_thumb, fallback = tokens.accent);
         apply_background_color!(scrollbar_thumb_hover, fallback = tokens.scrollbar_thumb);
         apply_background_color!(selection, fallback = tokens.primary);
+        apply_color!(selection_foreground, fallback = gpui::transparent_black());
         apply_background_color!(
             sidebar,
             fallback = self.background.blend(self.border.opacity(0.15))

@@ -150,8 +150,8 @@ impl RecordStore {
     }
 
     pub(super) fn let_go_of_warned(&mut self, kept: ReviewedMessage) {
+        self.let_go.extend(kept.removed().iter().copied());
         self.let_go.extend(kept.message.attachments);
-        self.let_go.extend(kept.removed_attachments);
     }
 
     // Icons

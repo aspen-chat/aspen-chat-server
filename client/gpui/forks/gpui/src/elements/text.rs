@@ -1,9 +1,9 @@
 use crate::{
-    ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
-    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextAlign,
-    TextOverflow, TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
-    WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
+    ActiveTooltip, AnyView, App, Bounds, ContentMask, DispatchPhase, Element, ElementId,
+    GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement,
+    LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size,
+    TextAlign, TextOverflow, TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window,
+    WrappedLine, WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
 };
 use crate::window::touch_area::Control;
 use anyhow::Context as _;
@@ -593,6 +593,17 @@ enum TextPaintPass {
     Foreground,
 }
 
+/// Aspen fork: what of a text is selected, and how it is drawn ([`TextLayout::set_selected`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SelectedText {
+    /// The byte ranges selected, in the text's indices.
+    pub ranges: Vec<Range<usize>>,
+    /// What the selection is drawn on, over the runs' own backgrounds and the glyphs.
+    pub ground: Hsla,
+    /// What the selected glyphs, underlines, and strikethroughs are drawn in, within the ground.
+    pub ink: Hsla,
+}
+
 struct TextLayoutInner {
     len: usize,
     lines: SmallVec<[WrappedLine; 1]>,
@@ -604,6 +615,8 @@ struct TextLayoutInner {
     /// Aspen fork: the alignment its rows are painted with, each by its own width in `bounds`,
     /// which places a caret and a hit.
     align: TextAlign,
+    /// Aspen fork: what is drawn selected, set for each paint.
+    selected: Option<SelectedText>,
 }
 
 /// What a text element's size depends on, and where its measurement is stored for
@@ -789,6 +802,7 @@ impl TextMeasure {
                 size: Some(size),
                 bounds: None,
                 align: TextAlign::default(),
+                selected: None,
             });
         }
         size
@@ -814,6 +828,7 @@ impl TextLayoutInner {
             size: self.size,
             bounds: None,
             align: TextAlign::default(),
+            selected: None,
         }
     }
 }
@@ -893,6 +908,15 @@ impl TextLayout {
         self.paint_lines(TextPaintPass::Foreground, window, cx)
     }
 
+    /// Aspen fork: draws `selected` as part of the text from its next paint on, or nothing
+    /// selected. Set it for each paint: a layout measured again forgets it.
+    pub fn set_selected(&self, selected: Option<SelectedText>) {
+        if let Some(element_state) = self.0.borrow_mut().as_mut() {
+            element_state.selected =
+                selected.filter(|selected| selected.ranges.iter().any(|range| !range.is_empty()));
+        }
+    }
+
     fn paint_lines(
         &self,
         pass: TextPaintPass,
@@ -908,10 +932,16 @@ impl TextLayout {
             .context("prepaint has not been performed")?;
 
         let line_height = element_state.line_height;
-        let mut line_origin = bounds.origin;
         let text_style = window.text_style();
-        for line in &element_state.lines {
-            if matches!(pass, TextPaintPass::All | TextPaintPass::Background) {
+        let selected = element_state.selected.as_ref();
+        // Aspen fork: every row's backgrounds, then the glyphs, then the selection as a browser
+        // draws `::selection`: its ground over the glyphs, and the glyphs again, clipped to the
+        // ground, in its ink. What of a selected glyph reaches past the ground keeps the text's
+        // own colour, so no part of a glyph is drawn in the ink on the surface, where the ink can
+        // be the surface's own colour.
+        if matches!(pass, TextPaintPass::All | TextPaintPass::Background) {
+            let mut line_origin = bounds.origin;
+            for line in &element_state.lines {
                 line.paint_background(
                     line_origin,
                     line_height,
@@ -921,8 +951,14 @@ impl TextLayout {
                     cx,
                 )
                 .log_err();
+                line_origin.y += line.size(line_height).height;
             }
-            if matches!(pass, TextPaintPass::All | TextPaintPass::Foreground) {
+        }
+        if matches!(pass, TextPaintPass::All | TextPaintPass::Foreground) {
+            let mut line_origin = bounds.origin;
+            let mut origins = Vec::with_capacity(element_state.lines.len());
+            for line in &element_state.lines {
+                origins.push(line_origin);
                 line.paint(
                     line_origin,
                     line_height,
@@ -932,8 +968,72 @@ impl TextLayout {
                     cx,
                 )
                 .log_err();
+                line_origin.y += line.size(line_height).height;
             }
-            line_origin.y += line.size(line_height).height;
+            let Some(selected) = selected else {
+                return Ok(());
+            };
+            let grounds: Vec<Bounds<Pixels>> = selected
+                .ranges
+                .iter()
+                .flat_map(|range| self.selection_bounds(range.clone(), window))
+                .collect();
+            for ground in &grounds {
+                window.paint_quad(crate::fill(*ground, selected.ground));
+            }
+            let mut line_start = 0;
+            let lines = element_state
+                .lines
+                .iter()
+                .zip(&origins)
+                .map(|(line, origin)| {
+                    let start = line_start;
+                    line_start += line.len() + 1;
+                    (line, *origin, start)
+                });
+            for (line, origin, line_start) in lines {
+                let line_end = line_start + line.len();
+                let within: Vec<Range<usize>> = selected
+                    .ranges
+                    .iter()
+                    .map(|range| {
+                        range.start.clamp(line_start, line_end) - line_start
+                            ..range.end.clamp(line_start, line_end) - line_start
+                    })
+                    .filter(|range| !range.is_empty())
+                    .collect();
+                // A ground of a line beside this one covers the ink of marks this line stacks
+                // into it, so the line is drawn again within every ground its box, a line taller
+                // either way, reaches, and not only within its own.
+                let reach = Bounds {
+                    origin: origin - crate::point(Pixels::ZERO, line_height),
+                    size: crate::size(
+                        bounds.size.width.max(line.width()),
+                        line.size(line_height).height + line_height * 2.,
+                    ),
+                };
+                for ground in grounds
+                    .iter()
+                    .filter(|ground| ground.top() < reach.bottom() && reach.top() < ground.bottom())
+                {
+                    // The glyphs drawn again are the line's own shaped glyphs, drawn from the same
+                    // layout, never shaped a second time, so the inked copy lies exactly over the
+                    // first.
+                    window.with_content_mask(Some(ContentMask { bounds: *ground }), |window| {
+                        line.paint_selected(
+                            origin,
+                            line_height,
+                            text_style.text_align,
+                            Some(bounds),
+                            &within,
+                            selected.ink,
+                            window,
+                            cx,
+                        )
+                        .log_err();
+                    });
+                }
+            }
         }
         Ok(())
     }
@@ -1036,6 +1136,37 @@ impl TextLayout {
     /// is drawn and as tall as its line box and its glyphs' ink
     /// ([`WrappedLineLayout::selection_bounds`]). The newline between two lines is not drawn.
     pub fn selection_bounds(&self, range: Range<usize>, window: &Window) -> Vec<Bounds<Pixels>> {
+        let text_system = window.text_system();
+        self.boxes(range, |line, range, line_height| {
+            line.selection_bounds_in(range, line_height, text_system)
+        })
+    }
+
+    /// Aspen fork: where `range` is drawn, in window coordinates: for each row it reaches, from
+    /// the first, a box as tall as the row from the leftmost of it drawn there to the rightmost.
+    /// The ends of `range` do not say as much on their own: right to left the first byte is
+    /// drawn at the right, and in bidirectional text neither need be at an edge.
+    pub fn row_bounds(&self, range: Range<usize>) -> SmallVec<[Bounds<Pixels>; 1]> {
+        let mut rows: SmallVec<[Bounds<Pixels>; 1]> = SmallVec::new();
+        for drawn in self.boxes(range, |line, range, line_height| {
+            line.layout
+                .selection_bounds(range, line_height, |_, _, _| Bounds::default())
+        }) {
+            match rows.last_mut() {
+                Some(row) if row.origin.y == drawn.origin.y => *row = row.union(&drawn),
+                _ => rows.push(drawn),
+            }
+        }
+        rows
+    }
+
+    /// What `boxes_in` gives for the part of `range` in each line, from the line's origin, moved
+    /// to where its row is drawn in the window.
+    fn boxes(
+        &self,
+        range: Range<usize>,
+        boxes_in: impl Fn(&WrappedLine, Range<usize>, Pixels) -> Vec<Bounds<Pixels>>,
+    ) -> Vec<Bounds<Pixels>> {
         let element_state = self.0.borrow();
         let Some(element_state) = element_state.as_ref() else {
             return Vec::new();
@@ -1044,8 +1175,7 @@ impl TextLayout {
             return Vec::new();
         };
         let line_height = element_state.line_height;
-        let text_system = window.text_system();
-        let mut selected = Vec::new();
+        let mut boxes = Vec::new();
         let mut line_origin = bounds.origin;
         let mut line_start = 0;
         for line in &element_state.lines {
@@ -1055,7 +1185,7 @@ impl TextLayout {
                 .min(line_start + line.len())
                 .saturating_sub(line_start);
             if start < end {
-                for rect in line.selection_bounds_in(start..end, line_height, text_system) {
+                for rect in boxes_in(line, start..end, line_height) {
                     // A box reaches past its row's line box only by the ink of marks stacked
                     // on it, less than a line either way, so its middle is in its row.
                     let middle = rect.origin.y + rect.size.height / 2.;
@@ -1064,7 +1194,7 @@ impl TextLayout {
                     let offset =
                         line.layout
                             .row_offset(row, element_state.align, bounds.size.width);
-                    selected.push(Bounds {
+                    boxes.push(Bounds {
                         origin: line_origin + rect.origin + crate::point(offset, Pixels::ZERO),
                         size: rect.size,
                     });
@@ -1073,7 +1203,7 @@ impl TextLayout {
             line_origin.y += line.size(line_height).height;
             line_start += line.len() + 1;
         }
-        selected
+        boxes
     }
 
     /// Retrieve the layout for the line containing the given byte index.

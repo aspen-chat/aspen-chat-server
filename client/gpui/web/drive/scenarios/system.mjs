@@ -107,7 +107,7 @@ async function forced_colours(signed_in) {
   const named = () =>
     app.page.evaluate(() => {
       const probe = document.body.appendChild(document.createElement("span"));
-      const named = ["Canvas", "CanvasText", "Highlight"].map((name) => {
+      const named = ["Canvas", "CanvasText", "Highlight", "HighlightText"].map((name) => {
         probe.style.color = name;
         return getComputedStyle(probe).color.match(/\d+/g).slice(0, 3).map(Number);
       });
@@ -142,6 +142,7 @@ async function forced_colours(signed_in) {
   };
   const dark = await drawn_in_them();
   await app.shot("forced-dark");
+  await selected_in_them(app, named);
   await app.page.emulateMedia({ colorScheme: "light" });
   assert.notDeepEqual(await drawn_in_them(), dark);
   await app.shot("forced-light");
@@ -155,6 +156,21 @@ async function forced_colours(signed_in) {
     "the palette's colours again",
   );
   assert.deepEqual(app.errors, []);
+}
+
+/** Text selected in a message is drawn in the system's own pair, its ground in `Highlight` and its
+ *  letters in `HighlightText`. */
+async function selected_in_them(app, named) {
+  const [, , highlight, highlight_text] = await named();
+  assert.notDeepEqual(highlight, highlight_text);
+  const { bounds, middle } = await app.find(LATEST);
+  await app.page.mouse.move(middle.x, middle.y);
+  await app.page.mouse.click(middle.x, middle.y, { clickCount: 3 });
+  await app.until(async () => {
+    const { ground, ink } = await app.selection_drawn(bounds, highlight, highlight_text);
+    return ground > bounds.width * 4 && ink > 20;
+  }, "the selected message in Highlight and HighlightText");
+  await app.shot("forced-selected");
 }
 
 /** Where the system asks for less motion, what would slide into place is there at once. A dialog is

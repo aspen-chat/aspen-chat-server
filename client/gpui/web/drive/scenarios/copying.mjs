@@ -9,6 +9,7 @@ const WORDS = "Words to copy, ünd mehr 👍";
 /** Opens the menu of what is named `name` with a right click, and presses `item`. */
 async function choose(app, name, role, item) {
   await app.click(name, role, { button: "right" });
+  await app.still(item, "MenuItem");
   await app.click(item, "MenuItem");
 }
 

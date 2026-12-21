@@ -21,7 +21,7 @@ mod support;
 
 use aspen_client_api::operations::{self, CreateMessageAnswer};
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{Client, MemoryStorage, Storage, Transport as _};
+use aspen_client_core::net::{Client, MemoryStorage, Storage, Transport as _, limits_of};
 use aspen_client_io::Io;
 use aspen_wire::{ChannelId, CommunityId, CustomEmojiId, MessageId, UserId};
 use futures::executor::block_on;
@@ -60,9 +60,7 @@ fn main() {
         .expect("the channel is a community's");
     let emoji = support::custom_emoji(&owner, &io, community, "aspen", picture());
     let message_chars = usize::try_from(
-        block_on(member.deployment_profile())
-            .expect("the deployment's profile")
-            .limits
+        limits_of(&block_on(member.deployment_profile()).expect("the deployment's profile"))
             .message_chars,
     )
     .unwrap();

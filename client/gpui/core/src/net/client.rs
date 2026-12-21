@@ -12,7 +12,7 @@ use aspen_client_api::{
     LoginRequest, LoginResult, LogoutRequest, ProblemCode, SecondFactorMethod, SecondFactorRequest,
     TokenRefreshRequest, TokenRefreshResponse, TypedSecondFactor, operations,
 };
-use aspen_wire::limits::Limits;
+use aspen_wire::limits::{LIMITS, Limits};
 use base64::Engine;
 use futures::FutureExt;
 use futures::future::{Either, LocalBoxFuture, Shared};
@@ -316,7 +316,7 @@ impl Client {
                     let read = client.call(operations::get_deployment_profile()).await;
                     client.0.profile_read.borrow_mut().take();
                     let profile = read?;
-                    client.0.limits.set(Some(profile.limits));
+                    client.0.limits.set(Some(limits_of(&profile)));
                     Ok(profile)
                 }
                 .boxed_local()
@@ -328,8 +328,8 @@ impl Client {
         read.await
     }
 
-    /// The deployment's limits as its profile last gave them; `None` before any read of it has
-    /// answered. Each deployment holds its own, as its version has them.
+    /// The deployment's limits as its profile last gave them ([`limits_of`]); `None` before any
+    /// read of it has answered. Each deployment holds its own, as its version has them.
     pub fn known_limits(&self) -> Option<Limits> {
         self.0.limits.get()
     }
@@ -901,4 +901,11 @@ impl Inner {
 fn bearer(mut request: Request, session: &Session) -> Request {
     request.set_header("authorization", format!("Bearer {}", session.session_token));
     request
+}
+
+/// The limits `profile`'s deployment holds requests to. One whose profile predates `limits` is
+/// taken to hold this build's own ([`LIMITS`]); a request past one of its real limits is refused
+/// with the deployment's own Problem, as a request past a stated limit would be.
+pub fn limits_of(profile: &DeploymentProfile) -> Limits {
+    profile.limits.unwrap_or(LIMITS)
 }

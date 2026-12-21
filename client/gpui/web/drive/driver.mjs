@@ -219,6 +219,21 @@ export class App {
     this.last = { name, role, x, y, at: Date.now() };
   }
 
+  /** What is named `name` once it has stood in one place for `ms`: a menu opened for the first time
+   *  is laid out again as its emoji's font arrives, and may turn to its trigger's other side. */
+  async still(name, role, ms = 300) {
+    let last = await this.find(name, role);
+    let since = Date.now();
+    return this.until(async () => {
+      const now = await this.find(name, role);
+      if (now.middle.x !== last.middle.x || now.middle.y !== last.middle.y) {
+        since = Date.now();
+      }
+      last = now;
+      return Date.now() - since >= ms ? now : undefined;
+    }, `${name} to stand still`);
+  }
+
   /** The last press, and where what it was meant for is in `tree`: a row that moved between being
    *  found and being pressed was missed, and one still there did not answer, or was away just then,
    *  as it may be while everything is read again. */
@@ -271,6 +286,46 @@ export class App {
         );
       },
       [shot, points],
+    );
+  }
+
+  /** How much of `bounds` is drawn as selected text: pixels of `ground`, and pixels of `ink` with
+   *  `ground` on both sides of them along their row within `reach` pixels, which is ink drawn on
+   *  the ground whether or not `ink` is also the colour around it. Each colour is `[red, green,
+   *  blue]` up to 255, a pixel counting where every channel is within 6 of it. */
+  async selection_drawn(bounds, ground, ink, reach = 6) {
+    const shot = (await this.page.screenshot({ clip: bounds })).toString("base64");
+    return this.page.evaluate(
+      async ([png, ground, ink, reach]) => {
+        const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes]));
+        const { width, height } = bitmap;
+        const context = new OffscreenCanvas(width, height).getContext("2d");
+        context.drawImage(bitmap, 0, 0);
+        const { data } = context.getImageData(0, 0, width, height);
+        const is = (x, y, colour) =>
+          colour.every((channel, i) => Math.abs(channel - data[(y * width + x) * 4 + i]) <= 6);
+        const near = (x, y, step) => {
+          for (let at = x + step, n = 0; n < reach && at >= 0 && at < width; at += step, n++) {
+            if (is(at, y, ground)) {
+              return true;
+            }
+          }
+          return false;
+        };
+        const drawn = { ground: 0, ink: 0 };
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            if (is(x, y, ground)) {
+              drawn.ground += 1;
+            } else if (is(x, y, ink) && near(x, y, -1) && near(x, y, 1)) {
+              drawn.ink += 1;
+            }
+          }
+        }
+        return drawn;
+      },
+      [shot, ground, ink, reach],
     );
   }
 

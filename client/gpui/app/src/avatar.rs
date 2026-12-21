@@ -113,10 +113,18 @@ fn drawn(name: &str, picture: Option<Seen>, asked: AvatarSize, cx: &App) -> AnyE
     let tokens = cx.tokens();
     match picture {
         Some(Seen::Reading) => asked.sized(waiting::skeleton()).into_any_element(),
+        // The picture fills a box of the avatar's own size: an image given a width alone takes
+        // its height from its pixels, so a smaller copy drawn while the larger is read (blurry,
+        // stretched) would take a smaller copy's room, and what follows it would lie over it.
         Some(Seen::Ready(image)) => asked
-            .sized(img(image))
-            .object_fit(ObjectFit::Cover)
+            .sized(div())
             .bg(tokens.surface_sunken)
+            .child(
+                img(image)
+                    .size_full()
+                    .rounded_full()
+                    .object_fit(ObjectFit::Cover),
+            )
             .into_any_element(),
         None | Some(Seen::Failed) => initials_avatar(name, asked, cx),
     }
@@ -138,4 +146,66 @@ pub fn initials_avatar(name: &str, size: AvatarSize, cx: &App) -> AnyElement {
         .overflow_hidden()
         .child(initials(name))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AvatarSize, drawn};
+    use crate::media::Seen;
+    use gpui_kit::test::{TestSupportExt as _, TestWindowExt as _};
+    use gpui_kit::{
+        Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, RenderImage,
+        Styled as _, TestAppContext, Window, WindowAppearance, div, px,
+    };
+    use std::sync::Arc;
+
+    /// A card's width of room, a picture `side` pixels square filling it, and a line beneath.
+    struct Card {
+        side: u32,
+    }
+
+    impl Render for Card {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let frame = ::image::Frame::new(::image::RgbaImage::new(self.side, self.side));
+            let picture = Seen::Ready(Arc::new(RenderImage::new(vec![frame])));
+            div()
+                .w(px(300.))
+                .flex()
+                .flex_col()
+                .child(div().id("picture").test_support().child(drawn(
+                    "Ada",
+                    Some(picture),
+                    AvatarSize::Fill,
+                    cx,
+                )))
+                .child(div().id("beneath").test_support().h(px(20.)))
+        }
+    }
+
+    /// The small copy a card's picture is drawn from while the larger one is read takes the
+    /// room the larger will, so nothing beneath moves, or lies over it, as it arrives.
+    #[gpui_kit::test]
+    fn a_card_picture_takes_its_room_whichever_copy_is_drawn(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(
+                crate::theme::Choices::default(),
+                WindowAppearance::Light,
+                cx,
+            );
+        });
+        for side in [12, 48, 640] {
+            let (_, cx) = cx.add_window_view(|_, _| Card { side });
+            cx.update(|window, cx| window.render_frame(cx));
+            let (picture, beneath) = cx.update(|window, _| {
+                (
+                    window.find("picture").bounds(),
+                    window.find("beneath").bounds(),
+                )
+            });
+            assert_eq!(picture.size.width, px(300.), "{side}");
+            assert_eq!(picture.size.height, px(300.), "{side}");
+            assert_eq!(beneath.top(), picture.bottom(), "{side}");
+        }
+    }
 }

@@ -116,9 +116,10 @@ impl Home {
         let (edit_sync, edit_io) = (self.home_sync.clone(), self.io.clone());
         let touch = touch_only();
         div()
+            .id("user-bar")
             .flex_row_dir(cx)
             .flex_none()
-            .min_h(foot_height(window))
+            .min_h(foot_height(window, cx))
             .items_center()
             .py_3()
             .ps(px(8.), cx)
@@ -150,6 +151,7 @@ impl Home {
                     .tooltip(tr::settings::title())
                     .on_click(cx.listener(|home, _, window, cx| home.open_settings(window, cx))),
             )
+            .test_support()
             .into_any_element()
     }
 }

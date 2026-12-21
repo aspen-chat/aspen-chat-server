@@ -244,42 +244,26 @@ fn hex(color: Rgba) -> Option<SharedString> {
     )
 }
 
-/// What selected text is drawn on, in the message box and in messages: the palette's soft accent,
-/// drawn nearer the surface, a twentieth at a time, as far as it takes for every ink text is
-/// drawn in to keep 4.5:1 on it (`selected_text_keeps_small_text_contrast`). A dark palette's
-/// soft accent is a deep tint its muted and faint inks were not chosen against.
-///
-/// Under forced colours, whose soft accent is the surface itself, it starts at the accent.
-pub fn selection(tokens: &Tokens) -> Rgba {
-    let soft = if tokens.accent_soft == tokens.surface {
-        tokens.accent
-    } else {
-        tokens.accent_soft
-    };
-    let inks = [
-        tokens.ink,
-        tokens.ink_muted,
-        tokens.ink_faint,
-        tokens.accent,
-        tokens.danger,
-    ];
-    let mix = |share: f32| {
-        let channel = |soft: f32, surface: f32| soft * (1. - share) + surface * share;
-        Rgba {
-            r: channel(soft.r, tokens.surface.r),
-            g: channel(soft.g, tokens.surface.g),
-            b: channel(soft.b, tokens.surface.b),
-            a: 1.,
-        }
-    };
-    (0..=SELECTION_STEPS)
-        .map(|step| mix(step as f32 / SELECTION_STEPS as f32))
-        .find(|ground| inks.iter().all(|ink| contrast(*ink, *ground) >= 4.5))
-        .unwrap_or(tokens.surface)
+/// How selected text is drawn, in the message box, in messages, and in every other field: on the
+/// palette's full accent, in the ink accent buttons are drawn in, as a native text field draws
+/// it. Links, tags, and code in a selection take that ink too. Under forced colours the accent
+/// and its ink are the system's `Highlight` and `HighlightText` (`forced_colors`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Selection {
+    /// What the selection is drawn on, over a run's own background.
+    pub ground: Rgba,
+    /// What the selected glyphs, underlines, and strikethroughs are drawn in where they lie on
+    /// the ground. What of a glyph reaches past it keeps the text's own colour.
+    pub ink: Rgba,
 }
 
-/// How many steps [`selection`] takes from the soft accent to the surface.
-const SELECTION_STEPS: u32 = 20;
+/// [`Selection`] in `tokens`.
+pub fn selection(tokens: &Tokens) -> Selection {
+    Selection {
+        ground: tokens.accent,
+        ink: tokens.accent_contrast,
+    }
+}
 
 /// WCAG's relative luminance of an sRGB colour.
 pub(crate) fn luminance(color: Rgba) -> f32 {
@@ -309,7 +293,8 @@ fn kit_theme(tokens: &Tokens, scheme: Scheme, palette: Palette, forced: bool) ->
     colors.input = hex(tokens.line);
     colors.ring = hex(tokens.accent);
     colors.caret = hex(tokens.ink);
-    colors.selection = hex(selection(tokens));
+    colors.selection = hex(selection(tokens).ground);
+    colors.selection_foreground = hex(selection(tokens).ink);
     colors.link = hex(tokens.accent);
     colors.link_hover = hex(tokens.accent_strong);
     colors.link_active = hex(tokens.accent_strong);
@@ -408,27 +393,34 @@ mod tests {
         }
     }
 
-    /// Selected text keeps its colour and is drawn on [`selection`], so every ink a message or the
-    /// message box draws text in reaches 4.5:1 on it too.
+    /// Selected text is drawn in [`selection`]'s ink, which reaches 4.5:1 on its ground, and
+    /// the ground stands apart from every surface text is selected on by 3:1, as WCAG asks of
+    /// what tells a part of the page from its neighbours.
     #[test]
-    fn selected_text_keeps_small_text_contrast() {
+    fn selected_text_keeps_small_text_contrast_and_the_selection_shows() {
         let mut failures = Vec::new();
         for palette in Palette::ALL {
             for scheme in [Scheme::Light, Scheme::Dark] {
                 for level in [Contrast::Standard, Contrast::More] {
                     let tokens = palette.tokens(scheme, level);
-                    for (ink_name, ink) in [
-                        ("ink", tokens.ink),
-                        ("ink-muted", tokens.ink_muted),
-                        ("ink-faint", tokens.ink_faint),
-                        ("accent", tokens.accent),
-                        ("danger", tokens.danger),
+                    let Selection { ground, ink } = selection(tokens);
+                    let ratio = contrast(ink, ground);
+                    if ratio < 4.5 {
+                        failures.push(format!(
+                            "{} {scheme:?} {level:?}: the ink on the selection is {ratio:.2}:1",
+                            palette.name()
+                        ));
+                    }
+                    for (surface_name, surface) in [
+                        ("surface", tokens.surface),
+                        ("surface-raised", tokens.surface_raised),
+                        ("surface-sunken", tokens.surface_sunken),
                     ] {
-                        let ratio = contrast(ink, selection(tokens));
-                        if ratio < 4.5 {
+                        let apart = contrast(ground, surface);
+                        if apart < 3. {
                             failures.push(format!(
-                                "{} {scheme:?} {level:?}: {ink_name} on the selection is \
-                                 {ratio:.2}:1",
+                                "{} {scheme:?} {level:?}: the selection on {surface_name} is \
+                                 {apart:.2}:1",
                                 palette.name()
                             ));
                         }
@@ -437,15 +429,6 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
-        // It stays the soft accent wherever that already passes, and a selection still shows.
-        let light = Palette::DEFAULT.tokens(Scheme::Light, Contrast::Standard);
-        assert_eq!(selection(light), light.accent_soft);
-        for palette in Palette::ALL {
-            for scheme in [Scheme::Light, Scheme::Dark] {
-                let tokens = palette.tokens(scheme, Contrast::Standard);
-                assert_ne!(selection(tokens), tokens.surface, "{}", palette.name());
-            }
-        }
     }
 
     /// Why a pair of colours the client draws text in is left short of 4.5:1.

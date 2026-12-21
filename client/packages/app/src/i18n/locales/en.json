@@ -1649,7 +1649,6 @@
     "menu": "Your status",
     "change": "Change your status: {status}",
     "descriptions": {
-      "online": "Online or away, by whether you're using Aspen",
       "away": "Away, even while you're using Aspen",
       "doNotDisturb": "No notifications, calls, or unread marks",
       "invisible": "Offline to everyone else"

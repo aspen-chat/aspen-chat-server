@@ -524,7 +524,8 @@ impl SecurityPanel {
                 match added {
                     Ok(Some(added)) => {
                         panel.totp = None;
-                        if let Some(issued) = added.recovery_codes {
+                        // Absent, from a deployment that left out a null, or null: none issued.
+                        if let Some(issued) = added.recovery_codes.flatten() {
                             codes::show(&panel.client, &panel.io, issued, window, cx);
                         }
                         panel.reload(cx);

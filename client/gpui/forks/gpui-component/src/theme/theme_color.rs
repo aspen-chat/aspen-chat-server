@@ -231,6 +231,9 @@ pub struct ThemeColor {
     pub secondary_hover: Hsla,
     /// Input selection background color.
     pub selection: Hsla,
+    /// Aspen fork: what an input's selected text is drawn in; transparent leaves it in its own
+    /// colours.
+    pub selection_foreground: Hsla,
     /// Sidebar background color.
     pub sidebar: Hsla,
     /// Sidebar accent background color.
@@ -493,6 +496,7 @@ define_theme_tokens! {
     secondary_foreground,
     secondary_hover,
     selection,
+    selection_foreground,
     sidebar,
     sidebar_accent,
     sidebar_accent_foreground,

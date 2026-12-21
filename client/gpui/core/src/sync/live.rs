@@ -5,7 +5,7 @@
 
 use super::{Status, Sync};
 use crate::mana::ChannelMana;
-use crate::net::Error;
+use crate::net::{Error, limits_of};
 use crate::preferences::TYPING_NOTICES;
 use crate::store::ChosenPresence;
 use aspen_client_api::PresenceOverrideRequest;
@@ -439,7 +439,7 @@ impl Sync {
     pub(super) async fn limits(&self) -> Result<Limits, Error> {
         match self.0.client.known_limits() {
             Some(limits) => Ok(limits),
-            None => Ok(self.0.client.deployment_profile().await?.limits),
+            None => Ok(limits_of(&self.0.client.deployment_profile().await?)),
         }
     }
 

@@ -3,7 +3,7 @@
 //! the text between its two ends in reading order, drawn over exactly the clusters it holds, and
 //! copying gives that text.
 
-use crate::theme::{ActiveTokens as _, selection};
+use crate::theme::{ActiveTokens as _, Selection, selection};
 use gpui_kit::base::{TextSelectionHandle, TextSelectionRegistration, TextSelectionRun};
 use gpui_kit::*;
 
@@ -120,12 +120,16 @@ impl Element for SelectableLine {
         if copied != handle.projected_copy_text(cx) {
             window.refresh();
         }
-        let ground = selection(cx.tokens());
-        for range in projection.ranges().iter().flatten() {
-            for selected in self.layout.selection_bounds(range.clone(), window) {
-                window.paint_quad(fill(selected, ground));
-            }
-        }
+        // The text draws its selection itself, over its runs' backgrounds (code, a tag) and
+        // beneath its glyphs, which it draws in the selection's ink.
+        let Selection { ground, ink } = selection(cx.tokens());
+        let ranges: Vec<_> = projection.ranges().iter().flatten().cloned().collect();
+        self.layout
+            .set_selected((!ranges.is_empty()).then(|| SelectedText {
+                ranges,
+                ground: ground.into(),
+                ink: ink.into(),
+            }));
         self.child.paint(window, cx);
     }
 }

@@ -158,9 +158,9 @@ pub fn dot(status: UserOnlineStatus, large: bool, ground: Rgba, cx: &App) -> Any
         .into_any_element()
 }
 
-/// One status in the menu: its mark, its name, and what it does beneath; the one in force is
-/// ticked by the menu.
-fn choice_row(status: UserOnlineStatus, detail: String, cx: &App) -> AnyElement {
+/// One status in the menu: its mark, its name, and what it does beneath where
+/// `status_description` says; the one in force is ticked by the menu.
+fn choice_row(status: UserOnlineStatus, cx: &App) -> AnyElement {
     h_flex()
         .gap_2()
         .items_center()
@@ -169,12 +169,12 @@ fn choice_row(status: UserOnlineStatus, detail: String, cx: &App) -> AnyElement 
             v_flex()
                 .min_w_0()
                 .child(div().text_sm().child(status_name(status)))
-                .child(
+                .children(status_description(status).map(|detail| {
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(detail),
-                ),
+                        .child(detail)
+                })),
         )
         .into_any_element()
 }
@@ -200,16 +200,10 @@ pub fn menu(
     });
     let online = {
         let sources = sources.clone();
-        PopupMenuItem::element(|_, cx| {
-            choice_row(
-                UserOnlineStatus::Online,
-                status_description(UserOnlineStatus::Online),
-                cx,
-            )
-        })
-        .accessibility_label(status_name(UserOnlineStatus::Online))
-        .checked(chosen.is_none())
-        .on_click(move |_, window, cx| choose(&sources, None, None, window, cx))
+        PopupMenuItem::element(|_, cx| choice_row(UserOnlineStatus::Online, cx))
+            .accessibility_label(status_name(UserOnlineStatus::Online))
+            .checked(chosen.is_none())
+            .on_click(move |_, window, cx| choose(&sources, None, None, window, cx))
     };
     let mut popup = popup
         .accessibility_label(tr::presence::menu())

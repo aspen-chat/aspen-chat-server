@@ -154,8 +154,14 @@ impl Gallery {
                 (picture.shown(), Seen::Reading)
             }
         };
-        // The size its message says, so it takes the same room whichever of its copies is drawn.
-        let natural = known_size(picture).or_else(|| media.source_size(src));
+        // The shown file's own size once it is decoded, past which it is never enlarged, as a
+        // browser draws an `img` no larger than its pixels, whatever its message says of it. Until
+        // then the size its message says, so it takes the same room whichever of its copies is
+        // drawn.
+        let natural = media
+            .source_size(picture.shown())
+            .or_else(|| known_size(picture))
+            .or_else(|| media.source_size(src));
         let room = match natural {
             Some(natural) => fitted(natural, stage),
             None => size(UNKNOWN_SIDE, UNKNOWN_SIDE),
@@ -194,6 +200,7 @@ impl Gallery {
                         .aria_label(picture.alt(|name| tr::image_alt(name)))
                         .size_full()
                         .child(image)
+                        .test_support()
                         .into_any_element()
                 } else {
                     image.into_any_element()
@@ -276,7 +283,9 @@ impl Gallery {
                     picture.alt(|name| tr::image_alt(name))
                 };
                 let current = at == self.index;
-                Button::new(("gallery-thumbnail", at))
+                // Each thumbnail takes the pointer, and the row between and beside them is
+                // nothing in particular, which a click leaves the gallery by.
+                let thumbnail = Button::new(("gallery-thumbnail", at))
                     .text()
                     .size(THUMBNAIL)
                     .rounded(px(6.))
@@ -303,8 +312,8 @@ impl Gallery {
                                 }
                             }),
                     )
-                    .on_click(cx.listener(move |gallery, _, _, cx| gallery.go(at, cx)))
-                    .into_any_element()
+                    .on_click(cx.listener(move |gallery, _, _, cx| gallery.go(at, cx)));
+                div().occlude().child(thumbnail).into_any_element()
             })
             .collect();
         let row = h_flex()
@@ -320,7 +329,7 @@ impl Gallery {
         let row = row
             .overflow_x_scroll()
             .track_scroll(&self.moving.thumbnails);
-        row.occlude().children(thumbnails)
+        row.children(thumbnails)
     }
 }
 

@@ -284,7 +284,7 @@ mod tests {
                 (tokens.ink, tokens.surface),
                 (tokens.accent, tokens.surface),
                 (tokens.accent_contrast, tokens.accent),
-                (tokens.ink, selection(&tokens)),
+                (selection(&tokens).ink, selection(&tokens).ground),
             ] {
                 let ratio = contrast(ink, ground);
                 assert!(
@@ -292,7 +292,7 @@ mod tests {
                     "{name}: {ink:?} on {ground:?} is {ratio:.2}:1"
                 );
             }
-            assert_ne!(selection(&tokens), tokens.surface, "{name}");
+            assert_ne!(selection(&tokens).ground, tokens.surface, "{name}");
         }
     }
 

@@ -1,9 +1,18 @@
 //! A visual row whose offsets remain in source UTF-8 bytes.
-use gpui::{App, Pixels, Point, ShapedLine, SharedString, TextAlign, Window, point, px};
+use gpui::{App, Hsla, Pixels, Point, ShapedLine, SharedString, TextAlign, Window, point, px};
 use smallvec::{SmallVec, smallvec};
 use std::{ops::Range, rc::Rc};
 
 use super::cell_index::CellIndex;
+
+/// What [`InputLine::paint_pass`] draws.
+#[derive(Clone, Copy)]
+enum Pass<'a> {
+    Background,
+    Glyphs,
+    /// The glyphs, the bytes of these ranges in the row's indices drawn in the ink.
+    Selected(&'a [Range<usize>], Hsla),
+}
 
 pub(crate) struct InlineFragment {
     pub(crate) range: Range<usize>,
@@ -265,7 +274,7 @@ impl InputLine {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.paint_pass(pos, height, align, width, false, window, cx);
+        self.paint_pass(pos, height, align, width, Pass::Glyphs, window, cx);
     }
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint_background(
@@ -277,7 +286,31 @@ impl InputLine {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.paint_pass(pos, height, align, width, true, window, cx);
+        self.paint_pass(pos, height, align, width, Pass::Background, window, cx);
+    }
+    /// Aspen fork: [`Self::paint`], with the bytes of `selected` (in this row's indices) drawn
+    /// in `ink`, from the same shaped glyphs ([`ShapedLine::paint_selected`]).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_selected(
+        &self,
+        pos: Point<Pixels>,
+        height: Pixels,
+        align: TextAlign,
+        width: Option<Pixels>,
+        selected: &[Range<usize>],
+        ink: Hsla,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.paint_pass(
+            pos,
+            height,
+            align,
+            width,
+            Pass::Selected(selected, ink),
+            window,
+            cx,
+        );
     }
     #[allow(clippy::too_many_arguments)]
     fn paint_pass(
@@ -286,19 +319,43 @@ impl InputLine {
         height: Pixels,
         align: TextAlign,
         width: Option<Pixels>,
-        background: bool,
+        pass: Pass<'_>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let paint = |line: &ShapedLine, pos, align, width, window: &mut Window, cx: &mut App| {
-            if background {
-                let _ = line.paint_background(pos, height, align, width, window, cx);
-            } else {
-                let _ = line.paint(pos, height, align, width, window, cx);
+        // `covers` is the bytes of the row the shaped line draws: none for an inlay, whose text
+        // is not the row's.
+        let paint = |line: &ShapedLine,
+                     covers: Range<usize>,
+                     pos,
+                     align,
+                     width,
+                     window: &mut Window,
+                     cx: &mut App| {
+            match pass {
+                Pass::Background => {
+                    let _ = line.paint_background(pos, height, align, width, window, cx);
+                }
+                Pass::Glyphs => {
+                    let _ = line.paint(pos, height, align, width, window, cx);
+                }
+                Pass::Selected(selected, ink) => {
+                    let (start, end) = (covers.start, covers.end);
+                    let within: SmallVec<[Range<usize>; 2]> = selected
+                        .iter()
+                        .map(|range| {
+                            range.start.clamp(start, end) - start
+                                ..range.end.clamp(start, end) - start
+                        })
+                        .filter(|range| !range.is_empty())
+                        .collect();
+                    let _ =
+                        line.paint_selected(pos, height, align, width, &within, ink, window, cx);
+                }
             }
         };
         match &self.content {
-            Content::Text(line) => paint(line, pos, align, width, window, cx),
+            Content::Text(line) => paint(line, 0..line.len, pos, align, width, window, cx),
             Content::Inline(fragments) => {
                 let remaining = (width.unwrap_or(self.width) - self.width).max(px(0.));
                 let offset = match align {
@@ -310,6 +367,7 @@ impl InputLine {
                     if let Some(line) = &f.text {
                         paint(
                             line,
+                            f.range.clone(),
                             pos + point(offset + f.x, px(0.)),
                             TextAlign::Left,
                             None,

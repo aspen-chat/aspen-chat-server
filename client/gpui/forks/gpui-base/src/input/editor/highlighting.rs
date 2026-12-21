@@ -117,6 +117,9 @@ pub struct InputEditorStyle {
     pub background: Hsla,
     pub border: Hsla,
     pub selection: Hsla,
+    /// Aspen fork: what selected text is drawn in, as `::selection`'s `color` is; transparent
+    /// leaves it in its own colours.
+    pub selection_foreground: Hsla,
     pub caret: Hsla,
     pub diagnostics: DiagnosticColors,
     pub highlight_styles: SharedHighlightStyleResolver,
@@ -176,6 +179,7 @@ impl Default for InputEditorStyle {
             background: Hsla::default(),
             border: Hsla::default(),
             selection: Hsla::default(),
+            selection_foreground: Hsla::default(),
             caret: Hsla::default(),
             diagnostics: DiagnosticColors::default(),
             highlight_styles: Arc::new(NoHighlightStyles),

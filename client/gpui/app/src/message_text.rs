@@ -166,6 +166,18 @@ impl MessageText {
         rems(self.line_height(size).0 - self.sized(size).0)
     }
 
+    /// The height of a line of [`MessageText::field`]'s text, before the window rounds it to a
+    /// whole pixel.
+    pub fn field_line_height(self) -> Rems {
+        rems(BODY.0 * self.field_factor() * self.system * LINE_HEIGHT * self.spacing)
+    }
+
+    /// What [`MessageText::field`] multiplies its text's size by: the message text size's, but
+    /// never smaller than a rem.
+    fn field_factor(self) -> f32 {
+        self.factor().max(1.)
+    }
+
     /// Draws `field` (the message box, a message being edited) with its text at the message
     /// text size but never below a rem, 16 pixels, as every Aspen client draws it
     /// (`message-box-text` in the TypeScript client, where iOS would zoom into a smaller field).
@@ -173,7 +185,7 @@ impl MessageText {
     pub fn field(self, field: impl Styled + IntoElement) -> Scaled {
         Scaled {
             scale: TextScale {
-                size: self.factor().max(1.),
+                size: self.field_factor(),
                 line_height: self.spacing,
             },
             child: field

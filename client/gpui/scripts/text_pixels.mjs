@@ -83,7 +83,7 @@ html, body { margin: 0; background: ${plan.paper}; }
   /* As the TypeScript client sets a message's body and its paragraphs (\`.message-body\`). */
   overflow-wrap: anywhere; white-space: pre-wrap;
 }
-#line::selection { background: ${plan.selection}; color: ${plan.ink}; }
+#line::selection { background: ${plan.selection}; color: ${plan.selectionInk}; }
 </style><div id="line" dir="${entry.rightToLeft ? "rtl" : "ltr"}">${escape(entry.text)}</div>`;
 }
 
@@ -116,14 +116,18 @@ for (const entry of plan.cases) {
   await tab.goto(pathToFileURL(file).href);
   await tab.evaluate(() => document.fonts.ready);
   await tab.screenshot({ path: `${directory}/${entry.id}.chromium.png` });
-  await tab.evaluate(([start, end]) => {
+  // Where Chromium draws the selection's ground, for the comparison to take it back to the
+  // paper: the range's boxes, in CSS pixels, as left, top, right, bottom.
+  const grounds = await tab.evaluate(([start, end]) => {
     const text = document.getElementById("line").firstChild;
     const range = document.createRange();
     range.setStart(text, start);
     range.setEnd(text, end);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
+    return Array.from(range.getClientRects(), (box) => [box.left, box.top, box.right, box.bottom]);
   }, entry.selected);
+  writeFileSync(`${directory}/${entry.id}.selected.rects.json`, JSON.stringify(grounds));
   await tab.screenshot({ path: `${directory}/${entry.id}.selected.chromium.png` });
   if (entry.chosen) {
     continue;

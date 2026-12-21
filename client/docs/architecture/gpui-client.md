@@ -95,8 +95,13 @@ the other's files or both run the same vectors.
   build fails on a property the baseline names that the document no longer requires, and on a schema
   it names that the document lacks. `api/baseline.py <openapi.yaml>` writes the baseline, moved
   forward only once no deployment older than that document is read, with `--late` for a property the
-  document requires that one still read leaves out. `aspen_wire`'s records are the server's to mark
-  (`#[message_gen(default)]`).
+  document requires that one still read leaves out. An option of a union that holds fields of its
+  own is named in the baseline as the build script names the schema it writes for it
+  (`PasskeyCeremonyOutcomePasskeyAdded`), so its properties are held the same way. Where an absent
+  property has a meaning, one function says it for every reader: `net::limits_of` holds a deployment
+  whose profile predates `limits` to this build's own (`aspen_wire`'s `LIMITS`), and
+  `ReviewedMessage::removed` reads an absent `removedAttachments` as none. `aspen_wire`'s records
+  are the server's to mark (`#[message_gen(default)]`).
 - **The strings.** `core`'s build script reads the TypeScript client's catalogue,
   `client/packages/app/src/i18n/locales/*.json`, as written, and makes a function for each string,
   taking the arguments its English template names; the templates are ICU MessageFormat, formatted
@@ -441,15 +446,33 @@ message may hold, in real words, each case naming the checks it takes beyond tho
   `docs/development/ci.md`); `node client/gpui/scripts/text_pixels.mjs <directory>` writes both
   pictures of every case there, and a difference picture of each pair over the threshold. Each case
   is drawn plain and selected a second time (`<case>.chosen`) with Intel One Mono registered as a
-  family the reader chose, so a chosen family's selection is held to Chromium's too.
+  family the reader chose, so a chosen family's selection is held to Chromium's too. A selected pair
+  is scored by its text alone: where each picture drew its ground (found in the pixels, as Chromium
+  runs it past a wrapped line's end), the ground and the selection's ink are taken back to the paper
+  and the text's ink, so the grounds' extents, which differ by design, are not scored. Each selected
+  case is drawn again with its selection in colours no case uses, and fails where a selected
+  grapheme's box shows the paper, where anything off the ground is drawn otherwise than with nothing
+  selected, or where a selected glyph on the ground is left in the text's ink (the selected bytes
+  drawn alone say which glyphs are selected). The run fails unless some selected glyph reaches past
+  its ground, so clipping the ink to it is tried.
 
 - **Selecting.** A message's text is selectable: each line is a `selectable::SelectableLine`, which
   takes part in the window's text selection (gpui-base's `TextSelection`), draws the selection as a
   box per run of selected clusters (`TextLayout::selection_bounds`), and copies the logical text
   between a drag's two carets. The message box (gpui-base's input, forked) draws its selection the
-  same way, and its arrow keys follow the paragraph's direction as Chromium's do. What a selection
-  is drawn on is `theme::selection`: the palette's soft accent, taken toward the surface until every
-  ink keeps 4.5:1 on it.
+  same way, and its arrow keys follow the paragraph's direction as Chromium's do. A selection is
+  drawn as a native text field draws it, on the palette's full accent in the ink accent buttons take
+  (`theme::selection`; `Highlight` and `HighlightText` under forced colours), which the theme's test
+  holds to 4.5:1 on the ground, the ground to 3:1 against every surface. As Chromium draws it, the
+  glyphs are drawn first, then the grounds, then each line again with its selected runs in the ink,
+  clipped to each ground it reaches: from the same shaped glyphs, never shaped a second time, so the
+  copy lies exactly over the first. A glyph reaching past its ground (a mark stacked above, a swash)
+  keeps the text's colour there, and the marks a line beside it reaches into the ground with are
+  drawn again over it, in the ink where they are selected. Each glyph takes the colour of the run
+  its own byte is in, whatever order right-to-left and bidirectional text draws glyphs in.
+  `--example selection` checks it in every palette, and a link, a tag, and a custom emoji amid
+  Arabic before anything is selected: each drawn in its own colours, where its element lies, and
+  nothing beside it in them. `--example budget` measures the cost.
 
 - **Han by language.** One Han character is drawn differently in Simplified, Traditional, and Hong
   Kong Chinese, Japanese, and Korean. The regional faces end the fallback chain, the one the
@@ -684,9 +707,10 @@ What differs from the TypeScript client:
   before the stream's `ready` does not wait for the replay, and would otherwise land before messages
   older than it. The TypeScript client's store takes such a message in.
 - **The typing line, the channel mana bar, saved messages, and the scheduled list keep the app's
-  text size.** The TypeScript client draws them at the message text size too, and sizes the foot of
-  the channel list beside the typing line to match (`composer-foot-height`); this client's foot is
-  of fixed height (`app::foot`).
+  text size.** The TypeScript client draws them at the message text size too. Both clients size the
+  user bar at the channel list's foot to the composer at rest (`composer-foot-height` there,
+  `app::foot` here), so it follows the message box's text size and spacing with this typing line as
+  with that one.
 
 **Scroll diagnostics** (`app::scroll_diagnostics`) record what the list does with its offset, as
 `scrollDiagnostics.ts` does in a `VITE_SCROLL_DEBUG=1` build: in a debug build run with
@@ -785,6 +809,15 @@ the view by the row at its top, so a text card whose lines replace its skeleton 
 it. While the ID wizard is on, every file offers to copy its id (`attachments::controls`): beside a
 file's chip, in a text card's head, and over a picture, a poster, or a covered card's cover, where
 it stays usable without revealing what the cover hides.
+
+The gallery (`app::gallery`, `ImageGallery.tsx`) fits each picture to its stage and never draws it
+larger than the file it shows, one of the file's pixels to a logical pixel, as a browser draws an
+`img`: once the file is decoded its own size decides, whatever its message says, and until then the
+message's size keeps its room, whichever copy stands in. Its neighbours, the swipe between them, and
+a spoiler's cover take the same room; a zoom keeps its own limits. A click pressed and let go on
+nothing in particular, neither the picture, a control, nor a thumbnail, closes it as Escape does,
+focus going back where it was; the row of thumbnails takes the pointer only where a thumbnail is.
+`--example attachments` checks both.
 
 What differs from the TypeScript client:
 
@@ -1146,8 +1179,13 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   sample again within `MEMBER_RESAMPLE_SPREAD`, as the TypeScript client does.
 - **Right to left**, every row and pane mirrors, through gpui-kit's `LayoutDirection` and its
   logical spacing (`LogicalStyledExt`).
-- **The foot.** The user bar at the sidebar's foot is as tall as a channel's foot at rest, so the
-  rules over them meet in one line; both are drawn from `app::foot`'s dimensions.
+- **The foot.** The user bar at the sidebar's foot is as tall as a channel's foot at rest (the
+  typing line, and the form around an empty box of one line beside its buttons), so the rules over
+  them meet in one line at every zoom, message text size and spacing, and system text size; both are
+  drawn from `app::foot`'s dimensions, which it adds up as layout rounds each to the window's device
+  pixels. A reply, a file, the schedule bar, or a second line makes the composer alone taller, its
+  rule rising above the user bar's, as in the TypeScript client. `app/examples/foot.rs` measures
+  both tops at every setting and checks that each of those raises the composer's alone.
 
 `app/examples/sidebar.rs` drives all of this headlessly against a deployment, checks what each
 change leaves there, and saves a screen of each state; `app/examples/community_menu.rs` does the
@@ -3108,10 +3146,11 @@ by construction where it can:
 - **A message's text** is read in its order (`markdown.rs`, `custom_emoji::EmojiText`): headings,
   lists and their items, quotes, tables, code, and the rules between as what they are, and a line
   with a link, a concealed spoiler, or someone's tag in it as a paragraph of its words and those
-  controls where they stand. Each of them is a stop of the Tab key, and Enter opens a link. A line
-  that reads right to left says so. What the line is drawn as is kept from the tree
-  (`Window::unsaid`), since it holds a concealed spoiler's words. The language a message is written
-  in is nobody's to say: the app is told none.
+  controls where they stand, each placed by the rows its text is drawn in
+  (`TextLayout::row_bounds`), whichever way the text reads. Each of them is a stop of the Tab key,
+  and Enter opens a link. A line that reads right to left says so. What the line is drawn as is kept
+  from the tree (`Window::unsaid`), since it holds a concealed spoiler's words. The language a
+  message is written in is nobody's to say: the app is told none.
 - **The places in the sidebar** (communities, channels, DMs) are links, the one open selected, as
   the TypeScript client's are: each holds buttons of its own (its menu, its drag handle), which a
   list box's option may not. A list one is chosen from whose rows hold buttons, as the roles do, is

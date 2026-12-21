@@ -21,7 +21,7 @@ use aspen_client_core::composer::schedule::{
 };
 use aspen_client_core::emoji::data;
 use aspen_client_core::i18n::{self, DateFieldPiece, tr};
-use aspen_client_core::net::{Client, MemoryStorage, Runtime as _, Spawn};
+use aspen_client_core::net::{Client, MemoryStorage, Runtime as _, Spawn, limits_of};
 use aspen_client_core::sync::{Status, Sync};
 use aspen_client_io::Io;
 use aspen_gpui::emoji_picker::{self, PickedEmoji};
@@ -176,9 +176,8 @@ fn main() {
     let target_ms = moment_of(target, &offset);
 
     // A time past the deployment's furthest is refused in the dialog, and nothing is scheduled.
-    let limits = block_on(member.deployment_profile())
-        .expect("the deployment's profile")
-        .limits;
+    let limits =
+        limits_of(&block_on(member.deployment_profile()).expect("the deployment's profile"));
     let bounds = ScheduleBounds::from(&limits);
     let too_far = (local_date_time(io.now_ms(), &offset).date()
         + Days::seconds(i64::from(bounds.max_ahead_seconds))
