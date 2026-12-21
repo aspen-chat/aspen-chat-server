@@ -1763,6 +1763,25 @@
     "sendAgain": "Send again",
     "discard": "Discard"
   },
+  "heard": {
+    "spoiler": "hidden spoiler",
+    "quote": "Quote: {text}",
+    "ticked": "Done: {text}",
+    "unticked": "Not done: {text}",
+    "hiddenImage": "Image hidden as a spoiler",
+    "hiddenFile": "File hidden as a spoiler",
+    "video": "Video: {name}",
+    "audio": "Audio: {name}",
+    "file": "File: {name}",
+    "preview": "Link to: {title}",
+    "quoting": "Quoting {name}: {text}",
+    "field": "{label}: {value}",
+    "tagsYou": "Tags you",
+    "edited": "Edited",
+    "pinned": "Pinned",
+    "reactions": "Reactions: {reactions}",
+    "reaction": "{emoji} {count, number}"
+  },
   "pending": {
     "label": "Messages not sent yet",
     "uploading": "Sending once its files have uploaded…",

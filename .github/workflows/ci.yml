@@ -626,6 +626,8 @@ jobs:
           (cd forks/accesskit_android && cargo test)
           cp Cargo.lock forks/accesskit_atspi_common/
           (cd forks/accesskit_atspi_common && cargo test)
+          cp Cargo.lock forks/accesskit_unix/
+          (cd forks/accesskit_unix && cargo test)
           cp Cargo.lock forks/gpui_platform_web/
           (cd forks/gpui_platform_web && cargo test)
           cp Cargo.lock forks/gpui_platform_linux/

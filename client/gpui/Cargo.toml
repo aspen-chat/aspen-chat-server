@@ -58,6 +58,10 @@ accesskit_android = { path = "forks/accesskit_android" }
 # nodes are in a live region: 0.19.1 exposes main, navigation, and every other landmark alike, so
 # Orca can neither name one nor move to the main one, and reads a disabled button as pressable.
 accesskit_atspi_common = { path = "forks/accesskit_atspi_common" }
+# AccessKit's Linux adapter, made to say what it adds and removes in the form libatspi reads:
+# 0.22.1's signals are refused, so a control Orca has spoken of that leaves and comes back stays
+# dead to it, and it says nothing of the control however it is reached.
+accesskit_unix = { path = "forks/accesskit_unix" }
 # gpui-kit's components, made to name the Close buttons of their dialogs, sheets, alerts, and
 # notifications in the app's language (`set_close_label`), where 1.0.0 names them "Close" in every
 # one, and to keep an icon-only button's tooltip its name.

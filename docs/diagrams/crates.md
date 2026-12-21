@@ -233,6 +233,7 @@ flowchart TB
         fork_gpui_base[/"gpui-base<br/>the message box's selections<br/>by cluster, arrows by paragraph,<br/>popovers named or a menu's"/]
         fork_gpui_component[/"gpui-component<br/>Close named in the app's language,<br/>icon buttons' tooltips their names,<br/>overlays below the title bar"/]
         fork_accesskit_atspi[/"accesskit_atspi_common<br/>landmarks, disabled controls,<br/>and live regions said to AT-SPI"/]
+        fork_accesskit_unix[/"accesskit_unix<br/>nodes said gone and back<br/>as libatspi reads it"/]
         fork_platform_apple[/"gpui_platform_apple<br/>shaped as on Linux,<br/>drawn by Core Text"/]
         fork_platform_macos[/"gpui_platform_macos<br/>AppKit windows hidden<br/>in the Dock and shown again"/]
         fork_platform_linux[/"gpui_platform_linux<br/>Wayland and X11 windows<br/>hidden and shown again"/]
@@ -282,7 +283,7 @@ flowchart TB
     fork_platform_apple -- "its text system,<br/>without the renderer" --> fork_renderer
     gpui_kit --> fork_gpui_base & fork_gpui_component
     fork_gpui_component --> fork_gpui_base
-    fork_platform_linux -- "through accesskit_unix" --> fork_accesskit_atspi
+    fork_platform_linux --> fork_accesskit_unix --> fork_accesskit_atspi
     fork_renderer --> fork_cosmic
     fork_cosmic --> fork_harfrust
     gpui_android --> gpui_app & gpui_io & gpui_kit & fork_platform_android

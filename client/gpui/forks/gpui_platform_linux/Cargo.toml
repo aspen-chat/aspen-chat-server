@@ -26,6 +26,7 @@ resolver = "2"
 # `PlatformWindow::set_shown` its windows implement.
 [patch.crates-io]
 accesskit_atspi_common = { path = "../accesskit_atspi_common" }
+accesskit_unix = { path = "../accesskit_unix" }
 cosmic-text = { path = "../cosmic-text" }
 gpui = { path = "../gpui" }
 gpui_renderer_wgpu = { path = "../gpui_renderer_wgpu" }

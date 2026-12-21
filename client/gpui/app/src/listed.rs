@@ -12,6 +12,7 @@ use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::avatar::{AvatarSize, avatar};
 use crate::embed::{self, BrowserView};
 use crate::gallery::Gallery;
+use crate::heard::{Teller, joined};
 use crate::icons::Icon;
 use crate::layout::IconButton as _;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
@@ -362,6 +363,29 @@ impl Bodies {
             .into_any_element()
     }
 
+    /// `message` as assistive technology is told it (`crate::heard`), with its spoilers as the
+    /// reader left them here.
+    pub fn heard(
+        &self,
+        message: &Message,
+        community: Option<CommunityId>,
+        store: &RecordStore,
+    ) -> String {
+        Teller {
+            store,
+            sync: &self.sync,
+            community,
+            hosts: &self.hosts,
+            revealed: &self.revealed,
+            revealed_files: self.revealed_files.get(&message.id),
+            loopback: self.loopback,
+            time: &|at| i18n::date_time(self.io.local_time(at)),
+            document: &|message| self.document(message),
+        }
+        .heard(message)
+        .whole()
+    }
+
     /// Forgets what was done to messages no longer listed.
     pub fn retain(&mut self, listed: &HashSet<MessageId>) {
         self.documents
@@ -513,9 +537,12 @@ pub fn unread_mark(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A "Go to message" link, which runs `on_go` and then goes to `destination`.
+/// A "Go to message" link, which runs `on_go` and then goes to `destination`. It is named by
+/// `said`, what it leads to, before its own words: to a screen reader it stands alone, and is all
+/// that is said of what it stands beside as the reader moves from one to the next.
 pub fn go_link(
     id: SharedString,
+    said: String,
     destination: Destination,
     on_go: Option<Run>,
     navigate: &Navigate,
@@ -526,7 +553,7 @@ pub fn go_link(
         .id(id)
         .test_support()
         .role(Role::Link)
-        .aria_label(tr::pins::jump())
+        .aria_label(joined([said, tr::pins::jump()]))
         .tab_index(0)
         .flex_none()
         .px_1()
@@ -582,6 +609,18 @@ pub fn row(
     let sent = listed
         .message
         .map(|message| i18n::date_time(io.local_time(message.timestamp.timestamp_millis())));
+    let label = match listed.message {
+        _ if blocked => tr::blocking::blocked_messages(1),
+        Some(message) => joined(
+            listed
+                .unread
+                .then(tr::activity::unread)
+                .into_iter()
+                .chain([bodies.read(cx).heard(message, listed.community, &store)])
+                .chain(listed.place.clone()),
+        ),
+        None => tr::loading(),
+    };
     let body = match listed.message {
         _ if blocked => div()
             .italic()
@@ -649,6 +688,7 @@ pub fn row(
                     |destination| {
                         go_link(
                             SharedString::from(format!("go-{id}")),
+                            label.clone(),
                             destination,
                             listed.on_go.clone(),
                             navigate,
@@ -658,15 +698,17 @@ pub fn row(
                 ))
                 .children(listed.actions.iter().map(RowAction::button)),
         );
-    let label = match &sent {
-        Some(sent) => format!("{name}, {sent}"),
-        None => tr::loading(),
-    };
     let frame = h_flex()
         .id(SharedString::from(format!("listed-{id}")))
         .test_support()
         .role(Role::ListItem)
         .aria_label(label)
+        // A message with nothing to go by is a stop of the Tab key itself, as the way to every
+        // other is: otherwise the keyboard would reach nothing that says it.
+        .when(listed.go.is_none() && listed.message.is_some(), |row| {
+            row.tab_index(0)
+                .focus_visible(|row| row.bg(tokens.surface_hover))
+        })
         .flex_row_dir(cx)
         .items_start()
         .w_full()

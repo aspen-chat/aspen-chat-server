@@ -61,38 +61,31 @@ pub fn card(
     let title = card.title.as_ref().map(|title| plugin_text(plugin, title));
     let id = message.id;
     let fields = card.fields.iter().enumerate().map(|(at, field)| {
+        let shown = value_words(&field.value, plugin, community, store, &|at| {
+            i18n::full_date_time(io.local_time(at))
+        });
         let said = |text: String| spoken::said(("card-value", at), text).test_support();
         let value = match &field.value {
-            CardValue::Plain { text } => said(text.clone()).into_any_element(),
-            CardValue::Time { at } => {
-                said(i18n::full_date_time(io.local_time(at.timestamp_millis()))).into_any_element()
-            }
-            CardValue::Count { count } => said(i18n::number(*count)).into_any_element(),
-            CardValue::Person { user } => {
-                said(person_name(*user, community, store).unwrap_or_else(tr::unknown_user))
-                    .into_any_element()
-            }
+            CardValue::Plain { .. }
+            | CardValue::Time { .. }
+            | CardValue::Count { .. }
+            | CardValue::Person { .. } => said(shown).into_any_element(),
             // The rest of the card still stands; this line says why it is not all here.
-            CardValue::Unrecognized => said(tr::plugins::unknown_card_value())
-                .text_color(tokens.ink_muted)
-                .into_any_element(),
-            CardValue::Link { url, text } => {
-                let shown = plugin_text(plugin, text);
-                match web_page_url(url) {
-                    None => said(shown).into_any_element(),
-                    Some(href) => div()
-                        .id(("card-link", at))
-                        .role(Role::Link)
-                        .aria_label(shown.clone())
-                        .tab_index(0)
-                        .text_color(tokens.accent)
-                        .underline()
-                        .cursor_pointer()
-                        .child(shown)
-                        .on_click(move |_, _, cx| cx.open_url(&href))
-                        .into_any_element(),
-                }
-            }
+            CardValue::Unrecognized => said(shown).text_color(tokens.ink_muted).into_any_element(),
+            CardValue::Link { url, .. } => match web_page_url(url) {
+                None => said(shown).into_any_element(),
+                Some(href) => div()
+                    .id(("card-link", at))
+                    .role(Role::Link)
+                    .aria_label(shown.clone())
+                    .tab_index(0)
+                    .text_color(tokens.accent)
+                    .underline()
+                    .cursor_pointer()
+                    .child(shown)
+                    .on_click(move |_, _, cx| cx.open_url(&href))
+                    .into_any_element(),
+            },
         };
         h_flex()
             .items_start()
@@ -165,6 +158,36 @@ pub fn card(
             .test_support()
             .into_any_element(),
     )
+}
+
+/// What a field of a card says, its moment written by `time` from milliseconds since the epoch.
+pub(crate) fn value_words(
+    value: &CardValue,
+    plugin: &PluginInfo,
+    community: Option<CommunityId>,
+    store: &RecordStore,
+    time: &dyn Fn(i64) -> String,
+) -> String {
+    match value {
+        CardValue::Plain { text } => text.clone(),
+        CardValue::Time { at } => time(at.timestamp_millis()),
+        CardValue::Count { count } => i18n::number(*count),
+        CardValue::Person { user } => {
+            person_name(*user, community, store).unwrap_or_else(tr::unknown_user)
+        }
+        CardValue::Link { text, .. } => plugin_text(plugin, text),
+        CardValue::Unrecognized => tr::plugins::unknown_card_value(),
+    }
+}
+
+/// What the notes plugins keep about `message` say, each as its chip does.
+pub(crate) fn note_words(message: &Message, store: &RecordStore) -> Vec<String> {
+    store
+        .annotations(message.id)
+        .into_iter()
+        .filter_map(|annotation| Note::of_message(annotation, store))
+        .map(|note| plugin_text(note.plugin, note.label))
+        .collect()
 }
 
 /// One plugin's note about a message or a person, as drawn.
@@ -347,6 +370,14 @@ fn chip(list: &str, at: usize, count: usize, note: Note, cx: &App) -> AnyElement
 /// That plugins changed `message`'s text before it was sent, naming them (`AlteredBy`), drawn
 /// where its text ends as its edited mark is.
 pub fn altered_by(message: &Message, store: &RecordStore) -> Option<AfterMark> {
+    Some(AfterMark::Words {
+        text: altered_words(message, store)?,
+        tip: tr::plugins::altered_by_hint(),
+    })
+}
+
+/// The words that plugins changed `message`'s text by, naming them; `None` where none did.
+pub(crate) fn altered_words(message: &Message, store: &RecordStore) -> Option<String> {
     if message.altered_by.is_empty() {
         return None;
     }
@@ -359,10 +390,7 @@ pub fn altered_by(message: &Message, store: &RecordStore) -> Option<AfterMark> {
                 .map_or(id.as_str(), |plugin| plugin.name.as_str())
         })
         .collect();
-    Some(AfterMark::Words {
-        text: tr::plugins::altered_by(names(&named)),
-        tip: tr::plugins::altered_by_hint(),
-    })
+    Some(tr::plugins::altered_by(names(&named)))
 }
 
 /// The plugin an account belongs to, on its card, for a plugin's own account
