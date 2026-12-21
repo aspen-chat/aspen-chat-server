@@ -50,6 +50,7 @@ mod path_builder;
 mod path_winding;
 mod platform;
 mod platform_scheduler;
+mod reveal; // Aspen fork
 mod scene;
 mod shared_uri;
 mod spring;
@@ -142,6 +143,7 @@ pub(crate) use path_winding::*;
 pub use platform::*;
 pub use profiler::*;
 pub use refineable::*;
+pub use reveal::*; // Aspen fork
 pub use scene::*;
 pub use shared_uri::*;
 pub use spring::*;

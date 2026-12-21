@@ -547,6 +547,21 @@ pub fn choose_in_settings(
     click_menu_item(cx, window, name);
 }
 
+/// Waits until the dropdown labelled `label` says that `value` is chosen.
+pub fn chosen(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, value: &str) {
+    settle_on(
+        cx,
+        window,
+        &format!("{value} chosen of {label}"),
+        |window| {
+            window
+                .find_all_by_label(label)
+                .iter()
+                .any(|dropdown| dropdown.description() == Some(value))
+        },
+    );
+}
+
 /// Chooses the language named `name` in Settings, which is open.
 pub fn choose_language(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
     choose_in_settings(

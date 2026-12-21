@@ -150,8 +150,9 @@ mod linux {
         click_label(&mut cx, window, &tr::openh264::accept());
         shows(&mut cx, window, &tr::openh264::refused(503));
         assert!(!kept.exists(), "a refused download was kept");
-        // Why it failed takes room of its own, which puts the button below the fold.
-        reveal_in_settings(&mut cx, window, Section::Audio, &tr::openh264::try_again());
+        // Why it failed takes room of its own, and is brought into view with the button below it.
+        in_view(&mut cx, window, &tr::openh264::try_again());
+        in_view(&mut cx, window, &tr::openh264::refused(503));
         save(&mut cx, window, directory, "settings-failed");
         click_label(&mut cx, window, &tr::openh264::try_again());
         shows(&mut cx, window, &tr::openh264::remove());
@@ -408,6 +409,22 @@ mod linux {
         until(cx, window, &format!("{label:?} drawn"), |window| {
             !window.find_all_by_label(label).is_empty()
         });
+    }
+
+    /// Fails unless what is labelled `label` lies whole within Settings' section shown.
+    fn in_view(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
+        linger(cx, window, Duration::from_millis(100));
+        cx.update_window(window, |_, window, _| {
+            let (at, panel) = (
+                window.find_by_label(label).bounds(),
+                window.find("settings").bounds(),
+            );
+            assert!(
+                at.top() >= panel.top() && at.bottom() <= panel.bottom(),
+                "{label:?} at {at:?} is out of {panel:?}"
+            );
+        })
+        .unwrap();
     }
 
     /// Runs the app until nothing labelled `label` is drawn.
