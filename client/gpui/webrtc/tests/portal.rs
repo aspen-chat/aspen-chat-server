@@ -1,26 +1,75 @@
-//! A share through the desktop portal, asked on a D-Bus session bus of this test's own, which no
-//! portal serves: the portal's capturer must hear the failure, which it does only while the share's
-//! thread drives GLib's main context, and the share must say it ended. The bus starts nothing
-//! when asked for (`support/private_bus.rs`). A process of its own, since the bus is named to GIO
-//! by the environment. Linux's alone: on macOS the same choice opens the system's picker on the
-//! machine's own screen, which no check may do.
+//! Shares through the desktop portal, asked on a D-Bus session bus of this test's own: first with
+//! no portal to serve it, then with one of the test's own (`support/fake_portal.rs`) whose picker
+//! the user closes, that says the share failed, and that crashes while its picker is open. The
+//! capturer hears each only while the share's thread drives GLib's main context, and the share
+//! must say what became of it. The bus starts nothing when asked for (`support/private_bus.rs`).
+//! One test in a process of its own, since the bus is named to GIO by the environment. Linux's
+//! alone: on macOS the same choice opens the system's picker on the machine's own screen, which no
+//! check may do.
 
 #![cfg(all(webrtc_linked, target_os = "linux"))]
 
+#[path = "support/fake_portal.rs"]
+mod fake_portal;
 #[path = "support/private_bus.rs"]
 mod private_bus;
 
 use aspen_client_webrtc::{
     Audio, H264Library, ScreenChoice, ScreenContent, ShareState, Speaker, VideoCodecs, WebRtc,
 };
+use fake_portal::{Answer, FakePortal};
 use private_bus::Bus;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use voice_client::peer_connection::TrackId;
+
+/// A share under way, and what it told.
+struct Share<'a> {
+    webrtc: &'a WebRtc,
+    track: TrackId,
+    told: Receiver<ShareState>,
+}
+
+impl<'a> Share<'a> {
+    fn open(webrtc: &'a WebRtc) -> Self {
+        let (tell, told) = channel();
+        let tell = Mutex::new(tell);
+        let track = webrtc
+            .open_screen(
+                ScreenChoice::System,
+                ScreenContent::Detail,
+                Box::new(move |state| {
+                    let _ = tell.lock().unwrap().send(state);
+                }),
+            )
+            .expect("a screen track");
+        Self {
+            webrtc,
+            track,
+            told,
+        }
+    }
+
+    /// Nothing is told while the picker is open.
+    fn waits(&self) {
+        let told = self.told.recv_timeout(Duration::from_millis(500));
+        assert_eq!(told, Err(RecvTimeoutError::Timeout));
+    }
+
+    /// The share tells `state`, and nothing after it.
+    fn ends_as(self, state: ShareState) {
+        let told = self.told.recv_timeout(Duration::from_secs(15));
+        assert_eq!(told, Ok(state), "what the share told within 15 s");
+        self.webrtc.close_track(&self.track);
+        assert_eq!(self.told.try_iter().collect::<Vec<_>>(), []);
+    }
+}
 
 #[test]
-fn a_share_with_no_portal_to_answer_it_ends() {
+fn a_share_says_what_its_portal_made_of_it() {
     // SAFETY: before WebRTC or GIO start any thread, in this test's own process.
-    let _bus = unsafe { Bus::start_as_session() };
+    let bus = unsafe { Bus::start_as_session() };
     let webrtc = WebRtc::new(
         Audio::Tone {
             hz: 0.0,
@@ -36,23 +85,24 @@ fn a_share_with_no_portal_to_answer_it_ends() {
         VideoCodecs::All(H264Library::default()),
     )
     .expect("WebRTC starts");
-    let told = Arc::new(Mutex::new(Vec::new()));
-    let kept = told.clone();
-    let screen = webrtc
-        .open_screen(
-            ScreenChoice::System,
-            ScreenContent::Detail,
-            Box::new(move |state| kept.lock().unwrap().push(state)),
-        )
-        .expect("a screen track");
-    let started = Instant::now();
-    while told.lock().unwrap().is_empty() {
-        assert!(
-            started.elapsed() < Duration::from_secs(15),
-            "the share told nothing within 15 s"
-        );
-        std::thread::sleep(Duration::from_millis(50));
+
+    Share::open(&webrtc).ends_as(ShareState::Ended);
+
+    let portal = FakePortal::start(&bus.address);
+    for (answer, state) in [
+        (Answer::Cancelled, ShareState::Declined),
+        (Answer::Failed, ShareState::Ended),
+    ] {
+        let share = Share::open(&webrtc);
+        portal.wait_for_picker();
+        share.waits();
+        portal.answer(answer);
+        share.ends_as(state);
     }
-    assert_eq!(*told.lock().unwrap(), vec![ShareState::Ended]);
-    webrtc.close_track(&screen);
+
+    let share = Share::open(&webrtc);
+    portal.wait_for_picker();
+    share.waits();
+    portal.crash();
+    share.ends_as(ShareState::Ended);
 }

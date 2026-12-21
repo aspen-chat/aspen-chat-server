@@ -843,6 +843,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "zbus 5.19.0",
 ]
 
 [[package]]
@@ -919,6 +920,7 @@ dependencies = [
  "web-sys",
  "web-time",
  "wuff",
+ "zbus 5.19.0",
  "zed-font-kit 0.3.0",
 ]
 

@@ -2831,14 +2831,18 @@ desktop's; In a browser, below, says where the web build differs.
   made only once a share is asked for, and on the background executor. On macOS closing the picker
   is told by ScreenCaptureKit to its observers alone (`AspenPickerWatch`), so it is taken for
   `Declined` only while a screen is open. `ScreenChoice::Pattern` shares the pattern instead, for
-  checks, which never open a picker on the desktop they run on: `webrtc/tests/portal.rs` asks a
-  portal on a private D-Bus bus that starts no service (`webrtc/tests/support/private_bus.rs`), and
-  requires the share to end, and `--example share_unsupported` starts a share from a voice channel's
-  header on such a bus and requires the `unsupported` failure on the call bar and the channel's
-  screen, and nothing shared. `CallSources` forces the app's own picker with sources of the
-  driver's, on any desktop, and shares the pattern for the source picked: `--example calls` opens
-  it, requires the screens named by their place and the window by its name, declines it by Escape
-  with nothing shared, and then shares from it.
+  checks, which never open a picker on the desktop they run on. WebRTC waits for the desktop
+  portal's answer to an open picker for as long as it takes, so the shim watches the portal's name
+  on the session bus until the share's first frame (`PortalWatch`): a portal gone before then ends
+  the share as failed, which the control says, offering it again. `webrtc/tests/portal.rs` asks on a
+  private D-Bus bus that starts no service (`webrtc/tests/support/private_bus.rs`), with no portal
+  there and with one of the test's own (`webrtc/tests/support/fake_portal.rs`) whose picker is
+  closed, that fails, and that crashes while its picker is open, and `--example share_portal` starts
+  a share from a voice channel's header in each case, and requires what is said of it on the call
+  bar and the channel's screen, and sharing offered again. `CallSources` forces the app's own picker
+  with sources of the driver's, on any desktop, and shares the pattern for the source picked:
+  `--example calls` opens it, requires the screens named by their place and the window by its name,
+  declines it by Escape with nothing shared, and then shares from it.
 - **Games and their sound.** The share control is the TypeScript client's `ShareControl`: once a
   call is joined, `calls::live` asks the capture helper what it can capture, and until it answers
   the control is a disabled Screen share loading…; then it shares the screen alone, or, where the

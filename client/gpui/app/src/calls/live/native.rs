@@ -498,6 +498,8 @@ impl Calls {
             }
             ShareState::Ended => {
                 if !engine.given(&track) {
+                    // WebRTC's own lines before this one say what failed.
+                    log::warn!("the share ended before anything of it was sent");
                     self.share_failure = Some(ShareFailure::Failed);
                 }
                 engine.stop_share(Some(&track));
