@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, IntoElement, ParentElement, RenderOnce, StyleRefinement, Styled, Window,
-    relative,
+    rems,
 };
 use gpui_base::DialogTitle as BaseDialogTitle;
 
@@ -38,10 +38,11 @@ impl Styled for DialogTitle {
 
 impl RenderOnce for DialogTitle {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // Aspen fork: as large as the TypeScript client's dialogs name themselves.
         self.base
-            .text_base()
+            .text_lg()
             .font_semibold()
-            .line_height(relative(1.25))
+            .line_height(rems(1.75))
             .refine_style(&self.style)
             .children(self.children)
     }

@@ -10,7 +10,7 @@ use crate::emoji_picker::{self, Clearing};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::layout::IconButton as _;
-use crate::manage::{failed, hint, labelled};
+use crate::manage::{failed, field_label, hint, labelled};
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::polls::keep_line_within;
 use crate::theme::ActiveTokens as _;
@@ -362,12 +362,7 @@ impl Render for PollForm {
                     .role(Role::Group)
                     .aria_label(tr::poll::options())
                     .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::poll::options()),
-                    )
+                    .child(field_label(tr::poll::options()))
                     .child(v_flex().gap_1p5().children(options))
                     .child(
                         h_flex().child(

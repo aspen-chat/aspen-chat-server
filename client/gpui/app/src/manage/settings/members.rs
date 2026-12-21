@@ -6,6 +6,7 @@
 //! by when they joined, and see and lift the bans that stand; holders of Manage calls see and
 //! lift the community's mutes in calls (`calls::muted_list`).
 
+use crate::dialogs::plane;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::bans::{ban_terms_line, open_ban, open_bulk_ban};
@@ -488,16 +489,11 @@ impl Members {
                             let name = person_name(user, Some(self.community), &store)
                                 .unwrap_or_else(tr::loading);
                             let busy = self.pending.contains(&user);
-                            v_flex()
+                            plane(cx)
                                 .id(("banned", at))
                                 .role(gpui_kit::Role::ListItem)
                                 .aria_label(name.clone())
                                 .gap_1()
-                                .px_3()
-                                .py_2()
-                                .rounded_md()
-                                .border_1()
-                                .border_color(theme.border)
                                 .child(
                                     h_flex()
                                         .gap_3()
@@ -551,11 +547,7 @@ impl Members {
                 .into_any_element(),
         };
         let more = !store.list_complete(PagedList::Bans(self.community));
-        v_flex()
-            .gap_2()
-            .pt_4()
-            .border_t_1()
-            .border_color(theme.border)
+        plane(cx)
             .child(
                 spoken::heading("banned-heading", 3, tr::members::banned_heading())
                     .font_weight(FontWeight::MEDIUM),
@@ -623,6 +615,7 @@ impl Render for Members {
                     tr::members::search_label().into(),
                     Input::new(&self.query).aria_label(tr::members::search_label()),
                 )
+                .max_w(rems(24.))
             }))
             .child(hint(
                 if !text.is_empty() && may_search {
@@ -635,7 +628,7 @@ impl Render for Members {
             .children(failed("members-failed", error, cx))
             .children(empty)
             .child(
-                v_flex()
+                plane(cx)
                     .id("members-list")
                     .role(gpui_kit::Role::List)
                     .aria_label(tr::members::list_label())

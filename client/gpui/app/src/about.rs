@@ -3,7 +3,7 @@
 //! policies, and the caller's rights under the licence; and what the build it reads its versions
 //! and attributions from says of itself ([`Shipped`]).
 
-use crate::dialogs::{self, Enter, LargeDialog as _};
+use crate::dialogs::{self, Enter, LargeDialog as _, PlanesDialog as _, plane};
 use crate::failure::failure_text;
 use crate::pages::{self, Page};
 use crate::theme::ActiveTokens as _;
@@ -112,10 +112,11 @@ fn protocol_range(protocol: &Protocol) -> String {
 /// Opens About Aspen over Settings.
 pub fn open(sync: &Sync, window: &mut Window, cx: &mut App) {
     let about = cx.new(|cx| About::new(sync.clone(), window, cx));
-    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, cx| {
         dialog
             .w(px(480.))
             .large()
+            .holds_planes(cx)
             .title(tr::about::heading())
             .child(about.clone())
     });
@@ -179,13 +180,15 @@ impl About {
 }
 
 /// A heading of one of About's planes.
-fn plane_heading(id: &'static str, text: String) -> impl IntoElement {
+fn plane_heading(id: &'static str, text: String, cx: &App) -> impl IntoElement + use<> {
     div()
         .id(id)
         .role(Role::Heading)
         .aria_level(2)
         .aria_label(text.clone())
+        .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.tokens().ink_muted)
         .child(text)
 }
 
@@ -262,9 +265,9 @@ impl Render for About {
                     ),
             )
             .child(
-                v_flex()
+                plane(cx)
                     .gap_1()
-                    .child(plane_heading("about-versions", tr::about::versions()))
+                    .child(plane_heading("about-versions", tr::about::versions(), cx))
                     .child(row(tr::about::app(), Value::Known(app_version(shipped))))
                     // A browser's page names no desktop app, as the TypeScript client's names none.
                     .children(
@@ -291,13 +294,14 @@ impl Render for About {
                     ),
             )
             .child(
-                v_flex()
+                plane(cx)
                     .gap_1()
                     .child(plane_heading(
                         "about-policies",
                         self.deployment
                             .clone()
                             .map_or_else(tr::documents::heading, tr::documents::heading_named),
+                        cx,
                     ))
                     .child(
                         h_flex()
@@ -319,9 +323,9 @@ impl Render for About {
                     ),
             )
             .child(
-                v_flex()
+                plane(cx)
                     .gap_1()
-                    .child(plane_heading("about-rights", tr::about::your_rights()))
+                    .child(plane_heading("about-rights", tr::about::your_rights(), cx))
                     .child(div().text_sm().child(tr::about::your_rights_summary()))
                     .child(
                         h_flex()

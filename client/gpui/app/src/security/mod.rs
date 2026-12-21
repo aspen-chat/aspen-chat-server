@@ -11,12 +11,12 @@ pub mod codes;
 pub mod gates;
 pub mod reauth;
 
-use crate::dialogs::{Enter, InLargeDialog as _, LargeDialog as _};
+use crate::dialogs::{Enter, InLargeDialog as _, LargeDialog as _, PlanesDialog as _, plane};
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::handoff::{self, Passkeys};
 use crate::icons::Icon;
-use crate::manage::{failed, hint, labelled};
+use crate::manage::{failed, field_label, hint, labelled};
 use crate::root::AccountsHandle;
 use crate::settings_search::{Reveal, Setting, Surface, anchor};
 use crate::theme::ActiveTokens as _;
@@ -77,13 +77,14 @@ pub fn open(
     }
     crate::unsaved::open(&panel, Enter::InFields, window, cx, {
         let panel = panel.clone();
-        move |dialog, window, _| {
+        move |dialog, window, cx| {
             // Held by the dialog, so a jump into it is given up once it closes.
             let _open = &surface;
             let room = (window.viewport_size().height - px(200.)).max(px(240.));
             let (panel, tracked) = (panel.clone(), tracked.clone());
             dialog
                 .w(px(520.))
+                .holds_planes(cx)
                 .title(tr::security::title())
                 .large_around(move || {
                     div()
@@ -871,12 +872,7 @@ impl SecurityPanel {
                                     .gap_1()
                                     .min_w_0()
                                     .flex_1()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(tr::security::secret_label()),
-                                    )
+                                    .child(field_label(tr::security::secret_label()))
                                     .child(
                                         div()
                                             .id("security-totp-secret")
@@ -1374,14 +1370,10 @@ impl Render for SecurityPanel {
 /// A section of the panel: a heading over what it holds.
 pub(crate) fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
     let tokens = cx.tokens();
-    v_flex()
+    plane(cx)
         .id(id)
         .role(Role::Group)
         .aria_label(heading.clone())
-        .gap_2()
-        .p_3()
-        .rounded_lg()
-        .bg(tokens.surface_raised)
         .child(
             crate::spoken::heading(SharedString::from(format!("{id}-heading")), 3, heading)
                 .text_sm()

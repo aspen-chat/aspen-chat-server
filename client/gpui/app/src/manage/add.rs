@@ -529,7 +529,6 @@ impl AddOption {
 
 impl Render for AddView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         match &self.step {
             Step::Form(heading, form) => v_flex()
                 .gap_3()
@@ -604,33 +603,12 @@ impl Render for AddView {
                     tr::add_options::category(),
                     tr::add_options::category_hint(),
                 )]);
-                v_flex().gap_2().children(options.filter(|o| o.1).map(
+                v_flex().gap_4().children(options.filter(|o| o.1).map(
                     |(option, _, title, help)| {
-                        v_flex()
-                            .id(option.id())
-                            .role(Role::Button)
-                            .aria_label(title.clone())
-                            .aria_description(help.clone())
-                            .gap_0p5()
-                            .px_3()
-                            .py_2()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(theme.border)
-                            .cursor_pointer()
-                            .tab_index(0)
-                            .hover(|row| row.bg(theme.accent))
-                            .focus_visible(|row| row.bg(theme.accent))
+                        dialogs::option_button(option.id(), title, help, cx)
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 view.choose(option.clone(), window, cx)
                             }))
-                            .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(theme.muted_foreground)
-                                    .child(help),
-                            )
                             .test_support()
                     },
                 ))

@@ -5,6 +5,7 @@
 //! confirm by typing its name), and leaving it (anyone but its owner).
 
 use crate::avatar::{AvatarSize, avatar};
+use crate::dialogs::plane;
 use crate::edit_profile::{crop, pick_picture};
 use crate::failure::failure_text;
 use crate::manage::menus::{LEVELS, level_name};
@@ -474,6 +475,7 @@ impl Overview {
         } else {
             let choice = v_flex()
                 .gap_1()
+                .max_w(rems(24.))
                 .child(labelled(
                     tr::community_settings::default_channel_label().into(),
                     dropdown(
@@ -546,19 +548,9 @@ impl Overview {
     }
 }
 
-/// A part of the tab, without a heading of its own.
-fn section_plane(cx: &App) -> Div {
-    v_flex()
-        .gap_2()
-        .p_3()
-        .rounded_md()
-        .border_1()
-        .border_color(cx.theme().border)
-}
-
 /// A part of the tab, under its heading.
 fn section(heading: String, cx: &App) -> Div {
-    section_plane(cx).child(
+    plane(cx).child(
         div()
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
@@ -600,9 +592,12 @@ impl Render for Overview {
         let rename_ready = !self.renaming.pending && !typed.is_empty() && typed != community_name;
         let icon = manage.then(|| anchor(Setting::CommunityIcon, self.icon(cx), cx));
         let rename = (manage || moderator).then(|| {
-            let section = section(tr::community_settings::name_label(), cx)
+            let section = plane(cx)
                 .children(icon)
-                .child(Input::new(&self.name).aria_label(tr::community_settings::name_label()))
+                .child(labelled(
+                    tr::community_settings::name_label().into(),
+                    Input::new(&self.name).aria_label(tr::community_settings::name_label()),
+                ))
                 .children(failed("rename-failed", self.renaming.error.clone(), cx))
                 .child(
                     h_flex().child(
@@ -626,11 +621,11 @@ impl Render for Overview {
             .flatten()
             .map(|joining| anchor(Setting::CommunityJoining, joining, cx));
         let notifications = member.then(|| {
-            let plane = section_plane(cx).child(self.notifications(cx));
+            let plane = plane(cx).child(self.notifications(cx));
             anchor(Setting::CommunityNotifications, plane, cx)
         });
         let nickname = (member && self.nickname.read(cx).shown()).then(|| {
-            let plane = section_plane(cx).child(self.nickname.clone());
+            let plane = plane(cx).child(self.nickname.clone());
             anchor(Setting::CommunityNickname, plane, cx)
         });
         let heir_name = self.heir.and_then(|heir| {
@@ -684,12 +679,9 @@ impl Render for Overview {
         let ownership = anchor(Setting::CommunityOwnership, ownership, cx);
         let typed_name = self.typed_name.read(cx).value().trim().to_owned();
         let delete = (owner || moderator).then(|| {
-            let section = v_flex()
+            let section = plane(cx)
                 .gap_2()
-                .p_3()
-                .rounded_md()
-                .border_1()
-                .border_color(danger)
+                .border_color(danger.opacity(0.4))
                 .child(
                     div()
                         .text_sm()

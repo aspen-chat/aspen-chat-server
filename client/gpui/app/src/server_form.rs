@@ -1,6 +1,7 @@
 //! Asks which Aspen deployment to connect to, in an app with none of its own: on first launch, and
 //! when the person changes it. The TypeScript client's `ServerForm`.
 
+use crate::manage::field_label;
 use crate::saved::LOOPBACK_PLAIN_TEXT;
 use crate::spoken::said;
 use crate::welcome::{aspen_icon, icon_size};
@@ -121,13 +122,7 @@ impl Render for ServerForm {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(cx.theme().muted_foreground)
-                            .child(label.clone()),
-                    )
+                    .child(field_label(label.clone()))
                     .child(Input::new(&self.address).aria_label(label))
                     .children(self.error.clone().map(|error| {
                         div()

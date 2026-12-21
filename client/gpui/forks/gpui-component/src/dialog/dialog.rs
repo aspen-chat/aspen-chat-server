@@ -10,7 +10,7 @@ use gpui::{
     Action, Anchor, AnyElement, App, BoxShadow, Bounds, ClickEvent, Edges, FocusHandle, Hsla,
     InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce, SharedString,
     StyleRefinement, Styled, Window, WindowControlArea, anchored, div, hsla, point,
-    prelude::FluentBuilder, px,
+    prelude::FluentBuilder, px, relative,
 };
 use gpui_base::{ElementExt as _, LogicalStyledExt as _, TextSelectionScopeId, motion::Transition};
 use rust_i18n::t;
@@ -881,7 +881,12 @@ impl RenderOnce for Dialog {
         // viewport by default); an overflowing one is snapped up to this edge
         // margin so that the preferred offset does not waste usable height.
         let margin = cx.theme().spacing_tokens().lg;
-        let layer_offset = px(self.stack_depth as f32 * 16.);
+        // Aspen fork: a centred one opens in the middle over others too, as it does over the page.
+        let layer_offset = if self.props.centered {
+            px(0.)
+        } else {
+            px(self.stack_depth as f32 * 16.)
+        };
         // Aspen fork: it is laid out between the system's insets, where they are deeper than that.
         let covered = crate::window_border::covered_beyond(
             window_paddings.map(|padding| *padding + margin),
@@ -948,7 +953,16 @@ impl RenderOnce for Dialog {
         let base_size = window.text_style().font_size;
         let rem_size = window.rem_size();
 
-        let mut paddings = Edges::all(px(16.));
+        // Aspen fork: a dialog in the window's middle has more room between its title, what it
+        // holds, and its footer than a popover does, and around them where the window is wide.
+        let popover = self.props.beside.is_some();
+        let (title_gap, footer_gap) = if popover {
+            (px(8.), px(16.))
+        } else {
+            (px(16.), px(16.))
+        };
+        let roomy = !popover && window.viewport_size().width >= px(640.);
+        let mut paddings = Edges::all(if roomy { px(20.) } else { px(16.) });
         if let Some(pl) = self.style.padding.left {
             paddings.left = pl.to_pixels(base_size, rem_size);
         }
@@ -961,6 +975,16 @@ impl RenderOnce for Dialog {
         if let Some(pb) = self.style.padding.bottom {
             paddings.bottom = pb.to_pixels(base_size, rem_size);
         }
+
+        // Aspen fork: the Close button's icon stands at the end of the title's line, level with
+        // what the dialog holds, the button reaching `close_room` past it on each side, and the
+        // title wraps before it.
+        let (close_icon, close_room) = (rem_size * 1.125, rem_size * 0.25);
+        let title_end = if self.props.close_button {
+            paddings.right + close_icon + close_room * 3.
+        } else {
+            paddings.right
+        };
 
         let is_topmost = !closing && self.is_topmost(window, cx);
 
@@ -1014,14 +1038,14 @@ impl RenderOnce for Dialog {
                                         .id("surface")
                                         .test_support()
                                         .debug_selector(move || format!("dialog-{layer_ix}"))
-                                        .bg(cx.theme().tokens.background)
+                                        .bg(cx.theme().tokens.popover)
                                         .border_1()
                                         .border_color(cx.theme().border)
                                         .rounded(cx.theme().radius_lg)
                                         .min_h_24()
                                         .pt(paddings.top)
                                         .pb(paddings.bottom)
-                                        .gap(paddings.top.max(px(8.)))
+                                        .gap(footer_gap)
                                         .shadow(dialog_shadow(visibility))
                                         .refine_style(&self.style)
                                         .px_0()
@@ -1047,7 +1071,7 @@ impl RenderOnce for Dialog {
                                                 .overflow_hidden()
                                                 .py(FOCUS_RING_WIDTH)
                                                 .my(-FOCUS_RING_WIDTH)
-                                                .gap_y_2()
+                                                .gap_y(title_gap)
                                                 .when_some(self.header, |this, header| {
                                                     this.child(
                                                         div()
@@ -1059,15 +1083,20 @@ impl RenderOnce for Dialog {
                                                 .when_some(self.title, |this, title| {
                                                     this.child(
                                                         DialogTitle::new()
-                                                            .pl(paddings.left)
-                                                            .pr(paddings.right)
+                                                            .ps(paddings.left, cx)
+                                                            .pe(title_end, cx)
+                                                            .when(popover, |title| {
+                                                                title
+                                                                    .text_base()
+                                                                    .line_height(relative(1.25))
+                                                            })
                                                             .child(title),
                                                     )
                                                 })
                                                 .when_some(self.content_builder, |this, builder| {
                                                     this.child(builder(
                                                         DialogContent::new()
-                                                            .gap(paddings.bottom)
+                                                            .gap(footer_gap)
                                                             .pl(paddings.left)
                                                             .pr(paddings.right),
                                                         window,
@@ -1102,17 +1131,18 @@ impl RenderOnce for Dialog {
                                             )
                                         })
                                         .children(self.props.close_button.then(|| {
-                                            let top = (paddings.top - px(10.)).max(px(8.));
-                                            let right = (paddings.right - px(10.)).max(px(8.));
-
                                             gpui_base::DialogClose::new()
                                                 .absolute()
-                                                .top(top)
-                                                .inset_e(right, cx)
+                                                .top(paddings.top - close_room / 2.)
+                                                .inset_e(paddings.right - close_room, cx)
                                                 .trigger(|button| {
                                                     Button::new("close")
                                                         .with_base(button)
-                                                        .small()
+                                                        .with_size(close_icon + close_room * 2.)
+                                                        .content_style(
+                                                            StyleRefinement::default(),
+                                                            close_icon.into(),
+                                                        )
                                                         .ghost()
                                                         .icon(IconName::Close)
                                                         // Aspen fork: in the app's language (`set_close_label`).

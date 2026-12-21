@@ -1648,6 +1648,14 @@ The client's `a11y` driver checks that what leaves and comes back is live to lib
     the next's, and a text field's frame answers one near it. 1.0.0 draws them as beside a mouse.
   - A dialog is centred in, and no larger than, what the system leaves of the window, and a context
     menu and a submenu keep out from under what it draws over the edges. 1.0.0 goes by the window.
+  - A dialog is drawn on the theme's `popover`, 20 pixels in from its edge in a window at least 640
+    wide and 16 in any other, with 16 between its title, what it holds, and its footer; its title is
+    `text_lg`, and wraps before the Close button, whose icon stands level with the end of what the
+    dialog holds. One shown as a popover (`Dialog::beside`) keeps 1.0.0's room and title, and a
+    dialog that is `centered` opens in the middle over another dialog too, where 1.0.0 sets each 16
+    pixels below the last.
+  - A field of the medium size has text the size of the text around it, 12 pixels in from its edge,
+    and one of a single line is 2.625rem tall. 1.0.0's are 2rem tall, their text `text_sm`.
   - A button shown loading says it is busy (`aria_busy`) to assistive technology. 1.0.0 shows the
     spinner alone.
   - An icon given a size of its own keeps it in a button (`ButtonIconVariant::with_size`), and a

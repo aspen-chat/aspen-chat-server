@@ -9,6 +9,7 @@ use super::parts::{field, read_failed, section, subheading, typed, typed_count};
 use crate::edit_profile::{crop, pick_picture, within};
 use crate::failure::failure_text;
 use crate::manage::failed;
+use crate::manage::field_label;
 use crate::media::{Fit, Media, Seen};
 use crate::pages::{self, Page};
 use crate::saved::LOOPBACK_PLAIN_TEXT;
@@ -625,12 +626,7 @@ impl Render for Documents {
                         v_flex()
                             .id(SharedString::from(format!("{id}-form")))
                             .gap_2()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(title.clone()),
-                            )
+                            .child(field_label(title.clone()))
                             .child(Textarea::new(&editor.body).aria_label(title))
                             .child(div().text_xs().text_color(cx.tokens().ink_muted).child(
                                 if saved.is_none() {

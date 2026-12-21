@@ -11,6 +11,7 @@
 //! which the form says the same way.
 
 use crate::date_field::{DateField, DateFieldEvent};
+use crate::manage::field_label;
 use aspen_client_core::composer::schedule::{
     QuickTime, ScheduleBounds, local_date_time, moment_of, quick_times, time_problem,
 };
@@ -240,12 +241,7 @@ impl Render for ScheduleForm {
                     .role(Role::Group)
                     .aria_label(tr::scheduled::when())
                     .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::scheduled::when()),
-                    )
+                    .child(field_label(tr::scheduled::when()))
                     .child(
                         RadioGroup::vertical("schedule-times")
                             .gap_2()
@@ -267,12 +263,7 @@ impl Render for ScheduleForm {
                 form.child(
                     v_flex()
                         .gap_1()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(tr::scheduled::custom_label()),
-                        )
+                        .child(field_label(tr::scheduled::custom_label()))
                         .child(self.field.clone()),
                 )
             })

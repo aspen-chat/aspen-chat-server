@@ -3,6 +3,7 @@
 //! read again, a read the tab holds while it shows it, and tables.
 
 use crate::failure::failure_text;
+use crate::manage::field_label;
 use crate::sideways::Sideways;
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
@@ -639,12 +640,7 @@ pub fn field(
 ) -> AnyElement {
     v_flex()
         .gap_1()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .child(label.clone()),
-        )
+        .child(field_label(label.clone()))
         .child(
             gpui_kit::component::input::Input::new(input)
                 .id(id)

@@ -68,12 +68,27 @@ pub(crate) fn failed(
     })
 }
 
+/// The label over a field or a group of choices, as the TypeScript client's `labelClass` is.
+#[derive(IntoElement)]
+pub(crate) struct FieldLabel(SharedString);
+
+pub(crate) fn field_label(text: impl Into<SharedString>) -> FieldLabel {
+    FieldLabel(text.into())
+}
+
+impl RenderOnce for FieldLabel {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(cx.theme().muted_foreground)
+            .child(self.0)
+    }
+}
+
 /// A field's label over it.
 pub(crate) fn labelled(label: SharedString, field: impl IntoElement) -> Div {
-    v_flex()
-        .gap_1()
-        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
-        .child(field)
+    v_flex().gap_1().child(field_label(label)).child(field)
 }
 
 /// A muted line of help.

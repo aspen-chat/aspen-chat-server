@@ -10,7 +10,7 @@
 use super::parts::{read_failed, section};
 use crate::embed::BrowserView;
 use crate::failure::failure_text;
-use crate::manage::{Send, failed, open_confirm_then};
+use crate::manage::{Send, failed, field_label, open_confirm_then};
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_api::NewsletterPost;
@@ -487,23 +487,13 @@ impl Newsletter {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::email::post_subject()),
-                    )
+                    .child(field_label(tr::email::post_subject()))
                     .child(Input::new(&editor.subject).aria_label(tr::email::post_subject())),
             )
             .child(
                 v_flex()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::email::post_body()),
-                    )
+                    .child(field_label(tr::email::post_body()))
                     .child(Textarea::new(&editor.body).aria_label(tr::email::post_body()))
                     .child(
                         div()

@@ -14,7 +14,7 @@ use crate::failure::failure_text;
 use crate::manage::bans::BanFields;
 use crate::manage::report::aspect_list;
 use crate::manage::warning::snapshot;
-use crate::manage::{failed, hint};
+use crate::manage::{failed, field_label, hint};
 use crate::markdown::{self, Clicked, Drawing, OnClick, SpoilerKey};
 use crate::message_text::MessageText;
 use crate::navigate::{self, Navigate};
@@ -1367,12 +1367,7 @@ impl Render for Resolve {
                 v_flex()
                     .pl(px(24.))
                     .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::reports::warn_text_label()),
-                    )
+                    .child(field_label(tr::reports::warn_text_label()))
                     .child(Textarea::new(&self.warning).aria_label(tr::reports::warn_text_label())),
             )
         });

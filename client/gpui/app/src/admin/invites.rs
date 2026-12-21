@@ -12,7 +12,7 @@ use crate::edit_profile::within;
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::icons::Icon;
-use crate::manage::{Send, failed, open_confirm_then};
+use crate::manage::{Send, failed, field_label, open_confirm_then};
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::qr::invite_qr;
 use crate::theme::ActiveTokens as _;
@@ -292,7 +292,7 @@ impl Invites {
 
     fn form(&self, cx: &mut Context<Self>) -> AnyElement {
         let tokens = cx.tokens();
-        let label = |text: String| div().text_sm().font_weight(FontWeight::MEDIUM).child(text);
+        let label = |text: String| field_label(text);
         let uses_valid = typed_count(&self.uses, 1, self.most_uses(), cx).is_some();
         let view = cx.entity().downgrade();
         let expiry = super::parts::choice_row(

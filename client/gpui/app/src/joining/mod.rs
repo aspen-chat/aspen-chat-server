@@ -24,7 +24,7 @@ use aspen_client_markup::links::{AspenLink, pasted_invite};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::v_flex;
-use gpui_kit::component::{ActiveTheme, Disableable as _, WindowExt as _, h_flex};
+use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -321,7 +321,6 @@ impl AddCommunity {
 
 impl Render for AddCommunity {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let heading = match self.step {
             AddStep::Choose => None,
             AddStep::Create => Some(tr::create_community()),
@@ -371,32 +370,16 @@ impl Render for AddCommunity {
             }),
         ];
         v_flex()
-            .gap_2()
+            .gap_4()
             .children(options.into_iter().flatten().map(|(step, title, help)| {
-                v_flex()
-                    .id(SharedString::from(format!("add-community-{step:?}")))
-                    .role(Role::Button)
-                    .aria_label(title.clone())
-                    .aria_description(help.clone())
-                    .gap_0p5()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(theme.border)
-                    .cursor_pointer()
-                    .tab_index(0)
-                    .hover(|row| row.bg(theme.accent))
-                    .focus_visible(|row| row.bg(theme.accent))
-                    .on_click(cx.listener(move |view, _, window, cx| view.go(step, window, cx)))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(help),
-                    )
-                    .test_support()
+                dialogs::option_button(
+                    SharedString::from(format!("add-community-{step:?}")),
+                    title,
+                    help,
+                    cx,
+                )
+                .on_click(cx.listener(move |view, _, window, cx| view.go(step, window, cx)))
+                .test_support()
             }))
     }
 }

@@ -6,11 +6,12 @@
 //! then, whoever changes it.
 
 use crate::copy_id::{CopyIdButton, IdThing};
+use crate::dialogs::plane;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::layout::{IconButton as _, list_and_pick};
 use crate::manage::colors::{FIRST_HUE, hue_color, hue_picker};
-use crate::manage::{failed, hint};
+use crate::manage::{failed, field_label, hint};
 use crate::spoken;
 use aspen_client_core::community_settings::{
     PermissionGroup, names_keeping, permission_hint, permission_name,
@@ -337,10 +338,13 @@ impl Roles {
                     .px_2()
                     .py_1()
                     .rounded_md()
+                    .text_sm()
                     .cursor_pointer()
-                    .when(chosen, |row| row.bg(theme.accent))
                     .hover(|row| row.bg(theme.accent))
                     .focus_visible(|row| row.bg(theme.accent))
+                    .when(chosen, |row| {
+                        row.bg(theme.list_active).text_color(theme.link_active)
+                    })
                     .on_click(cx.listener(move |roles, _, _, cx| roles.select(id, cx)))
                     .child(spoken::row_cell(name.clone(), swatch).when_some(
                         index.filter(|_| manage),
@@ -374,7 +378,7 @@ impl Roles {
         v_flex()
             .gap_2()
             .child(
-                v_flex()
+                plane(cx)
                     .id("roles")
                     .role(gpui_kit::Role::Grid)
                     .aria_label(tr::roles::list_label())
@@ -427,12 +431,7 @@ impl Roles {
         } else {
             v_flex()
                 .gap_1()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(tr::roles::name_label()),
-                )
+                .child(field_label(tr::roles::name_label()))
                 .child(
                     Input::new(&self.name)
                         .aria_label(tr::roles::name_label())
@@ -493,7 +492,12 @@ impl Roles {
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(div().text_sm().child(tr::roles::templates_label()))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(tr::roles::templates_label()),
+                )
                 .children(
                     [
                         (
@@ -626,8 +630,9 @@ impl Roles {
                 .as_ref()
                 .is_some_and(|access| access.has(Permissions::MANAGE_ROLES)))
         .then(|| hint(tr::roles::above_you(), cx));
-        v_flex()
-            .gap_3()
+        plane(cx)
+            .px_6()
+            .py_3()
             .children(bot_note)
             .children(above)
             .child(name_field)

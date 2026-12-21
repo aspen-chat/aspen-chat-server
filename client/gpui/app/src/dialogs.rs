@@ -10,8 +10,8 @@
 //! its main button, is the alert's own (`open_alert_dialog`).
 
 use crate::layout::touch_only;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::dialog::{Dialog, DialogId};
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -62,7 +62,7 @@ pub fn open(
     )]
     window.open_dialog(cx, move |dialog, window, cx| {
         let enter = enter.clone();
-        let dialog = build(dialog, window, cx);
+        let dialog = build(dialog.centered(), window, cx);
         #[cfg(debug_assertions)]
         let dialog = crate::contained::breaking::broken_dialog(opener, dialog);
         #[expect(
@@ -104,6 +104,67 @@ impl LargeDialog for Dialog {
             self.child(content())
         }
     }
+}
+
+/// A dialog of several sections each drawn as a plane raised off its ground (`planesModalClass`),
+/// which is then the page's plainer ground, so the eye finds where one ends and the next begins.
+pub trait PlanesDialog {
+    fn holds_planes(self, cx: &App) -> Self;
+}
+
+impl PlanesDialog for Dialog {
+    fn holds_planes(self, cx: &App) -> Self {
+        self.bg(cx.theme().background)
+    }
+}
+
+/// A section, or a list, drawn as a plane raised off a [`PlanesDialog`]'s ground, its contents in a
+/// column (`planeClass`).
+pub(crate) fn plane(cx: &App) -> Div {
+    v_flex()
+        .gap_3()
+        .px_3()
+        .py_1p5()
+        .rounded_lg()
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().popover)
+        .shadow_sm()
+}
+
+/// One of the things a stepped dialog offers first, as a button across it: its title over what
+/// it does (`OptionButton`).
+pub(crate) fn option_button(
+    id: impl Into<ElementId>,
+    title: String,
+    help: String,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (pointed, accent) = (theme.accent, theme.primary);
+    v_flex()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(title.clone())
+        .aria_description(help.clone())
+        .gap_1()
+        .px_4()
+        .py_3()
+        .rounded_lg()
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .cursor_pointer()
+        .tab_index(0)
+        .hover(move |option| option.bg(pointed).border_color(accent))
+        .focus_visible(move |option| option.bg(pointed).border_color(accent))
+        .child(div().font_weight(FontWeight::MEDIUM).child(title))
+        .child(
+            div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(help),
+        )
 }
 
 /// The parts of what a dialog is [`LargeDialog::large_around`].

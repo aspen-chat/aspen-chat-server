@@ -10,7 +10,7 @@
 //! so another device's changes show; the deployment's policy (whether an address is required,
 //! whether it has a newsletter) is read as it opens, since its administrators may change it.
 
-use crate::dialogs::Enter;
+use crate::dialogs::{Enter, PlanesDialog as _};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
@@ -78,20 +78,24 @@ pub fn open(sync: &Sync, io: &Io, setting: Option<Setting>, window: &mut Window,
     // Each of its forms (the address, the code, the time zone) acts on Enter in its field.
     crate::unsaved::open(&panel, Enter::InFields, window, cx, {
         let panel = panel.clone();
-        move |dialog, window, _| {
+        move |dialog, window, cx| {
             // Held by the dialog, so a jump into it is given up once it closes.
             let _open = &surface;
             let room = (window.viewport_size().height - px(200.)).max(px(240.));
-            dialog.w(px(520.)).title(tr::email::title()).child(
-                div()
-                    .id("email-scroll")
-                    .role(Role::ScrollView)
-                    .max_h(room)
-                    .overflow_y_scroll()
-                    .track_scroll(&tracked)
-                    .child(panel.clone())
-                    .test_support(),
-            )
+            dialog
+                .w(px(520.))
+                .holds_planes(cx)
+                .title(tr::email::title())
+                .child(
+                    div()
+                        .id("email-scroll")
+                        .role(Role::ScrollView)
+                        .max_h(room)
+                        .overflow_y_scroll()
+                        .track_scroll(&tracked)
+                        .child(panel.clone())
+                        .test_support(),
+                )
         }
     });
 }
