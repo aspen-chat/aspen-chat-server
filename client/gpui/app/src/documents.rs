@@ -87,6 +87,10 @@ impl DocumentPage {
         }
     }
 
+    pub fn kind(&self) -> &DocumentKind {
+        &self.kind
+    }
+
     /// The page's title, as the window is titled while it shows.
     pub fn title(&self) -> String {
         title(&self.kind)

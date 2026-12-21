@@ -85,6 +85,36 @@ fn a_community_made_on_another_device_is_read_until_it_is_committed() {
     );
 }
 
+/// The same community, deleted before the read the widening asked for is made, as a replay of
+/// the last minute tells both together.
+fn deleted_elsewhere() -> Incoming {
+    Incoming::Text(
+        json!({
+            "type": "event", "sequence": 2, "eventId": "e2",
+            "event": { "serverEvent": "community", "type": "delete", "id": ELSEWHERE },
+        })
+        .to_string(),
+    )
+}
+
+#[test]
+fn a_community_deleted_before_its_read_is_not_read() {
+    let reads = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&reads);
+    let mut h = live(
+        move |request| {
+            (path(request) == community_path()).then(|| {
+                counted.set(counted.get() + 1);
+                problem(404, "notFound")
+            })
+        },
+        vec![made_elsewhere(), deleted_elsewhere()],
+    );
+    assert!(!h.sync.store().is_member(elsewhere()));
+    h.pass(2_500, COMMIT_ALLOWANCE + ACCESS_RELOAD_SPREAD);
+    assert_eq!(reads.get(), 0);
+}
+
 #[test]
 fn a_community_that_never_comes_is_given_up() {
     let reads = Rc::new(Cell::new(0));

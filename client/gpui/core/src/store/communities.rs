@@ -21,6 +21,13 @@ impl RecordStore {
         self.my_communities.contains(&community)
     }
 
+    /// Whether the stream took the community away from the caller (deleted, or their membership
+    /// ended) within what the store remembers of its touches ([`super::TOUCH_MEMORY_MS`]), and
+    /// they have not joined it again since: a read of it now finds nothing to install.
+    pub fn community_taken_away(&self, community: CommunityId) -> bool {
+        !self.is_member(community) && self.taken_away(Touched::Community(community))
+    }
+
     /// Topic `Communities`: the caller's communities in the order they arranged them, by their
     /// membership's sort index, then by name, then by id.
     pub fn communities(&self) -> Vec<&Community> {

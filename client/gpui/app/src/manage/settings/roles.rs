@@ -8,6 +8,7 @@
 use crate::copy_id::{CopyIdButton, IdThing};
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::layout::list_and_pick;
 use crate::manage::colors::{FIRST_HUE, hue_color, hue_picker};
 use crate::manage::{failed, hint};
 use crate::spoken;
@@ -373,8 +374,6 @@ impl Roles {
             })
             .collect();
         v_flex()
-            .w(rems(14.))
-            .flex_none()
             .gap_2()
             .child(
                 v_flex()
@@ -630,8 +629,6 @@ impl Roles {
                 .is_some_and(|access| access.has(Permissions::MANAGE_ROLES)))
         .then(|| hint(tr::roles::above_you(), cx));
         v_flex()
-            .flex_1()
-            .min_w_0()
             .gap_3()
             .children(bot_note)
             .children(above)
@@ -667,7 +664,7 @@ impl Render for Roles {
         let role = self.role();
         let list = self.list(role.as_ref().map(|role| role.id), cx);
         let editor = role.map(|role| self.editor(&role, window, cx));
-        h_flex().items_start().gap_4().child(list).children(editor)
+        list_and_pick(list, rems(14.).into(), editor, window, cx)
     }
 }
 

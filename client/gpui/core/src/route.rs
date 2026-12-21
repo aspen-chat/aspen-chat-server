@@ -82,6 +82,54 @@ impl Destination {
             },
         }
     }
+
+    /// Whether coming to `to` from here is the app settling where it already is, not a move of
+    /// the reader's: a link's message let go of, the thread a message has just started, or the
+    /// dashboard's first tab. The web client's router replaces its address for these.
+    pub fn settles_as(&self, to: &Destination) -> bool {
+        match self {
+            Destination::Channel {
+                community,
+                channel,
+                message: Some(_),
+                thread: None,
+            } => {
+                *to == Destination::Channel {
+                    community: *community,
+                    channel: *channel,
+                    message: None,
+                    thread: None,
+                }
+            }
+            Destination::StarterThread {
+                community: from_community,
+                channel: from_channel,
+                starter: _,
+            } => matches!(
+                to,
+                Destination::Channel { community, channel, message: None, thread: Some(_) }
+                    if community == from_community && channel == from_channel
+            ),
+            Destination::Admin(None) => matches!(to, Destination::Admin(Some(_))),
+            Destination::At {
+                domain: from_domain,
+                to: from,
+            } => matches!(
+                to,
+                Destination::At { domain, to } if domain == from_domain && from.settles_as(to)
+            ),
+            Destination::Home
+            | Destination::Community(_)
+            | Destination::Channel { .. }
+            | Destination::Dms
+            | Destination::Activity
+            | Destination::Saved
+            | Destination::Invite(_)
+            | Destination::Registration(_)
+            | Destination::BotAdd { .. }
+            | Destination::Admin(Some(_)) => false,
+        }
+    }
 }
 
 /// Where `target`, a link to a deployment the reader uses, opens in this client's screens;
@@ -134,9 +182,8 @@ pub fn page_destination(route: &PageRoute) -> Option<Destination> {
 }
 
 /// The path, with its query, of the web client's page showing `to` (`router.tsx`'s routes), for
-/// the web build to come back to; `None` for a screen it cannot name by a path alone (adding a
-/// bot, whose permissions the screen holds) and for a route under another's `/at/` that names
-/// one in turn.
+/// the web build to come back to; `None` for a route under another deployment's `/at/` that only
+/// the home has.
 pub fn page_path(to: &Destination) -> Option<String> {
     let encoded = |text: &str| -> String {
         percent_encoding::utf8_percent_encode(text, crate::safe_url::URI_COMPONENT).collect()
@@ -179,7 +226,10 @@ pub fn page_path(to: &Destination) -> Option<String> {
             Some(tab) => format!("/admin/{}", tab.segment()),
             None => "/admin".to_owned(),
         },
-        Destination::BotAdd { .. } => return None,
+        Destination::BotAdd { bot, permissions } => crate::bots::add_path(
+            *bot,
+            permissions.iter().copied().map(Permission::bits).collect(),
+        ),
         // Only the routes every deployment has are under `/at/`.
         Destination::At { domain, to } => match **to {
             Destination::Home
@@ -1101,6 +1151,10 @@ mod tests {
             Destination::Saved,
             Destination::Invite("abc".to_owned()),
             Destination::Registration("abc".to_owned()),
+            Destination::BotAdd {
+                bot: uuid(MESSAGE),
+                permissions: vec![Permission::RemoveMembers],
+            },
             Destination::Admin(None),
             Destination::Home.at(Some("other.example")),
             Destination::Invite("abc".to_owned()).at(Some("other.example")),

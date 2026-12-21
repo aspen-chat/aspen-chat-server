@@ -11,6 +11,7 @@ use super::held;
 use super::parts::{Read, note, read_failed, section};
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::layout::medium_window;
 use crate::manage::{failed, hint, labelled};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::plugins::settings_form::{OnSave, SettingsForm};
@@ -23,6 +24,7 @@ use aspen_client_core::i18n::{figures, tr};
 use aspen_client_core::sync::Sync;
 use aspen_wire::deployment::DeploymentPermission;
 use futures::FutureExt as _;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _, h_flex, v_flex};
@@ -322,45 +324,59 @@ impl Plugins {
                         })),
                 )
         });
-        let term = |text: String| div().text_color(tokens.ink_muted).child(text);
         let granted: Vec<String> = installed
             .granted
             .iter()
             .filter_map(|permission| permission_name(*permission))
             .collect();
+        // What each is, then its lines, beside it where there is room (`sm:grid-cols-[auto_1fr]`).
+        let beside = medium_window(window);
+        let fact = |fact: &str, term: String, lines: Vec<String>| {
+            let id = format!("admin-plugin-{fact}-{id}");
+            div()
+                .flex()
+                .map(|row| match beside {
+                    true => row.flex_row_dir(cx).gap_4(),
+                    false => row.flex_col(),
+                })
+                .child(
+                    spoken::said(id.clone(), term)
+                        .flex_none()
+                        .text_color(tokens.ink_muted)
+                        .test_support(),
+                )
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .map(|value| match beside {
+                            true => value.flex_1(),
+                            false => value.w_full(),
+                        })
+                        .children(lines.into_iter().enumerate().map(|(at, line)| {
+                            spoken::said(SharedString::from(format!("{id}-{at}")), line)
+                                .test_support()
+                        })),
+                )
+        };
         let facts = v_flex()
             .gap_1()
             .text_sm()
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap_4()
-                    .child(term(tr::plugins::granted()))
-                    .child(v_flex().children(granted)),
-            )
+            .child(fact("granted", tr::plugins::granted(), granted))
             .when(!installed.hosts.is_empty(), |facts| {
-                facts.child(
-                    h_flex()
-                        .items_start()
-                        .gap_4()
-                        .child(term(tr::plugins::hosts()))
-                        .child(div().flex_1().min_w_0().child(installed.hosts.join(", "))),
-                )
+                let hosts = vec![installed.hosts.join(", ")];
+                facts.child(fact("hosts", tr::plugins::hosts(), hosts))
             })
-            .child(
-                h_flex()
-                    .gap_4()
-                    .child(term(tr::plugins::retention()))
-                    .child(installed.retention.clone()),
-            )
+            .child(fact(
+                "retention",
+                tr::plugins::retention(),
+                vec![installed.retention.clone()],
+            ))
             .children(installed.storage_quota.map(|quota| {
-                h_flex()
-                    .gap_4()
-                    .child(term(tr::plugins::storage_label()))
-                    .child(tr::plugins::storage(
-                        figures::bytes(u64::try_from(installed.storage_bytes).unwrap_or(0)),
-                        figures::bytes(u64::try_from(quota).unwrap_or(0)),
-                    ))
+                let used = tr::plugins::storage(
+                    figures::bytes(u64::try_from(installed.storage_bytes).unwrap_or(0)),
+                    figures::bytes(u64::try_from(quota).unwrap_or(0)),
+                );
+                fact("storage", tr::plugins::storage_label(), vec![used])
             }));
         let mode = manage.then(|| {
             let current = plugin.mode;

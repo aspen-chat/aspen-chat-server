@@ -6,9 +6,10 @@
 
 use crate::dialogs::Enter;
 use crate::failure::failure_text;
-use crate::home::DragGhost;
+use crate::home::CarriedRow as _;
 use crate::home::rows::{RowKey, Rows, drag_handle, row_key};
 use crate::icons::Icon;
+use crate::layout::{FINGER_BUTTON, touch_only};
 use crate::manage::add::CreateCategory;
 use crate::manage::{failed, hint, open, open_confirm, open_name_form};
 use crate::motion::Glides;
@@ -32,7 +33,6 @@ use std::rc::Rc;
 #[derive(Clone)]
 struct LayoutDrag {
     row: LayoutRow,
-    label: SharedString,
 }
 
 /// What the list shows of a row.
@@ -357,6 +357,7 @@ fn row_button(
     Button::new(SharedString::from(id))
         .ghost()
         .xsmall()
+        .when(touch_only(), |button| button.size(FINGER_BUTTON))
         .icon(icon)
         .accessibility_label(label.clone())
         .tooltip(label)
@@ -455,16 +456,7 @@ impl Render for Layout {
                     .child(div().flex_1().min_w_0().truncate().child(s.name.clone()))
                     .when(movable, |line| line.children(self.row_buttons(s)))
                     .when(movable, |line| {
-                        line.on_drag(
-                            LayoutDrag {
-                                row,
-                                label: drag_label,
-                            },
-                            |drag, _, _, cx| {
-                                let label = drag.label.clone();
-                                cx.new(|_| DragGhost::new(label))
-                            },
-                        )
+                        line.carried_as(LayoutDrag { row }, drag_label)
                     })
                     .on_drag_move(cx.listener(
                         move |layout, event: &DragMoveEvent<LayoutDrag>, _, cx| {

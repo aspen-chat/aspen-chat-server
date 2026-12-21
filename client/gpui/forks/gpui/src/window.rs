@@ -75,6 +75,7 @@ pub(crate) mod a11y;
 mod contain;
 mod native_view;
 mod prompts;
+pub(crate) mod touch_area;
 
 pub use a11y::A11ySubtreeBuilder;
 pub use contain::{Contained, contained};
@@ -889,7 +890,9 @@ impl Hitbox {
     /// Checks whether this hitbox would be hovered at `position`, regardless of the current input
     /// modality or mouse position.
     pub fn is_hovered_at(&self, position: Point<Pixels>, window: &Window) -> bool {
-        let hit_test = window.rendered_frame.hit_test(position);
+        let hit_test = window
+            .rendered_frame
+            .hit_test(position, window.touch_area);
         hit_test
             .ids
             .iter()
@@ -1187,6 +1190,8 @@ pub(crate) struct Frame {
     pub(crate) dispatch_tree: DispatchTree,
     pub(crate) scene: Scene,
     pub(crate) hitboxes: Vec<Hitbox>,
+    /// Aspen fork: the hitboxes a press does something on.
+    controls: FxHashMap<HitboxId, touch_area::Control>,
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
@@ -1245,6 +1250,7 @@ impl Frame {
             dispatch_tree,
             scene: Scene::default(),
             hitboxes: Vec::new(),
+            controls: FxHashMap::default(),
             window_control_hitboxes: Vec::new(),
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
@@ -1277,6 +1283,7 @@ impl Frame {
         self.cursor_styles.clear();
         self.painted_images.clear();
         self.hitboxes.clear();
+        self.controls.clear();
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
         self.tab_stops.clear();
@@ -1310,18 +1317,38 @@ impl Frame {
             .into_inner()
     }
 
-    pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
-        self.hit_test_for(position, false)
+    pub(crate) fn hit_test(
+        &self,
+        position: Point<Pixels>,
+        touch_area: Option<Pixels>,
+    ) -> HitTest {
+        self.hit_test_for(position, touch_area, false)
     }
 
     /// Aspen fork: `hit_test`, for a press of the right button without Shift where
     /// `secondary_press` is set, which `HitboxBehavior::BlockMouseExceptSecondaryPress` lets by.
-    fn hit_test_for(&self, position: Point<Pixels>, secondary_press: bool) -> HitTest {
+    fn hit_test_for(
+        &self,
+        position: Point<Pixels>,
+        touch_area: Option<Pixels>,
+        secondary_press: bool,
+    ) -> HitTest {
+        // Aspen fork: see `Window::set_touch_area`.
+        let reached = touch_area.and_then(|area| self.reached_by_touch(position, area));
         let mut set_hover_hitbox_count = false;
         let mut hit_test = HitTest::default();
         for hitbox in self.hitboxes.iter().rev() {
+            // Aspen fork: see `InteractiveElement::not_by_touch`.
+            if touch_area.is_some()
+                && matches!(
+                    self.controls.get(&hitbox.id),
+                    Some(touch_area::Control::Passed)
+                )
+            {
+                continue;
+            }
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-            if bounds.contains(&position) {
+            if bounds.contains(&position) || reached == Some(hitbox.id) {
                 hit_test.ids.push(hitbox.id);
                 if !set_hover_hitbox_count
                     && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
@@ -1648,6 +1675,50 @@ impl WindowGlyphCache {
     }
 }
 
+/// Aspen fork: an active drag that a finger carries.
+struct LongPressDrag {
+    /// Where the finger picked it up.
+    start: Point<Pixels>,
+    /// When the elements were last told where it is, and how long after the time before.
+    moved_at: Instant,
+    step: Duration,
+    /// Whether that scrolled what is under it.
+    scrolled: bool,
+    /// Tells them again while the finger rests.
+    scrolling: Option<Task<()>>,
+}
+
+impl LongPressDrag {
+    /// How near an edge scrolls, and how fast at the edge itself, in pixels a second.
+    const EDGE: Pixels = px(48.);
+    const SPEED: f32 = 600.;
+    /// How far toward an edge the finger goes before it scrolls, so that what is picked up beside
+    /// an edge can be put down there.
+    const TOWARD: Pixels = px(8.);
+    const SCROLL_EVERY: Duration = Duration::from_millis(16);
+    /// What a step counts as at least, so two moves heard at once do not stop the scrolling, and at
+    /// most, so neither a slow frame nor a finger that rested scrolls past what was drawn.
+    const SHORTEST_STEP: Duration = Duration::from_millis(1);
+    const LONGEST_STEP: Duration = Duration::from_millis(48);
+
+    /// How far a box shown at `bounds` scrolls down with the finger at `y`.
+    fn scroll(&self, bounds: Bounds<Pixels>, y: Pixels) -> Pixels {
+        let toward = y - self.start.y;
+        let (above, below) = (
+            bounds.top() + Self::EDGE - y,
+            y - (bounds.bottom() - Self::EDGE),
+        );
+        let share = if toward >= Self::TOWARD && below > px(0.) {
+            below / Self::EDGE
+        } else if toward <= -Self::TOWARD && above > px(0.) {
+            -(above / Self::EDGE)
+        } else {
+            return px(0.);
+        };
+        px(share.clamp(-1., 1.) * Self::SPEED * self.step.as_secs_f32())
+    }
+}
+
 /// Holds the state for a specific window.
 pub struct Window {
     pub(crate) handle: AnyWindowHandle,
@@ -1713,6 +1784,8 @@ pub struct Window {
     default_prevented: bool,
     mouse_position: Point<Pixels>,
     mouse_hit_test: HitTest,
+    /// Aspen fork: see [`Window::set_touch_area`].
+    touch_area: Option<Pixels>,
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
@@ -1747,6 +1820,8 @@ pub struct Window {
     touch_prediction_enabled: bool,
     /// Aspen fork: when the last touch event happened.
     touch_time: Instant,
+    /// Aspen fork: the active drag, while a finger carries it.
+    long_press_drag: Option<LongPressDrag>,
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
     pub(crate) refreshing: bool,
@@ -2998,6 +3073,7 @@ impl Window {
             default_prevented: true,
             mouse_position,
             mouse_hit_test: HitTest::default(),
+            touch_area: None,
             modifiers,
             capslock,
             scale_factor,
@@ -3026,6 +3102,7 @@ impl Window {
             ),
             touch_prediction_enabled: true,
             touch_time: Instant::now(),
+            long_press_drag: None,
             long_press_timer: None,
             long_press_capture: None,
             refreshing: false,
@@ -3963,6 +4040,11 @@ impl Window {
         visible.size.width = visible.size.width.max(Pixels::ZERO);
         visible.size.height = visible.size.height.max(Pixels::ZERO);
         visible
+    }
+
+    /// Aspen fork: whether what has the focus takes text, and so a touch screen's keyboard.
+    pub fn is_text_input_focused(&self) -> bool {
+        self.focused_text_input.is_some()
     }
 
     /// Requests the virtual keyboard for the currently focused text input.
@@ -5040,7 +5122,9 @@ impl Window {
             tooltip_element = self.prepaint_tooltip(cx);
         }
 
-        self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+        self.mouse_hit_test = self
+            .next_frame
+            .hit_test(self.mouse_position, self.touch_area);
 
         // Now actually paint the elements.
         #[cfg(feature = "profiler")]
@@ -5345,6 +5429,13 @@ impl Window {
                 .iter()
                 .cloned(),
         );
+        for hitbox in
+            &self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
+        {
+            if let Some(control) = self.rendered_frame.controls.get(&hitbox.id) {
+                self.next_frame.controls.insert(hitbox.id, *control);
+            }
+        }
         self.next_frame.tooltip_requests.extend(
             self.rendered_frame.tooltip_requests
                 [range.start.tooltips_index..range.end.tooltips_index]
@@ -7502,6 +7593,7 @@ impl Window {
                 }
                 crate::TouchPhase::Started | crate::TouchPhase::Moved => {}
             }
+            self.carry_long_press_drag(long_press, cx);
         }
 
         // Must run after the move is dispatched: the platform owns the gesture afterwards, so this
@@ -7710,7 +7802,119 @@ impl Window {
                 if ended {
                     self.long_press_capture = None;
                 }
+                self.carry_long_press_drag(&long_press, cx);
             }
+        }
+    }
+
+    /// Aspen fork: has the finger pressed at `start` carry the drag that begins.
+    pub(crate) fn begin_long_press_drag(&mut self, start: Point<Pixels>, cx: &App) {
+        self.long_press_drag = Some(LongPressDrag {
+            start,
+            moved_at: cx.background_executor().now(),
+            step: Duration::ZERO,
+            scrolled: false,
+            scrolling: None,
+        });
+    }
+
+    /// Aspen fork: whether a finger, rather than the mouse, carries the active drag
+    /// ([`StatefulInteractiveElement::drag_on_long_press`](crate::StatefulInteractiveElement::drag_on_long_press)),
+    /// which is so by the time the drag's view is made.
+    pub fn is_long_press_dragging(&self) -> bool {
+        self.long_press_drag.is_some()
+    }
+
+    /// Aspen fork: moves and drops what a finger carries, as the mouse's moves and release do.
+    fn carry_long_press_drag(&mut self, event: &crate::LongPressEvent, cx: &mut App) {
+        if self.long_press_drag.is_none() {
+            return;
+        }
+        if !cx.has_active_drag() {
+            // Something else let go of it.
+            self.long_press_drag = None;
+            return;
+        }
+        match event.phase {
+            crate::TouchPhase::Started => {}
+            crate::TouchPhase::Moved => self.move_long_press_drag(event.position, cx),
+            crate::TouchPhase::Ended => {
+                self.long_press_drag = None;
+                cx.propagate_event = true;
+                self.dispatch_mouse_event(
+                    &MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: event.position,
+                        modifiers: Modifiers::default(),
+                        click_count: 1,
+                    },
+                    cx,
+                );
+            }
+            crate::TouchPhase::Cancelled => {
+                self.long_press_drag = None;
+                cx.stop_active_drag(self);
+            }
+        }
+    }
+
+    /// Aspen fork: tells the elements where the finger carries the drag, and tells them again for
+    /// as long as that scrolls what is under it.
+    fn move_long_press_drag(&mut self, position: Point<Pixels>, cx: &mut App) {
+        let now = cx.background_executor().now();
+        let Some(drag) = self.long_press_drag.as_mut() else {
+            return;
+        };
+        drag.step = now
+            .saturating_duration_since(mem::replace(&mut drag.moved_at, now))
+            .clamp(LongPressDrag::SHORTEST_STEP, LongPressDrag::LONGEST_STEP);
+        drag.scrolled = false;
+        drag.scrolling = None;
+        cx.propagate_event = true;
+        self.dispatch_mouse_event(
+            &MouseMoveEvent {
+                position,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::default(),
+            },
+            cx,
+        );
+        if self
+            .long_press_drag
+            .as_ref()
+            .is_some_and(|drag| drag.scrolled)
+        {
+            let again = self.spawn(cx, async move |cx| {
+                cx.background_executor
+                    .timer(LongPressDrag::SCROLL_EVERY)
+                    .await;
+                cx.update(|window, cx| {
+                    if cx.has_active_drag() {
+                        window.move_long_press_drag(position, cx);
+                    }
+                })
+                .log_err();
+            });
+            if let Some(drag) = self.long_press_drag.as_mut() {
+                drag.scrolling = Some(again);
+            }
+        }
+    }
+
+    /// Aspen fork: how far a box shown at `bounds` scrolls down for the drag a finger has carried
+    /// to `y`, nothing unless the finger has carried it toward the edge it is near.
+    pub(crate) fn long_press_drag_scroll(&self, bounds: Bounds<Pixels>, y: Pixels) -> Pixels {
+        match &self.long_press_drag {
+            // The innermost box that can scroll is the one that does.
+            Some(drag) if !drag.scrolled => drag.scroll(bounds, y),
+            Some(_) | None => px(0.),
+        }
+    }
+
+    /// Aspen fork: has [`Self::long_press_drag_scroll`] asked again while the finger rests.
+    pub(crate) fn long_press_drag_scrolled(&mut self) {
+        if let Some(drag) = self.long_press_drag.as_mut() {
+            drag.scrolled = true;
         }
     }
 
@@ -7757,7 +7961,7 @@ impl Window {
             .is_some_and(|press| press.button == MouseButton::Right && !press.modifiers.shift);
         self.mouse_hit_test = self
             .rendered_frame
-            .hit_test_for(self.mouse_position(), secondary_press);
+            .hit_test_for(self.mouse_position(), self.touch_area, secondary_press);
 
         #[cfg(any(feature = "inspector", debug_assertions))]
         if self.is_inspector_picking(cx) {
@@ -7793,7 +7997,9 @@ impl Window {
         self.rendered_frame.mouse_listeners = mouse_listeners;
         if secondary_press {
             // Aspen fork: what the press alone was let by is behind what covers it again.
-            self.mouse_hit_test = self.rendered_frame.hit_test(self.mouse_position());
+            self.mouse_hit_test = self
+                .rendered_frame
+                .hit_test(self.mouse_position(), self.touch_area);
         }
 
         if cx.has_active_drag() {
@@ -9802,9 +10008,9 @@ mod tests {
         KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
         MouseUpEvent, ParentElement, Pixels, PlatformAtlas as _, PlatformInput, Point, Render,
         RenderGlyphParams, RenderImage, RenderSvgParams, RequestFrameOptions, ScaledPixels,
-        SharedString, StatefulInteractiveElement as _, Styled, TestAppContext, ThermalState,
-        TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle, Window,
-        WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
+        ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, TestAppContext,
+        ThermalState, TouchDragEvent, TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle,
+        Window, WindowAppearance, WindowBounds, WindowOptions, canvas, div, hsla, point,
         prelude::FluentBuilder as _, px, size,
     };
 
@@ -12076,6 +12282,189 @@ mod tests {
                 assert_eq!(phases.as_slice(), [TouchPhase::Started]);
             }
         }
+    }
+
+    /// A list taller than the window, each of whose rows can be dragged onto another.
+    struct DraggedRows {
+        scroll: ScrollHandle,
+        /// What was dropped, and on which row.
+        dropped: Rc<RefCell<Vec<(usize, usize)>>>,
+        clicked: Rc<RefCell<Vec<usize>>>,
+    }
+
+    /// How tall each row is, and how many there are.
+    const ROW: f32 = 40.;
+    const ROWS: usize = 40;
+
+    impl Render for DraggedRows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("rows")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .children((0..ROWS).map(|row| {
+                    let (dropped, clicked) = (self.dropped.clone(), self.clicked.clone());
+                    div()
+                        .id(row)
+                        .h(px(ROW))
+                        .w_full()
+                        .on_click(move |_, _, _| clicked.borrow_mut().push(row))
+                        .on_drag(row, |_, _, _, cx| cx.new(|_| Empty))
+                        .drag_on_long_press()
+                        .on_drop(move |from: &usize, _, _| {
+                            dropped.borrow_mut().push((*from, row));
+                        })
+                }))
+        }
+    }
+
+    /// A window of [`DraggedRows`] and what a finger does to it.
+    struct Dragging<'a> {
+        cx: &'a mut TestAppContext,
+        window: AnyWindowHandle,
+        height: f32,
+        scroll: ScrollHandle,
+        dropped: Rc<RefCell<Vec<(usize, usize)>>>,
+        clicked: Rc<RefCell<Vec<usize>>>,
+    }
+
+    impl<'a> Dragging<'a> {
+        fn new(cx: &'a mut TestAppContext) -> Self {
+            let (scroll, dropped, clicked) = (ScrollHandle::new(), Rc::default(), Rc::default());
+            let rows = DraggedRows {
+                scroll: scroll.clone(),
+                dropped: Rc::clone(&dropped),
+                clicked: Rc::clone(&clicked),
+            };
+            let window = cx.add_window(move |_, _| rows).into();
+            let height = cx.update_window(window, |_, window, _| f32::from(window.viewport_size().height))
+                .unwrap();
+            let mut this = Dragging {
+                cx,
+                window,
+                height,
+                scroll,
+                dropped,
+                clicked,
+            };
+            this.draw();
+            this
+        }
+
+        fn draw(&mut self) {
+            self.cx
+                .update_window(self.window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        }
+
+        fn touch(&mut self, phase: TouchPhase, y: f32) {
+            self.cx
+                .update_window(self.window, |_, window, cx| {
+                    window.dispatch_event(
+                        TouchEvent {
+                            id: TouchId(1),
+                            phase,
+                            position: point(px(20.), px(y)),
+                            predicted_position: None,
+                            force: None,
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                })
+                .unwrap();
+            self.draw();
+        }
+
+        fn wait(&mut self, ms: u64) {
+            // Drawn as often as a screen does: what scrolls is clamped as it is drawn.
+            for _ in 0..ms / 16 {
+                self.cx.executor().advance_clock(Duration::from_millis(16));
+                self.cx.executor().run_until_parked();
+                self.draw();
+            }
+        }
+
+        fn hold(&mut self, y: f32) {
+            self.touch(TouchPhase::Started, y);
+            self.wait(600);
+        }
+
+        fn dragging(&mut self) -> bool {
+            let by_finger = self
+                .cx
+                .update_window(self.window, |_, window, _| window.is_long_press_dragging())
+                .unwrap();
+            let active = self.cx.update(|cx| cx.has_active_drag());
+            assert_eq!(by_finger, active);
+            active
+        }
+    }
+
+    #[gpui::test]
+    fn a_held_finger_carries_a_drag_and_drops_it(cx: &mut TestAppContext) {
+        let mut rows = Dragging::new(cx);
+        rows.hold(60.);
+        assert!(rows.dragging());
+        rows.touch(TouchPhase::Moved, 140.);
+        assert!(rows.dragging());
+        rows.touch(TouchPhase::Ended, 140.);
+        assert!(!rows.dragging());
+        assert_eq!(*rows.dropped.borrow(), [(1, 3)]);
+        assert!(rows.clicked.borrow().is_empty());
+        assert_eq!(rows.scroll.offset().y, px(0.));
+    }
+
+    #[gpui::test]
+    fn a_finger_that_is_not_held_begins_no_drag(cx: &mut TestAppContext) {
+        let mut rows = Dragging::new(cx);
+        rows.touch(TouchPhase::Started, 60.);
+        rows.touch(TouchPhase::Ended, 60.);
+        assert_eq!(*rows.clicked.borrow(), [1]);
+        rows.touch(TouchPhase::Started, 300.);
+        rows.touch(TouchPhase::Moved, 200.);
+        assert!(!rows.dragging());
+        assert!(rows.scroll.offset().y < px(0.), "it scrolled");
+        rows.touch(TouchPhase::Ended, 200.);
+        assert!(rows.dropped.borrow().is_empty());
+    }
+
+    #[gpui::test]
+    fn a_touch_the_system_takes_drops_nothing(cx: &mut TestAppContext) {
+        let mut rows = Dragging::new(cx);
+        rows.hold(60.);
+        rows.touch(TouchPhase::Moved, 140.);
+        rows.touch(TouchPhase::Cancelled, 140.);
+        assert!(!rows.dragging());
+        assert!(rows.dropped.borrow().is_empty());
+    }
+
+    #[gpui::test]
+    fn what_a_finger_carries_to_an_edge_scrolls_until_the_end(cx: &mut TestAppContext) {
+        let mut rows = Dragging::new(cx);
+        let (bottom, max) = (rows.height - 2., rows.scroll.max_offset().y);
+        rows.hold(rows.height - 60.);
+        rows.wait(200);
+        assert_eq!(rows.scroll.offset().y, px(0.), "held still");
+        rows.touch(TouchPhase::Moved, bottom);
+        rows.wait(320);
+        let reached = -rows.scroll.offset().y;
+        assert!(reached > px(120.) && reached < px(240.), "{reached:?}");
+        rows.wait(5_000);
+        assert_eq!(-rows.scroll.offset().y, max);
+        // Away from the edge it stops, and near the other it goes back.
+        rows.touch(TouchPhase::Moved, rows.height / 2.);
+        rows.wait(320);
+        assert_eq!(-rows.scroll.offset().y, max);
+        rows.touch(TouchPhase::Moved, 2.);
+        rows.wait(320);
+        assert!(-rows.scroll.offset().y < max - px(120.));
+        rows.wait(5_000);
+        assert_eq!(rows.scroll.offset().y, px(0.));
+        rows.touch(TouchPhase::Ended, 2.);
+        let from = ((rows.height - 60.) / ROW) as usize;
+        assert_eq!(*rows.dropped.borrow(), [(from, 0)]);
     }
 
     #[gpui::test]

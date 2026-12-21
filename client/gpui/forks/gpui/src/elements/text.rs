@@ -5,6 +5,7 @@ use crate::{
     TextAlign, TextOverflow, TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window,
     WrappedLine, WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
 };
+use crate::window::touch_area::Control;
 use anyhow::Context as _;
 use gpui_util::ResultExt;
 use itertools::Itertools;
@@ -1430,6 +1431,10 @@ impl Element for InteractiveText {
                 self.text
                     .prepaint(None, inspector_id, bounds, state, window, cx);
                 let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                // Aspen fork: see `Window::set_touch_area`.
+                if !self.clickable_ranges.is_empty() {
+                    window.mark_control(hitbox.id, Control::PressedWithin);
+                }
                 (hitbox, interactive_state)
             },
         )

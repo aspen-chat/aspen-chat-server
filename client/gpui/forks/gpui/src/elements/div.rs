@@ -42,6 +42,7 @@ use std::{
 };
 
 use super::ImageCacheProvider;
+use crate::window::touch_area::Control;
 
 #[cfg(feature = "stacker")]
 type StackSafe<T> = stacksafe::StackSafe<T>;
@@ -689,6 +690,11 @@ impl Interactivity {
         }));
     }
 
+    /// Aspen fork: see [`StatefulInteractiveElement::drag_on_long_press`].
+    pub fn drag_on_long_press(&mut self) {
+        self.drag_on_long_press = true;
+    }
+
     /// Bind the given callback on the hover start and end events of this element. Note that the boolean
     /// passed to the callback is true when the hover starts and false when it ends.
     /// Transitions caused by layout changes under a stationary mouse also invoke the callback.
@@ -1302,6 +1308,21 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Aspen fork: has the element answer a finger around it, as one with a click listener does
+    /// ([`Window::set_touch_area`]), for an element pressed by a listener of another kind.
+    fn touch_control(mut self) -> Self {
+        self.interactivity().touch_control = true;
+        self
+    }
+
+    /// Aspen fork: has a finger ([`Window::set_touch_area`]) press what is behind the element as
+    /// though it were not there, for one drawn only for a pointer that hovers or for assistive
+    /// technology, which presses it still.
+    fn not_by_touch(mut self) -> Self {
+        self.interactivity().not_by_touch = true;
+        self
+    }
+
     /// Aspen fork: [`Self::occlude`], but for a press of the right button, which goes to the
     /// elements behind this one (`HitboxBehavior::BlockMouseExceptSecondaryPress`).
     fn occlude_except_secondary_press(mut self) -> Self {
@@ -1740,6 +1761,19 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Aspen fork: has a finger held on the element begin the drag [`Self::on_drag`] gives it, as
+    /// the mouse's button held and moved does, and carry it until the finger lifts, which drops
+    /// it. What the finger carries it near the top or bottom of scrolls. Without this a finger
+    /// begins no drag: one that moves before it is held pans, and one that is held does what else
+    /// listens for it.
+    fn drag_on_long_press(mut self) -> Self
+    where
+        Self: Sized,
+    {
+        self.interactivity().drag_on_long_press();
+        self
+    }
+
     /// Bind the given callback on the hover start and end events of this element. Note that the boolean
     /// passed to the callback is true when the hover starts and false when it ends.
     /// Transitions caused by layout changes under a stationary mouse also invoke the callback.
@@ -1852,6 +1886,34 @@ impl HoverListenerMode {
             Self::InputModalityIndependent => hitbox.id.is_hovered_ignoring_last_input(window),
         }
     }
+}
+
+/// Begins the drag of the element at `hitbox`, picked up at `position`.
+fn begin_drag(
+    listener: DragListener,
+    position: Point<Pixels>,
+    hitbox: &Hitbox,
+    cursor_style: Option<crate::CursorStyle>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let cursor_offset = position - hitbox.origin;
+    let drag = (listener.render)(listener.value.as_ref(), cursor_offset, window, cx);
+    let external_payload_source = listener.external_payload.map(|external_payload| {
+        let value = listener.value.clone();
+        Box::new(move |window: &mut Window, cx: &mut App| {
+            external_payload(value.as_ref(), window, cx)
+        }) as ExternalDragPayloadSource
+    });
+    cx.active_drag = Some(AnyDrag {
+        view: drag,
+        value: listener.value,
+        cursor_offset,
+        cursor_style,
+        external_payload_source,
+    });
+    window.refresh();
+    cx.stop_propagation();
 }
 
 pub(crate) struct DragListener {
@@ -2294,6 +2356,8 @@ pub struct Interactivity {
     pub(crate) tracked_scroll_handle: Option<ScrollHandle>,
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
     pub(crate) scroll_offset: Option<Rc<RefCell<Point<Pixels>>>>,
+    /// Aspen fork: how far it scrolls each way, as its last prepaint had it.
+    pub(crate) scroll_max: Cell<Point<Pixels>>,
     pub(crate) ongoing_scroll: Option<Rc<RefCell<OngoingScroll>>>,
     pub(crate) group: Option<SharedString>,
     /// The base style of the element, before any modifications are applied
@@ -2329,12 +2393,18 @@ pub struct Interactivity {
     pub(crate) click_listeners: Vec<ClickListener>,
     pub(crate) aux_click_listeners: Vec<ClickListener>,
     pub(crate) drag_listener: Option<DragListener>,
+    /// Aspen fork: see [`StatefulInteractiveElement::drag_on_long_press`].
+    pub(crate) drag_on_long_press: bool,
     pub(crate) hover_listener: Option<Box<dyn Fn(&bool, &mut Window, &mut App)>>,
     pub(crate) hover_listener_mode: HoverListenerMode,
     pub(crate) tooltip_builder: Option<TooltipBuilder>,
     pub(crate) tooltip_show_delay: Option<Duration>,
     pub(crate) window_control: Option<WindowControlArea>,
     pub(crate) hitbox_behavior: HitboxBehavior,
+    /// Aspen fork: see [`InteractiveElement::touch_control`].
+    pub(crate) touch_control: bool,
+    /// Aspen fork: see [`InteractiveElement::not_by_touch`].
+    pub(crate) not_by_touch: bool,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
     pub(crate) tab_stop: bool,
@@ -2542,12 +2612,21 @@ impl Interactivity {
                     }
                 }
 
+                // Aspen fork: what clips the element, not what the element clips.
+                let around = window.content_mask();
                 window.with_text_style(style.text_style().cloned(), |window| {
                     window.with_content_mask(
                         style.overflow_mask(bounds, window.rem_size()),
                         |window| {
                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
+                                let hitbox = window.insert_hitbox(bounds, self.hitbox_behavior);
+                                // Aspen fork: see `Window::set_touch_area`.
+                                if self.not_by_touch {
+                                    window.mark_control(hitbox.id, Control::Passed);
+                                } else if self.touch_control || !self.click_listeners.is_empty() {
+                                    window.mark_control(hitbox.id, Control::Pressed(around));
+                                }
+                                Some(hitbox)
                             } else {
                                 None
                             };
@@ -2594,6 +2673,7 @@ impl Interactivity {
             || !self.mouse_move_listeners.is_empty()
             || !self.mouse_exit_listeners.is_empty()
             || !self.file_drop_exit_listeners.is_empty()
+            || self.touch_control
             || !self.click_listeners.is_empty()
             || !self.aux_click_listeners.is_empty()
             || !self.scroll_listeners.is_empty()
@@ -2664,6 +2744,7 @@ impl Interactivity {
             let scroll_max = Point::from(padded_content_size - bounds.size)
                 .map(round_to_two_decimals)
                 .max(&Default::default());
+            self.scroll_max.set(scroll_max);
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
             // were removed or the bounds became larger).
             let mut scroll_offset = scroll_offset.borrow_mut();
@@ -3151,7 +3232,7 @@ impl Interactivity {
 
         let drag_cursor_style = self.base_style.as_ref().mouse_cursor;
 
-        let mut drag_listener = mem::take(&mut self.drag_listener);
+        let drag_listener = Rc::new(RefCell::new(mem::take(&mut self.drag_listener)));
         let drop_listeners = mem::take(&mut self.drop_listeners);
         let click_listeners = mem::take(&mut self.click_listeners);
         let aux_click_listeners = mem::take(&mut self.aux_click_listeners);
@@ -3193,7 +3274,7 @@ impl Interactivity {
         if let Some(element_state) = element_state {
             if !click_listeners.is_empty()
                 || !aux_click_listeners.is_empty()
-                || drag_listener.is_some()
+                || drag_listener.borrow().is_some()
             {
                 let pending_mouse_down = element_state
                     .pending_mouse_down
@@ -3225,6 +3306,32 @@ impl Interactivity {
                     }
                 });
 
+                // Aspen fork: a finger held on it picks it up, and carries it as the mouse would.
+                if self.drag_on_long_press {
+                    let drag_listener = drag_listener.clone();
+                    let hitbox = hitbox.clone();
+                    window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+                        if phase == DispatchPhase::Bubble
+                            && event.phase == TouchPhase::Started
+                            && !window.default_prevented()
+                            && hitbox.is_hovered(window)
+                            && !cx.has_active_drag()
+                            && let Some(listener) = drag_listener.borrow_mut().take()
+                        {
+                            window.begin_long_press_drag(event.start_position, cx);
+                            begin_drag(
+                                listener,
+                                event.start_position,
+                                &hitbox,
+                                drag_cursor_style,
+                                window,
+                                cx,
+                            );
+                            window.prevent_default();
+                        }
+                    });
+                }
+
                 window.on_mouse_event({
                     let pending_mouse_down = pending_mouse_down.clone();
                     let hitbox = hitbox.clone();
@@ -3237,35 +3344,19 @@ impl Interactivity {
                         if let Some(mouse_down) = pending_mouse_down.clone()
                             && !cx.has_active_drag()
                             && (event.position - mouse_down.position).magnitude() > DRAG_THRESHOLD
-                            && let Some(listener) = drag_listener.take()
+                            && let Some(listener) = drag_listener.borrow_mut().take()
                             && mouse_down.button == MouseButton::Left
                         {
                             *clicked_state.borrow_mut() = ElementClickedState::default();
-                            let cursor_offset = event.position - hitbox.origin;
-                            let drag = (listener.render)(
-                                listener.value.as_ref(),
-                                cursor_offset,
+                            begin_drag(
+                                listener,
+                                event.position,
+                                &hitbox,
+                                drag_cursor_style,
                                 window,
                                 cx,
                             );
-                            let external_payload_source =
-                                listener.external_payload.map(|external_payload| {
-                                    let value = listener.value.clone();
-                                    Box::new(move |window: &mut Window, cx: &mut App| {
-                                        external_payload(value.as_ref(), window, cx)
-                                    })
-                                        as ExternalDragPayloadSource
-                                });
-                            cx.active_drag = Some(AnyDrag {
-                                view: drag,
-                                value: listener.value,
-                                cursor_offset,
-                                cursor_style: drag_cursor_style,
-                                external_payload_source,
-                            });
                             pending_mouse_down.take();
-                            window.refresh();
-                            cx.stop_propagation();
                         }
                     }
                 });
@@ -3596,6 +3687,27 @@ impl Interactivity {
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
+            // Aspen fork: what a finger carries near an edge scrolls, since the finger is not free
+            // to scroll it.
+            if overflow.y == Overflow::Scroll {
+                let scroll_offset = scroll_offset.clone();
+                let hitbox = hitbox.clone();
+                let scroll_max = self.scroll_max.get().y;
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
+                        return;
+                    }
+                    let shown = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+                    let distance = window.long_press_drag_scroll(shown, event.position.y);
+                    let mut offset = scroll_offset.borrow_mut();
+                    let scrolled = (offset.y - distance).clamp(-scroll_max, px(0.));
+                    if !distance.is_zero() && scrolled != offset.y {
+                        offset.y = scrolled;
+                        window.long_press_drag_scrolled();
+                        cx.notify(current_view);
+                    }
+                });
+            }
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                     let mut scroll_offset = scroll_offset.borrow_mut();

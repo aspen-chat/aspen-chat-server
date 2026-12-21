@@ -598,12 +598,13 @@ pub fn row(
             .into_any_element(),
     };
     drop(store);
-    let head = h_flex()
+    let said = h_flex()
         .flex_row_dir(cx)
+        .flex_1()
         .items_center()
         .gap_2()
         .min_w_0()
-        .when(listed.unread, |head| head.child(unread_mark(cx)))
+        .when(listed.unread, |said| said.child(unread_mark(cx)))
         .child(
             div()
                 .min_w_0()
@@ -628,14 +629,22 @@ pub fn row(
                 .text_xs()
                 .text_color(tokens.ink_faint)
                 .child(sent)
-        }))
-        .child(div().flex_1())
+        }));
+    let head = h_flex()
+        .flex_row_dir(cx)
+        .items_center()
+        .gap_2()
+        .min_w_0()
+        .child(said)
         .child(
             h_flex()
                 .flex_row_dir(cx)
                 .flex_none()
                 .items_center()
                 .gap_1()
+                // Half of it widens each one's touch area, where a larger button would leave the
+                // name no room.
+                .when(crate::layout::touch_only(), |offered| offered.gap_5())
                 .children(listed.go.clone().filter(|_| listed.message.is_some()).map(
                     |destination| {
                         go_link(

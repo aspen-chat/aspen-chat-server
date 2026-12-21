@@ -12,6 +12,7 @@ use crate::conversation::{Conversation, Head};
 use crate::copy_id::{CopyIdButton, IdThing};
 use crate::failure::say_failure;
 use crate::icons::Icon;
+use crate::layout::BarButton as _;
 use crate::listed::Asked;
 use crate::navigate::Navigate;
 use crate::spoken;
@@ -26,7 +27,7 @@ use aspen_client_io::Io;
 use aspen_wire::{ChannelId, MessageId};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon as KitIcon, Selectable as _, Sizable as _, v_flex};
+use gpui_kit::component::{Icon as KitIcon, Selectable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -397,7 +398,7 @@ impl ThreadPanel {
                 };
                 Button::new("thread-follow")
                     .ghost()
-                    .small()
+                    .in_a_bar()
                     .icon(if following {
                         Icon::BellRinging
                     } else {
@@ -414,7 +415,7 @@ impl ThreadPanel {
             .child(
                 Button::new("thread-close")
                     .ghost()
-                    .small()
+                    .in_a_bar()
                     .icon(Icon::X)
                     .accessibility_label(tr::threads::close())
                     .tooltip(tr::threads::close())

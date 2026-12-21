@@ -73,6 +73,7 @@ impl WebViewport {
         &mut self,
         window: &web_sys::Window,
         canvas: &web_sys::HtmlCanvasElement,
+        touch_input: bool,
     ) -> anyhow::Result<bool> {
         let document = window
             .document()
@@ -132,8 +133,23 @@ impl WebViewport {
             bottom: px((canvas_bounds.bottom() - layout_height + bottom).max(0.) as f32),
             left: px((left - canvas_bounds.left()).max(0.) as f32),
         };
+        // Aspen fork: what a keyboard leaves hidden of the canvas, which WebKit may scroll to keep
+        // the field in view. Zoomed in, the visible part says nothing of one.
+        let unzoomed = window
+            .visual_viewport()
+            .is_some_and(|viewport| (viewport.scale() - 1.).abs() < 0.001);
+        let ime = if touch_input && unzoomed {
+            Edges {
+                top: visible_bounds.top(),
+                bottom: px(canvas_bounds.height() as f32) - visible_bounds.bottom(),
+                ..Edges::default()
+            }
+        } else {
+            Edges::default()
+        };
         let insets = WindowInsets {
             safe_area,
+            ime,
             ..WindowInsets::default()
         };
         let changed = self.visible_bounds != visible_bounds || self.insets != insets;

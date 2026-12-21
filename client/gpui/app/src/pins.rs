@@ -7,6 +7,7 @@
 //! and the list shown reads its channel's again, as asking for a list the store lacks does.
 
 use crate::icons::Icon;
+use crate::layout::BarButton as _;
 use crate::listed::{self, Bodies, Listed, OnDemand, RowAction, Run};
 use crate::message_actions;
 use crate::navigate::Navigate;
@@ -20,7 +21,7 @@ use aspen_wire::ChannelId;
 use aspen_wire::permissions::Permissions;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::{Popover, PopoverState};
-use gpui_kit::component::{Sizable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -29,9 +30,8 @@ use std::rc::Rc;
 /// scrolls (`max-h-[32rem]`).
 const WIDTH: f32 = 416.;
 const MAX_HEIGHT: f32 = 512.;
-/// The width a pin's pictures and cards are drawn within: the list less its padding and the
-/// author's picture beside the body.
-const COLUMN: f32 = WIDTH - 64.;
+/// What is beside a pin's pictures and cards in the list: its padding, and the author's picture.
+const BESIDE_BODY: f32 = 64.;
 
 /// The list of one channel's pins, shown in the header's popover. One serves every channel:
 /// the popover names the channel each time it draws it.
@@ -98,7 +98,7 @@ pub fn button(pins: &Entity<Pins>, channel: ChannelId, name: &str) -> impl IntoE
         .trigger(
             Button::new("pins-open")
                 .ghost()
-                .small()
+                .in_a_bar()
                 .icon(Icon::PushPin)
                 .accessibility_label(label.clone())
                 .tooltip(label),
@@ -115,8 +115,11 @@ pub fn button(pins: &Entity<Pins>, channel: ChannelId, name: &str) -> impl IntoE
 }
 
 impl Render for Pins {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens();
+        // Narrower on a window the list would run off (`max-w-[calc(100vw-2rem)]`).
+        let room = window.viewport_size().width - window.rem_size() * 2.;
+        let width = WIDTH.min(f32::from(room));
         let Some(channel) = self.channel else {
             return div().into_any_element();
         };
@@ -175,7 +178,7 @@ impl Render for Pins {
                             on_go: self.close.clone(),
                             actions: unpin.into_iter().collect(),
                             unread: false,
-                            column: COLUMN,
+                            column: width - BESIDE_BODY,
                         };
                         Some(listed::row(
                             listed,
@@ -199,7 +202,7 @@ impl Render for Pins {
         drop(store);
         v_flex()
             .id("pins-list")
-            .w(px(WIDTH))
+            .w(px(width))
             .max_h(px(MAX_HEIGHT))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)

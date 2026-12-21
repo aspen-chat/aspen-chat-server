@@ -892,11 +892,17 @@ impl Reports {
                 header.child(tag(tr::reports::banned_tag(), tokens.danger))
             })
             .child(div().flex_1())
-            .child(div().text_xs().text_color(tokens.ink_muted).child(format!(
-                "{} · {}",
-                tr::reports::report_count(case.report_count),
-                tr::reports::last_reported(self.when(case.last_reported_at))
-            )));
+            .child(
+                div()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(tokens.ink_muted)
+                    .child(format!(
+                        "{} · {}",
+                        tr::reports::report_count(case.report_count),
+                        tr::reports::last_reported(self.when(case.last_reported_at))
+                    )),
+            );
         let body = match case.kind {
             ReportKind::Message => match case.message.and_then(|message| named.message(message)) {
                 None => div()

@@ -167,7 +167,7 @@ pub fn drag_handle(
         .icon(Icon::DotsSixVertical)
         .tooltip(label)
         .tab_stop(false)
-        .when(!shown, |button| button.opacity(0.))
+        .when(!shown, |button| button.opacity(0.).not_by_touch())
         .when_some(group, |button, group| {
             button.group_hover(group, |style| style.opacity(1.))
         })

@@ -12,8 +12,9 @@
 //! - is in do not disturb: nothing is told, and no channel is marked unread, until it ends;
 //! - turns several accounts on: a notification names the account it is for.
 //!
-//! The app reaches the deployment through a gate the driver runs, which it shuts: a blip shorter
-//! than the grace is not heard; a loss past it is, and so is the return.
+//! The app reaches the deployment through a gate the driver runs, which it cuts and shuts: a
+//! connection lost and found again within the grace is not heard; a loss past it is, and so is
+//! the return.
 //!
 //! Registers two accounts who share a community, so the deployment must allow registration
 //! without an invite. A development build only, since the address is plain HTTP at this machine,
@@ -126,13 +127,19 @@ impl Gate {
 
     fn shut(&self) {
         self.shut.store(true, Ordering::SeqCst);
-        for stream in self.open.lock().unwrap().drain(..) {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
+        self.cut();
     }
 
     fn reopen(&self) {
         self.shut.store(false, Ordering::SeqCst);
+    }
+
+    /// Closes every connection open, refusing none after: a connection lost and found again at
+    /// once, which the app's first attempt to reconnect meets.
+    fn cut(&self) {
+        for stream in self.open.lock().unwrap().drain(..) {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
     }
 }
 
@@ -383,20 +390,22 @@ fn several_accounts(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
     settle(cx, window, |window| !shows(window, &several));
 }
 
-/// Shuts the gate for less than the grace, which is not heard, then for longer, which is, as is
-/// the deployment coming back.
+/// Cuts the app's connections, which come back within the grace and are not heard, then shuts
+/// the gate for longer than it, which is, as is the deployment coming back.
+///
+/// The blip is a cut rather than a short shut: attempts refused while shut widen the app's
+/// reconnect backoff, so a shut of one second can keep the stream away past the grace, and is
+/// then rightly heard.
 fn connection(cx: &mut HeadlessAppContext, window: AnyWindowHandle, gate: &Gate, sounds: &Loudest) {
     linger(cx, window, Duration::from_secs(1));
     sounds.reset();
-    gate.shut();
-    linger(cx, window, Duration::from_secs(1));
-    gate.reopen();
+    gate.cut();
     quiet_for(
         cx,
         window,
         sounds,
         Duration::from_secs(8),
-        "a blip shorter than the grace",
+        "a connection cut and found again",
     );
 
     sounds.reset();

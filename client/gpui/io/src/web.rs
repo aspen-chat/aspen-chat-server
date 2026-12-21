@@ -109,6 +109,20 @@ impl Io {
         }
     }
 
+    /// Changes the address the page shows as [`Self::replace_page_address`] does, as an entry of
+    /// the tab's history after the one it is at, which the browser's Back returns to.
+    pub fn add_page_address(&self, path: &str) {
+        let added = window().and_then(|window| {
+            window
+                .history()
+                .and_then(|history| history.push_state_with_url(&JsValue::NULL, "", Some(path)))
+                .map_err(said)
+        });
+        if let Err(error) = added {
+            log::error!("adding to the page's history: {error}");
+        }
+    }
+
     /// Sends this tab to `url`, leaving the app, as an identity provider's sign-in needs.
     pub fn leave_page_for(&self, url: &str) {
         let left = window().and_then(|window| window.location().assign(url).map_err(said));

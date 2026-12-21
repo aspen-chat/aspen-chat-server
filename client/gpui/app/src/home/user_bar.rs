@@ -6,6 +6,7 @@ use super::Home;
 use crate::avatar::{AvatarSize, avatar};
 use crate::foot::foot_height;
 use crate::icons::Icon;
+use crate::layout::{FINGER_BUTTON, touch_only};
 use crate::named_menu::{NamedContextMenu as _, NamedDropdownMenu as _};
 use crate::presence;
 use crate::theme::ActiveTokens as _;
@@ -113,6 +114,7 @@ impl Home {
                 })
         });
         let (edit_sync, edit_io) = (self.home_sync.clone(), self.io.clone());
+        let touch = touch_only();
         div()
             .id("user-bar")
             .flex_row_dir(cx)
@@ -132,6 +134,7 @@ impl Home {
             .child(
                 Button::new("edit-profile")
                     .ghost()
+                    .when(touch, |button| button.size(FINGER_BUTTON))
                     .icon(Icon::PencilSimple)
                     .accessibility_label(tr::profile::edit())
                     .tooltip(tr::profile::edit())
@@ -142,6 +145,7 @@ impl Home {
             .child(
                 Button::new("open-settings")
                     .ghost()
+                    .when(touch, |button| button.size(FINGER_BUTTON))
                     .icon(Icon::Gear)
                     .accessibility_label(tr::settings::title())
                     .tooltip(tr::settings::title())

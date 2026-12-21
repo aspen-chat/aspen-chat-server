@@ -37,7 +37,9 @@ export default async function reaching({ signed_in }) {
     [],
     "a held finger opened a menu",
   );
+  // It picked the row up, to carry it elsewhere (`reordering`), and opened nothing.
   await finger.up();
+  await finger.press(/^general/, "Link");
   await finger.press("Back to channels", "Button");
 
   await finger.press("Add new…", "Button");

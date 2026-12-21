@@ -9,6 +9,7 @@ use crate::copy_id::{CopyIdButton, IdThing};
 use crate::edit_profile::within;
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::layout::list_and_pick;
 use crate::manage::colors::{FIRST_HUE, hue_color, hue_picker};
 use crate::manage::{failed, hint};
 use crate::spoken;
@@ -406,8 +407,6 @@ impl DeploymentRoles {
                 )
         });
         v_flex()
-            .w(rems(14.))
-            .flex_none()
             .gap_2()
             .children(loading)
             .child(
@@ -509,9 +508,9 @@ impl DeploymentRoles {
             };
             let key = <&'static str>::from(permission);
             v_flex()
-                .min_w(px(260.))
-                .flex_1()
-                .flex_basis(px(0.))
+                .min_w_0()
+                .flex_grow_1()
+                .flex_basis(px(260.))
                 .child(
                     Checkbox::new(SharedString::from(format!("deployment-permission-{key}")))
                         .label(name)
@@ -570,8 +569,6 @@ impl DeploymentRoles {
                 )
         });
         v_flex()
-            .flex_1()
-            .min_w_0()
             .gap_4()
             .child(
                 v_flex()
@@ -635,14 +632,7 @@ impl Render for DeploymentRoles {
             cx,
         )
         .children(failure)
-        .child(
-            h_flex()
-                .flex_wrap()
-                .items_start()
-                .gap_4()
-                .child(list)
-                .children(editor),
-        )
+        .child(list_and_pick(list, rems(14.).into(), editor, window, cx))
     }
 }
 

@@ -86,8 +86,14 @@ function entry(n, like, authors) {
 
 /** Serves the history to `app` as what `channel`, which holds nothing, holds, its messages like those
  *  of `like`, another channel, and by the same people. `content` gives a message's words in place of
- *  its own. Answers what has been read of it. */
-export async function serve_history(app, channel, like, { count = COUNT, content } = {}) {
+ *  its own, and `sized` says every picture's size, so that none grows as it arrives. Answers what has
+ *  been read of it. */
+export async function serve_history(
+  app,
+  channel,
+  like,
+  { count = COUNT, content, sized = false } = {},
+) {
   const read = { oldest: count + 1 };
   const media = `http://media.${new URL(app.origin).host.replace("127.0.0.1", "localhost")}/drawn/`;
   let entries;
@@ -145,8 +151,8 @@ export async function serve_history(app, channel, like, { count = COUNT, content
               fileName: `${id}.png`,
               mimeType: "image/png",
               downloadUrl: `${media}${id}.png`,
-              width: known ? width : null,
-              height: known ? height : null,
+              width: known || sized ? width : null,
+              height: known || sized ? height : null,
               preview: null,
               description: null,
             })),

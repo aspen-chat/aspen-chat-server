@@ -70,6 +70,7 @@ mod nickname_form;
 mod notices;
 mod notify;
 mod overscroll;
+mod page_address;
 mod pages;
 mod password_reset;
 mod people_picker;
@@ -104,6 +105,7 @@ mod settings_search;
 mod sideways;
 mod sign_in;
 mod signed_out;
+mod soft_keyboard;
 mod sounds;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod spelling;
