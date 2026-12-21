@@ -413,14 +413,18 @@ fn quick_buttons(
             let sync = sync.clone();
             let id = ("quick-reaction", at);
             let button = match size {
-                QuickSize::Pointer => Button::new(id).ghost().small().selected(reacted),
+                QuickSize::Pointer => Button::new(id)
+                    .ghost()
+                    .small()
+                    .selected(reacted)
+                    .child(shown),
+                // A button sets the size of what it holds.
                 QuickSize::Finger => finger_button(id, cx)
-                    .text_size(rems(CHIP_EMOJI))
                     .toggled(reacted)
-                    .when(reacted, |button| button.border_color(cx.tokens().ink_faint)),
+                    .when(reacted, |button| button.border_color(cx.tokens().ink_faint))
+                    .child(div().text_size(rems(CHIP_EMOJI)).child(shown)),
             };
             button
-                .child(shown)
                 .accessibility_label(if reacted {
                     tr::you_reacted_with(&spoken)
                 } else {

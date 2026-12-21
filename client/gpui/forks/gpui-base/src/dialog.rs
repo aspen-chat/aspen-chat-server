@@ -141,6 +141,8 @@ pub struct Dialog {
     /// Aspen fork: see [`Self::stacked_at`].
     stacked_at: Option<usize>,
     keyboard: bool,
+    /// Aspen fork: see [`Self::close_on_back`].
+    back: Option<bool>,
     overlay_closable: bool,
     topmost: bool,
     dismiss_below_y: Pixels,
@@ -447,6 +449,7 @@ impl Dialog {
             layer: 0,
             stacked_at: None,
             keyboard: true,
+            back: None,
             overlay_closable: true,
             topmost: true,
             dismiss_below_y: px(0.),
@@ -517,6 +520,12 @@ impl Dialog {
     }
     pub fn close_on_escape(mut self, value: bool) -> Self {
         self.keyboard = value;
+        self
+    }
+    /// Aspen fork: whether the platform's back gesture closes it; by default, whether Escape does.
+    /// Over one it does not close, the gesture does nothing at all.
+    pub fn close_on_back(mut self, value: bool) -> Self {
+        self.back = Some(value);
         self
     }
     pub fn close_on_backdrop_press(mut self, value: bool) -> Self {
@@ -679,17 +688,15 @@ impl RenderOnce for Dialog {
                             }
                         })
                     })
-                    // Aspen fork: back does what Escape does, and what Escape does not close keeps
-                    // back from what is beneath it.
+                    // Aspen fork: see `close_on_back`.
                     .when(self.topmost, |this| {
                         let focus = self.focus.clone();
-                        if self.keyboard {
-                            this.child(crate::claims_back(move |window, cx| {
+                        let closes = self.back.unwrap_or(self.keyboard);
+                        this.child(crate::claims_back(move |window, cx| {
+                            if closes {
                                 focus.dispatch_action(&Cancel, window, cx);
-                            }))
-                        } else {
-                            this.child(crate::withholds_back())
-                        }
+                            }
+                        }))
                     })
                     .when_some(self.backdrop, |this, backdrop| {
                         let cancel = self.on_cancel.clone();

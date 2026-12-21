@@ -192,7 +192,7 @@ impl Home {
                 // As the list beneath it says what both wait for, this says nothing of its own.
                 |heading| heading.child(waiting::skeleton().h(px(16.)).w(px(128.))),
             ),
-            invite.into_iter().chain(settings),
+            settings.into_iter().chain(invite),
             window,
             cx,
         );
@@ -221,7 +221,8 @@ impl Home {
     /// The open channel's glyph and name, how many of those who may view it are online, and, for
     /// a channel of messages, its search and its pins, or, for a voice channel whose call the
     /// user is in, sharing their screen; then the members button. On a window showing one pane
-    /// at a time it leads with the way back to the channel list, and is the page's heading.
+    /// at a time it leads with the way back to the channel list, and is the page's heading, and a
+    /// call is shared to from its bar alone.
     pub(super) fn channel_header(
         &self,
         window: &Window,
@@ -255,7 +256,7 @@ impl Home {
                 .flex_none()
                 .min_h(head_height(window))
                 .items_center()
-                .gap_3()
+                .gap_2()
                 .px_4()
                 .py_3()
                 .border_b_1()
@@ -263,30 +264,37 @@ impl Home {
                 .when(one_pane, |header| header.child(self.back_button(cx)))
                 .child(
                     div()
-                        .id("channel-heading")
-                        .role(Role::Heading)
-                        .aria_level(crate::layout::pane_heading_level(window))
-                        .aria_label(name.clone())
                         .flex_row_dir(cx)
+                        .flex_1()
                         .min_w_0()
                         .items_center()
-                        .gap(px(6.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(glyph.flex_none().text_color(tokens.ink_faint))
-                        .child(div().min_w_0().truncate().child(name.clone())),
+                        .gap_3()
+                        .child(
+                            div()
+                                .id("channel-heading")
+                                .role(Role::Heading)
+                                .aria_level(crate::layout::pane_heading_level(window))
+                                .aria_label(name.clone())
+                                .flex_row_dir(cx)
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(6.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(glyph.flex_none().text_color(tokens.ink_faint))
+                                .child(div().min_w_0().truncate().child(name.clone())),
+                        )
+                        .children(online.map(|count| {
+                            div()
+                                .flex_row_dir(cx)
+                                .flex_none()
+                                .items_center()
+                                .gap(px(6.))
+                                .text_sm()
+                                .text_color(tokens.ink_muted)
+                                .child(div().size(px(10.)).rounded_full().bg(tokens.online))
+                                .child(tr::channel_online(count))
+                        })),
                 )
-                .children(online.map(|count| {
-                    div()
-                        .flex_row_dir(cx)
-                        .flex_none()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_sm()
-                        .text_color(tokens.ink_muted)
-                        .child(div().size(px(10.)).rounded_full().bg(tokens.online))
-                        .child(tr::channel_online(count))
-                }))
-                .child(div().flex_1())
                 // A call's or a plugin's channel holds no messages to pin.
                 .when(kind == GlyphKind::Text, |header| {
                     header
@@ -306,6 +314,7 @@ impl Home {
                 .map(|header| {
                     #[cfg(calls)]
                     if kind == GlyphKind::Voice
+                        && !one_pane
                         && self.calls.read(cx).channel() == Some(channel)
                         && let Some(share) = crate::calls::bar::share_button(&self.calls, cx)
                     {

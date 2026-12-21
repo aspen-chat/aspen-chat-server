@@ -62,6 +62,8 @@ pub struct TabBar {
     variant: TabVariant,
     size: Size,
     menu: bool,
+    /// Aspen fork: see [`TabBar::wraps`].
+    wraps: bool,
     max_width: Option<Pixels>,
     on_click: Option<Rc<dyn Fn(&usize, &mut Window, &mut App) + 'static>>,
     context_menu: Option<Rc<TabContextMenu>>,
@@ -86,6 +88,7 @@ impl TabBar {
             on_click: None,
             context_menu: None,
             menu: false,
+            wraps: false,
             max_width: None,
         }
     }
@@ -123,6 +126,13 @@ impl TabBar {
     /// Set the Tab variant to Folder, all children will inherit the variant.
     pub fn folder(mut self) -> Self {
         self.variant = TabVariant::Folder;
+        self
+    }
+
+    /// Aspen fork: has the tabs go on in another row where one has no room for them, rather than
+    /// scroll. The one selected then draws itself what slides to it in a bar of one row.
+    pub fn wraps(mut self) -> Self {
+        self.wraps = true;
         self
     }
 
@@ -458,10 +468,12 @@ impl RenderOnce for TabBar {
             _ => Rems::ZERO,
         };
 
-        let has_indicator = matches!(
-            self.variant,
-            TabVariant::Segmented | TabVariant::Pill | TabVariant::Underline
-        );
+        // Aspen fork: an indicator slides along one row.
+        let has_indicator = !self.wraps
+            && matches!(
+                self.variant,
+                TabVariant::Segmented | TabVariant::Pill | TabVariant::Underline
+            );
         let num_tabs = self.children.len();
         let rtl = LayoutDirection::global(cx).is_rtl();
         let has_suffix_or_menu = self.suffix.is_some() || self.menu;
@@ -618,7 +630,7 @@ impl RenderOnce for TabBar {
             // first, takes the free space before it. An auto margin collapses
             // to zero once the tabs overflow, so they still scroll from the
             // origin rather than past the left edge of the viewport.
-            let push_end = rtl && !has_suffix_or_menu && ix + 1 == num_tabs;
+            let push_end = rtl && !self.wraps && !has_suffix_or_menu && ix + 1 == num_tabs;
             // A plain tab is the flex item itself, so it takes the push.
             let tab = tab.when(
                 push_end && bounds_rc.is_none() && hovered_tab.is_none(),
@@ -708,7 +720,7 @@ impl RenderOnce for TabBar {
         }
         // `ScrollHandle` indexes the strip's children in layout order, which
         // `TabReveal::item` maps back to tab indices.
-        if rtl {
+        if rtl && !self.wraps {
             rendered_tabs.reverse();
         }
         // Left to right the empty space is a direct item of the strip, so one
@@ -784,11 +796,18 @@ impl RenderOnce for TabBar {
                             .px(overhang)
                             .pt(tabs_top_padding)
                             .gap(gap)
-                            .overflow_x_scroll()
-                            .lock_scroll_axis()
-                            .track_scroll(&scroll_handle)
+                            // Aspen fork: see `wraps`.
                             .map(|this| {
-                                if rtl {
+                                if self.wraps {
+                                    this.min_w_0().flex_row_dir(cx).flex_wrap()
+                                } else {
+                                    this.overflow_x_scroll()
+                                        .lock_scroll_axis()
+                                        .track_scroll(&scroll_handle)
+                                }
+                            })
+                            .map(|this| {
+                                if rtl && !self.wraps {
                                     this.children(last_empty_space).children(rendered_tabs)
                                 } else {
                                     this.children(rendered_tabs).children(last_empty_space)
@@ -796,7 +815,9 @@ impl RenderOnce for TabBar {
                             }),
                     )
                     // Outside the tracked children so tab indices stay unchanged.
-                    .child(ScrollableMask::vertical_wheel(&scroll_handle)),
+                    .when(!self.wraps, |this| {
+                        this.child(ScrollableMask::vertical_wheel(&scroll_handle))
+                    }),
             )
             .when(self.menu, |this| {
                 this.child(
@@ -2418,6 +2439,59 @@ mod tests {
             "first tab {first:?} is outside viewport {viewport:?} at offset {:?}",
             scroll_handle.offset()
         );
+    }
+
+    struct WrappingHarness;
+
+    impl Render for WrappingHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(250.))
+                .debug_selector(|| "wrapping-bar".into())
+                .child(
+                    TabBar::new("wrapping-tabs")
+                        .pill()
+                        .wraps()
+                        .selected_index(2)
+                        .children((0..3).map(|ix| {
+                            Tab::new()
+                                .w(px(100.))
+                                .label(format!("Tab {ix}"))
+                                .debug_selector(move || format!("wrapping-tab-{ix}"))
+                        })),
+                )
+        }
+    }
+
+    /// Two tabs have room in the first row, and the third goes on in the next, from the end the
+    /// text starts at.
+    #[gpui::test]
+    fn a_wrapping_bar_goes_on_in_another_row(cx: &mut TestAppContext) {
+        for rtl in [false, true] {
+            cx.update(|cx| {
+                crate::theme::init(cx);
+                let direction = if rtl {
+                    gpui_base::LayoutDirection::Rtl
+                } else {
+                    gpui_base::LayoutDirection::Ltr
+                };
+                direction.set_global(cx);
+            });
+            let (_, cx) = cx.add_window_view(|_, _| WrappingHarness);
+            draw(cx);
+            draw(cx);
+            let bar = cx.debug_bounds("wrapping-bar").unwrap();
+            let [first, second, third] = ["wrapping-tab-0", "wrapping-tab-1", "wrapping-tab-2"]
+                .map(|tab| cx.debug_bounds(tab).unwrap());
+            assert_eq!(first.top(), second.top());
+            assert!(third.top() >= first.bottom(), "{third:?} beneath {first:?}");
+            assert_eq!(third.left(), first.left());
+            for tab in [first, second, third] {
+                assert!(tab.left() >= bar.left() && tab.right() <= bar.right());
+                assert!(tab.bottom() <= bar.bottom(), "{tab:?} within {bar:?}");
+            }
+            assert_eq!(first.left() < second.left(), !rtl);
+        }
     }
 
     struct WideRevealHarness {

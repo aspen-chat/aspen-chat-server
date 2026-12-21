@@ -463,6 +463,7 @@ impl Personal {
             .unwrap_or(0);
         let tabs = TabBar::new("activity-tabs")
             .pill()
+            .wraps()
             .children(
                 ActivityTab::ALL
                     .iter()
