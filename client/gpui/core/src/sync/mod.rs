@@ -1524,8 +1524,14 @@ impl Sync {
             ServerEvent::Message(MessageEvent::Create(message)) => Some(message.author),
             _ => None,
         };
+        // A deployment that counts the tags left says so in the event; one that predates it
+        // leaves them to be read again.
         let read_channel = match &event {
-            ServerEvent::ChannelRead { channel, .. } => Some(*channel),
+            ServerEvent::ChannelRead {
+                channel,
+                mentions: None,
+                ..
+            } => Some(*channel),
             _ => None,
         };
         let mutes_changed = matches!(&event, ServerEvent::ChannelMuteChanged { .. });

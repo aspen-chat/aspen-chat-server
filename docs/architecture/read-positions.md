@@ -25,6 +25,11 @@ The id is a position, not a reference.
 - Reading only moves a position forward. An older report is ignored. Marking unread is the one way
   back (see below).
 - Each move is published to the user's own subject as `channelRead`, so their other devices follow.
+  It carries `mentions`, the tags left past the new position, counted in the transaction that moves
+  it by the same query and cap as `ReadState.mentions` (`read_state::tags_left`). Every device of
+  the user, the one that read among them, takes the count from it rather than reading the state
+  again; a read in flight could find the position not yet committed. A `channelRead` from a
+  deployment that predates the field has none, and a client reads the state again for it.
 - Posting a message or a poll moves the poster's position to it, in the same transaction.
 
 ### Many at once
@@ -34,7 +39,8 @@ The id is a position, not a reference.
 
 - Its body lists `positions`, each a `channel` and a `lastRead`, at most `MAX_MARKED` (100). More
   are refused with `validation`.
-- Each moves as one does alone, and each move is published as `channelRead`.
+- Each moves as one does alone, and each move is published as `channelRead`, the tags left in every
+  moved channel counted by one query.
 - A position is passed over, not refused, when its channel is not one the caller may read or its
   message is not of that channel. What is marked read together may have lost a channel since it was
   listed.

@@ -821,14 +821,6 @@ impl Sync {
         });
     }
 
-    /// Reads a channel's state again while tags remain in it, since only the deployment knows
-    /// which.
-    pub(super) fn recount_tags(&self, channel: ChannelId) {
-        if self.store().mentions(channel) > 0 {
-            self.reload_read_state(channel);
-        }
-    }
-
     /// Records that the caller has seen `channel` up to `message`: in the store at once, and to
     /// the deployment after `READ_REPORT`, together with the others read meanwhile.
     pub fn mark_read(&self, channel: ChannelId, message: MessageId) {
@@ -898,7 +890,8 @@ impl Sync {
             let sync = self.clone();
             self.spawn(async move {
                 // A failed report is not tried again: the next message read reports a later
-                // position.
+                // position. The tags left past it come in its `channelRead`, which reaches this
+                // device as it does the user's others.
                 let reported = sync
                     .0
                     .client
@@ -910,9 +903,8 @@ impl Sync {
                         },
                     ))
                     .await;
-                if reported.is_ok() {
-                    // Read partway, which tags remain is the deployment's to count.
-                    sync.recount_tags(channel);
+                if let Err(error) = reported {
+                    log::warn!("reporting channel {} read failed: {error}", channel.0);
                 }
             });
         }

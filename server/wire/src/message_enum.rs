@@ -150,6 +150,11 @@ enum MessageEnumSource {
         /// before it read.
         // See `app::read_state`.
         last_read: MessageId,
+        /// How many messages after `lastRead` tag the user, as `ReadState.mentions`, counted in
+        /// the transaction that moved it, so their devices take it rather than read the state
+        /// again. Absent from a deployment that predates it.
+        #[serde(default)]
+        mentions: Option<u32>,
     },
     /// The user marked a channel or thread unread from a message on, on one of their devices:
     /// its position moved back to just before that message. It carries the channel's read state
@@ -481,6 +486,7 @@ enum MessageEnumSource {
         used: bool,
     },
     /// A message in a channel, thread, or DM.
+    #[message_gen(create_included = "MessageIncluded")]
     Message {
         /// The message's id, a UUIDv7, so ids order messages by when they were posted.
         #[message_gen(id)]
@@ -1225,7 +1231,8 @@ enum MessageEnumSource {
     // update request until it is sent (`PATCH /attachments/{attachment}`), and after, as an edit
     // of its message (`PATCH /messages/{message}/attachments/{attachment}`), which its readers
     // hear of as `attachmentChanged`. Its record is built where the media store is at hand
-    // (`api::attachment::attachment_to_api`).
+    // (`app::attachment::Attachment::record`), for REST reads and for its message's `create`
+    // event alike.
     #[message_gen(no_events, no_create)]
     Attachment {
         /// The attachment's id.
@@ -1477,6 +1484,17 @@ enum MessageEnumSource {
         #[message_gen(server_authoritative)]
         recipients: i64,
     },
+}
+
+/// What a message's `create` event carries beside the message: its files, so its readers show
+/// them without a read of their own. Each key is the one a REST read's `included` gives the same
+/// records under.
+// `aspen_wire::Created` carries it; `api::include::Included`'s test holds the keys alike.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageIncluded {
+    /// The message's files, in its order (`attachments`): every one it names.
+    pub attachments: Vec<Attachment>,
 }
 
 #[cfg(test)]

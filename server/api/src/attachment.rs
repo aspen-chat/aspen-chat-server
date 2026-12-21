@@ -31,27 +31,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-pub fn attachment_to_api(
-    state: &GlobalServerContext,
-    row: app::attachment::Attachment,
-) -> Attachment {
-    let download_url = state.media_store.public_url(&row.storage_key);
-    let preview = app::attachment::preview::of(state, &row);
-    let inline = app::attachment::shown_inline(&row.mime_type);
-    Attachment {
-        id: row.id,
-        file_name: row.file_name,
-        mime_type: row.mime_type,
-        download_url,
-        width: row.width.and_then(|w| u32::try_from(w).ok()),
-        height: row.height.and_then(|h| u32::try_from(h).ok()),
-        inline,
-        description: row.description,
-        preview,
-        spoiler: row.spoiler,
-    }
-}
-
 /// An attachment as a review reads it: one kept as evidence (`app::attachment::evidence`) at
 /// URLs signed for `app::attachment::evidence::URL_LIFETIME`, which the anonymous read path does
 /// not serve, and any other as everyone reads it.
@@ -60,10 +39,10 @@ pub async fn attachment_for_review(
     row: app::attachment::Attachment,
 ) -> ApiResult<Attachment> {
     if row.evidence_at.is_none() {
-        return Ok(attachment_to_api(state, row));
+        return Ok(row.record(state));
     }
     let (original, preview_url) = app::attachment::evidence::signed_urls(state, &row).await?;
-    let mut attachment = attachment_to_api(state, row);
+    let mut attachment = row.record(state);
     attachment.download_url = original;
     if let (Some(preview), Some(url)) = (attachment.preview.as_mut(), preview_url) {
         preview.url = url;
@@ -243,7 +222,7 @@ pub async fn confirm_attachment_upload(
             }
             other => other.into(),
         })?;
-    Ok(Json(attachment_to_api(&state, row)))
+    Ok(Json(row.record(&state)))
 }
 
 #[utoipa::path(
@@ -266,7 +245,7 @@ pub async fn get_attachment(
     Path(attachment): Path<AttachmentId>,
 ) -> ApiResult<Json<Attachment>> {
     let row = app::attachment::read_attachment(&state, user.id, attachment).await?;
-    Ok(Json(attachment_to_api(&state, row)))
+    Ok(Json(row.record(&state)))
 }
 
 #[utoipa::path(
@@ -300,7 +279,7 @@ pub async fn update_attachment(
         },
     )
     .await?;
-    Ok(Json(attachment_to_api(&state, row)))
+    Ok(Json(row.record(&state)))
 }
 
 #[utoipa::path(

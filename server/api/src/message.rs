@@ -352,11 +352,8 @@ pub(crate) async fn sideload_messages(
                 .map(crate::message_enum::User::from)
                 .collect()
         }),
-        attachments: attachments.map(|rows| {
-            rows.into_iter()
-                .map(|row| crate::attachment::attachment_to_api(state, row))
-                .collect()
-        }),
+        attachments: attachments
+            .map(|rows| rows.into_iter().map(|row| row.record(state)).collect()),
         polls,
         poll_votes,
         own_write_ins,

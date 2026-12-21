@@ -290,10 +290,10 @@ The deployment announces a change just before committing it
 ([Reads that land after events](server-connection.md#reads-that-land-after-events)), so a read sent
 as its event arrives may answer with what stood before the change, and nothing would ask again.
 Every read made because of an event therefore waits for `Sync::committed` (`COMMIT_ALLOWANCE`)
-first: a community's access, the tags left in a channel read partway on another device, what a block
-changes, a reaction summary's next name, the account's preferences, report cases, and the email and
-security panels. A channel's bot commands are let go of as the event arrives and once more after the
-wait.
+first: a community's access, the tags left in a channel read partway (on a deployment whose
+`channelRead` predates its `mentions`; otherwise the event's count is taken), what a block changes,
+a reaction summary's next name, the account's preferences, report cases, and the email and security
+panels. A channel's bot commands are let go of as the event arrives and once more after the wait.
 
 A commit may take longer than that, so where an answer shows that it came too early the read is made
 again, up to `ANNOUNCED_READ_ATTEMPTS` times: a community that is not found though the caller is a
@@ -311,7 +311,9 @@ marks it missing. One helper and one set of constants serve every such read:
   the store holds the channel: a DM opened as it is announced, and a group DM announced to someone
   added to it, history included;
 - a file (`Sync::ensure_attachment`), while a message the store holds names it, since a file is read
-  by anyone but its uploader only once its message is committed;
+  by anyone but its uploader only once its message is committed. A message's `create` carries its
+  files (`included.attachments`), which the store takes with the message, so this read is left for a
+  deployment that predates them and for a file let go of since;
 - a message's link previews (`Sync::ensure_links`) and the text of its notification
   (`Sync::notification_text`), while the store holds the message;
 - a warning's details (`Sync::ensure_warned`), while the store holds the warning's message.
