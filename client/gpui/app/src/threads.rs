@@ -11,8 +11,8 @@ use crate::composer::Composer;
 use crate::conversation::{Conversation, Head};
 use crate::copy_id::{CopyIdButton, IdThing};
 use crate::failure::say_failure;
-use crate::icons::Icon;
-use crate::layout::BarButton as _;
+use crate::icons::{Icon, Weight};
+use crate::layout::IconButton as _;
 use crate::listed::Asked;
 use crate::navigate::Navigate;
 use crate::spoken;
@@ -398,12 +398,14 @@ impl ThreadPanel {
                 };
                 Button::new("thread-follow")
                     .ghost()
-                    .in_a_bar()
-                    .icon(if following {
-                        Icon::BellRinging
-                    } else {
-                        Icon::Bell
-                    })
+                    .in_a_bar(
+                        match following {
+                            true => Icon::BellRinging.weight(Weight::Fill),
+                            false => Icon::BellSimple.weight(Weight::Regular),
+                        },
+                        18.,
+                        4.,
+                    )
                     .selected(following)
                     .loading(self.following.is_some())
                     .tooltip(label)
@@ -415,8 +417,7 @@ impl ThreadPanel {
             .child(
                 Button::new("thread-close")
                     .ghost()
-                    .in_a_bar()
-                    .icon(Icon::X)
+                    .in_a_bar(Icon::X, 18., 4.)
                     .accessibility_label(tr::threads::close())
                     .tooltip(tr::threads::close())
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseThread))),

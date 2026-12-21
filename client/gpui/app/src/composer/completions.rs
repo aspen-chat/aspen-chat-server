@@ -271,7 +271,7 @@ impl Field {
                 .cursor_pointer()
                 // `accent-soft` behind `accent-strong`, as the TypeScript client marks it.
                 .when(current, |row| {
-                    row.bg(theme.selection).text_color(theme.primary_hover)
+                    row.bg(theme.list_active).text_color(theme.primary_hover)
                 })
                 .when(!current, |row| row.hover(|row| row.bg(theme.accent)))
                 // A press picks without taking the keyboard from the box.

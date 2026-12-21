@@ -18,6 +18,7 @@ use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
 use crate::joining::bootstrapped;
+use crate::layout::IconButton as _;
 use crate::manage::menus::{self, LevelOf};
 use crate::motion::{self, Appear, Glides, Unfolding};
 use crate::named_menu::NamedDropdownMenu as _;
@@ -43,7 +44,7 @@ use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Icon as KitIcon, Sizable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{Icon as KitIcon, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -486,8 +487,7 @@ impl Home {
         let home = cx.entity().downgrade();
         Button::new(ElementId::Name(format!("options-{id}").into()))
             .ghost()
-            .xsmall()
-            .icon(Icon::DotsThreeVertical)
+            .around(Icon::DotsThreeVertical, 14., 2.)
             .accessibility_label(label.clone())
             .tooltip(label.clone())
             .when(!shown, |button| button.opacity(0.))
@@ -832,8 +832,7 @@ impl Home {
                 format!("access-category-{}", category.0).into(),
             ))
             .ghost()
-            .xsmall()
-            .icon(Icon::LockSimple)
+            .around(Icon::LockSimple, 14., 2.)
             .accessibility_label(label.clone())
             .tooltip(label)
             .when(!(shown || crate::layout::touch_only()), |button| {
@@ -913,6 +912,7 @@ impl Home {
             drag_handle(
                 ElementId::Name(format!("drag-{key}").into()),
                 tr::drag_channel(&listed.name).into(),
+                14.,
                 Some(row_group.clone()),
                 focused,
                 move |window, cx| {

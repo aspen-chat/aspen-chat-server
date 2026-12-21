@@ -106,7 +106,7 @@ impl Render for RecoveryCodes {
                             .child(
                                 Button::new("recovery-codes-copy")
                                     .outline()
-                                    .icon(Icon::Copy)
+                                    .icon(Icon::Copy.sized(14.))
                                     .label(if self.copied {
                                         tr::security::copied()
                                     } else {
@@ -124,7 +124,7 @@ impl Render for RecoveryCodes {
                             .child(
                                 Button::new("recovery-codes-download")
                                     .outline()
-                                    .icon(Icon::DownloadSimple)
+                                    .icon(Icon::DownloadSimple.sized(14.))
                                     .label(tr::security::download())
                                     .on_click(cx.listener(|codes, _, window, cx| {
                                         let bytes = (codes.text() + "\n").into_bytes();

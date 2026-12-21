@@ -26,9 +26,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use strum::VariantArray as _;
 
@@ -288,7 +286,7 @@ impl ReportForm {
         let button = Button::new("report-category")
             .outline()
             .label(shown)
-            .icon(KitIcon::new(Icon::CaretDown).small())
+            .icon(Icon::CaretDown.sized(14.))
             .accessibility_label(label.clone())
             .named_menu(label.clone(), move |menu, _, _| {
                 categories.iter().fold(menu, |menu, category| {

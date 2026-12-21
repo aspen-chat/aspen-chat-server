@@ -96,6 +96,8 @@ impl ButtonIconVariant {
 impl Sizable for ButtonIconVariant {
     fn with_size(self, size: impl Into<crate::Size>) -> Self {
         match self {
+            // Aspen fork: an icon given a size of its own keeps it, as a menu item's does.
+            Self::Icon(icon) if icon.has_size() => Self::Icon(icon),
             Self::Icon(icon) => Self::Icon(icon.with_size(size)),
             Self::Spinner(spinner) => Self::Spinner(spinner.with_size(size)),
             Self::Progress(progress) => Self::Progress(progress.with_size(size)),
@@ -134,6 +136,7 @@ impl RenderOnce for ButtonIcon {
 mod tests {
     use super::*;
     use crate::IconName;
+    use gpui::Styled as _;
 
     #[gpui::test]
     fn test_button_icon_builder(_cx: &mut gpui::TestAppContext) {
@@ -146,6 +149,23 @@ mod tests {
         assert!(icon.loading);
         assert!(icon.loading_icon.is_some());
         assert_eq!(icon.size, Size::Large);
+    }
+
+    #[test]
+    fn an_icon_keeps_the_size_it_was_given() {
+        let sized = |icon: Icon| {
+            let ButtonIconVariant::Icon(icon) = ButtonIconVariant::from(icon).with_size(Size::Small)
+            else {
+                panic!("an icon stays one");
+            };
+            icon
+        };
+        let styled = Icon::new(IconName::Plus).size_5();
+        assert!(sized(styled.clone()).same_layout(&styled));
+        let given = Icon::new(IconName::Plus).large();
+        assert!(sized(given.clone()).same_layout(&given));
+        let unsized_icon = Icon::new(IconName::Plus);
+        assert!(sized(unsized_icon.clone()).same_layout(&unsized_icon.small()));
     }
 
     #[gpui::test]

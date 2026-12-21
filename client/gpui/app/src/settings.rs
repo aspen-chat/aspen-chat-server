@@ -49,8 +49,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, h_flex,
-    v_flex,
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -802,7 +801,7 @@ impl Settings {
                     .child(
                         Button::new("settings-edit-profile")
                             .outline()
-                            .icon(Icon::PencilSimple)
+                            .icon(Icon::PencilSimple.sized(16.))
                             .label(tr::profile::edit())
                             .on_click(move |_, window, cx| {
                                 crate::edit_profile::open(&sync, &io, window, cx)
@@ -814,7 +813,7 @@ impl Settings {
                 h_flex().flex_row_dir(cx).child(
                     Button::new("settings-security")
                         .outline()
-                        .icon(Icon::ShieldCheck)
+                        .icon(Icon::ShieldCheck.sized(16.))
                         .label(tr::security::open())
                         .on_click(move |_, window, cx| {
                             let (sync, io) = (&security_sync, &security_io);
@@ -829,7 +828,7 @@ impl Settings {
                     h_flex().flex_row_dir(cx).child(
                         Button::new("settings-email")
                             .outline()
-                            .icon(Icon::EnvelopeSimple)
+                            .icon(Icon::EnvelopeSimple.sized(16.))
                             .label(tr::email::open())
                             .on_click(move |_, window, cx| {
                                 crate::email::open(&email_sync, &email_io, None, window, cx)
@@ -1004,7 +1003,7 @@ impl Settings {
                     Button::new("settings-language-choice")
                         .outline()
                         .label(shown.clone())
-                        .icon(KitIcon::new(Icon::CaretDown).xsmall())
+                        .icon(Icon::CaretDown.sized(14.))
                         .accessibility_label(format!("{}, {shown}", tr::settings::language_label()))
                         .accessibility_description(tr::settings::hints::language())
                         .named_menu(tr::settings::language_label(), move |menu, _, _| {
@@ -1073,7 +1072,7 @@ impl Settings {
             Button::new("settings-palette")
                 .outline()
                 .label(palette_name(choices.palette))
-                .icon(KitIcon::new(Icon::CaretDown).xsmall())
+                .icon(Icon::CaretDown.sized(14.))
                 .accessibility_label(format!(
                     "{}, {}",
                     tr::palette_label(),
@@ -1575,7 +1574,7 @@ impl Settings {
                     h_flex().flex_row_dir(cx).child(
                         Button::new("settings-show-blocked")
                             .outline()
-                            .icon(Icon::Prohibit)
+                            .icon(Icon::Prohibit.sized(16.))
                             .label(tr::blocking::show_blocked(count))
                             .accessibility_description(tr::blocking::blocked_users_hint())
                             .on_click(move |_, window, cx| open_blocked(&sync, window, cx)),
@@ -1668,7 +1667,7 @@ impl Settings {
                 h_flex().flex_row_dir(cx).child(
                     Button::new("settings-bots")
                         .outline()
-                        .icon(Icon::Robot)
+                        .icon(Icon::Robot.sized(16.))
                         .label(tr::bots::manage())
                         .disabled(!on)
                         .when(!on, |button| {
@@ -1733,14 +1732,14 @@ impl Render for Settings {
             .child(
                 Button::new("settings-about")
                     .ghost()
-                    .icon(Icon::Info)
+                    .icon(Icon::Info.sized(16.))
                     .label(tr::about::heading())
                     .on_click(move |_, window, cx| crate::about::open(&sync, window, cx)),
             )
             .child(
                 Button::new("sign-out")
                     .danger()
-                    .icon(Icon::SignOut)
+                    .icon(Icon::SignOut.sized(16.))
                     .label(tr::sign_out())
                     .on_click(cx.listener(|settings, _, window, cx| settings.sign_out(window, cx))),
             );

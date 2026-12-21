@@ -10,6 +10,7 @@ use crate::bottom_sheet::{self, Choice};
 use crate::copy_id::IdThing;
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
+use crate::layout::IconButton as _;
 use crate::markdown::{Clicked, OnClick, PointedLink};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::reactions::{finger_quick_row, open_reactions, pick_reaction, quick_row};
@@ -26,13 +27,17 @@ use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Icon as Glyph, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme, Disableable as _, Icon as Glyph, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+
+/// How large the icon of a message's action is drawn, in the row and in the sheet
+/// (`ACTION_ICON`).
+pub const ACTION_ICON: f32 = 24.;
 
 /// What a message's actions are offered for.
 #[derive(Debug, Clone)]
@@ -199,8 +204,7 @@ pub fn bar(
     let button = |id: &'static str, of: BarButton, icon: Glyph, label: String| {
         Button::new(id)
             .ghost()
-            .small()
-            .icon(icon)
+            .around(icon, ACTION_ICON, 6.)
             .track_focus(&focus.of(of, cx))
             .accessibility_label(label.clone())
             .tooltip(label)
@@ -277,7 +281,7 @@ pub fn bar(
                 button(
                     "echo",
                     offered,
-                    Icon::ArrowSquareOut.into(),
+                    Icon::ArrowBendLeftUp.along_text(),
                     tr::threads::echo_to_parent(&parent),
                 )
                 .on_click(move |_, window, cx| echo(&sync, message, &parent, window, cx))
@@ -460,7 +464,7 @@ fn actions(target: &Target, on_chosen: &OnChosen, sync: &Sync) -> Vec<Action> {
         let sync = sync.clone();
         actions.push(Action::new(
             "echo",
-            Icon::ArrowSquareOut,
+            Icon::ArrowBendLeftUp.along_text(),
             tr::threads::echo_to_parent(&parent),
             move |window, cx| echo(&sync, message, &parent, window, cx),
         ));

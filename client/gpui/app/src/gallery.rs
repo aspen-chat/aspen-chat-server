@@ -494,7 +494,7 @@ impl Render for Gallery {
                                         controls.child(
                                             control(
                                                 "gallery-open",
-                                                Icon::ArrowSquareOut.into(),
+                                                Icon::ArrowSquareOut.sized(20.),
                                                 tr::gallery::open(),
                                             )
                                             .on_click(move |_, _, cx| cx.open_url(&original)),
@@ -503,7 +503,7 @@ impl Render for Gallery {
                                     .child(
                                         control(
                                             "gallery-close",
-                                            Icon::X.into(),
+                                            Icon::X.sized(20.),
                                             tr::gallery::close(),
                                         )
                                         .on_click(
@@ -526,7 +526,7 @@ impl Render for Gallery {
                                     div().occlude().child(
                                         control(
                                             "gallery-previous",
-                                            Icon::CaretLeft.along_text(),
+                                            Icon::CaretLeft.along_text().size(px(24.)),
                                             tr::gallery::previous(),
                                         )
                                         .disabled(at_start)
@@ -544,7 +544,7 @@ impl Render for Gallery {
                                     div().occlude().child(
                                         control(
                                             "gallery-next",
-                                            Icon::CaretRight.along_text(),
+                                            Icon::CaretRight.along_text().size(px(24.)),
                                             tr::gallery::next(),
                                         )
                                         .disabled(at_end)

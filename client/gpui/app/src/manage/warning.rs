@@ -12,10 +12,11 @@ use crate::waiting;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::{name_shown, shown_name};
 use aspen_client_core::store::Missing;
+use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Sync;
 use aspen_wire::message_enum::Message;
 use aspen_wire::report::{ProfileAspect, ProfileSnapshot, Warning};
-use gpui_kit::component::{Icon as KitIcon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 /// The most a warning is drawn across (`max-w-xl`).
@@ -29,7 +30,7 @@ pub fn framed(message: &Message, sync: &Sync, body: AnyElement, cx: &App) -> Any
         .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tokens.danger)
-        .child(KitIcon::new(Icon::ShieldWarning).small())
+        .child(Icon::ShieldWarning.sized(16.))
         .child(tr::reports::warning_label());
     let about = message
         .warning
@@ -50,16 +51,13 @@ pub fn framed(message: &Message, sync: &Sync, body: AnyElement, cx: &App) -> Any
         .into_any_element()
 }
 
-/// What the warning is about: a line naming it, then the thing itself.
-fn about(message: &Message, warning: &Warning, sync: &Sync, cx: &App) -> Div {
-    let (mine, name) = {
-        let store = sync.store();
-        let name = store
-            .user(warning.subject)
-            .map_or_else(tr::unknown_user, |user| shown_name(user).to_owned());
-        (store.my_user_id() == Some(warning.subject), name)
-    };
-    let said = match (&warning.message, &warning.nickname, mine) {
+/// The line naming what `warning` is about, to the person warned or to whoever else reads it.
+pub(crate) fn about_what(warning: &Warning, store: &RecordStore) -> String {
+    let name = store
+        .user(warning.subject)
+        .map_or_else(tr::unknown_user, |user| shown_name(user).to_owned());
+    let mine = store.my_user_id() == Some(warning.subject);
+    match (&warning.message, &warning.nickname, mine) {
         (Some(_), _, true) => tr::reports::warning_about(),
         (Some(_), _, false) => tr::reports::warning_about_theirs(&name),
         (None, Some(nickname), true) => {
@@ -70,7 +68,12 @@ fn about(message: &Message, warning: &Warning, sync: &Sync, cx: &App) -> Div {
         }
         (None, None, true) => tr::reports::warning_about_profile(),
         (None, None, false) => tr::reports::warning_about_their_profile(&name),
-    };
+    }
+}
+
+/// What the warning is about: a line naming it, then the thing itself.
+fn about(message: &Message, warning: &Warning, sync: &Sync, cx: &App) -> Div {
+    let said = about_what(warning, &sync.store());
     let tokens = cx.tokens();
     let subject = match (warning.message, &warning.nickname, &warning.profile) {
         (Some(warned), _, _) => Some(warned_message(message, warned, sync, cx)),

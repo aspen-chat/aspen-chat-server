@@ -621,32 +621,40 @@ and holds the view by the row at its top and an offset into it. It does what the
   back to it on closing, the bar drawn again for it; a press gives a gpui-kit button no focus, so
   Add reaction and View reactions take it as they are pressed. A message being edited offers none,
   and a system notice, a row like the rest, has neither actions nor menu. Each row is an article
-  named by who wrote it and when (`conversation::heard_as`), whether or not it shows them. Every
-  message the window holds is told to assistive technology, drawn or not: a message out of view is
-  an article of the same name with its text within it, made from the store as the tree is written
-  (`Conversation::unseen_row`, the gpui fork's `List::unseen_items`) and laid out as nothing, with
-  no height, along the edge of the list it lies past. A channel opening or a page landing tells of
-  them over the frames that follow, the nearest to what is on screen first, so a full window takes
-  about a dozen; one told of stays told of. Focusing one, or asking for it to be scrolled to, brings
-  its row into view as a row key does (`Conversation::reach_row`), and it is drawn from then on; a
-  closed blocked run is told as the one line it draws. On a computer, the time a grouped message
-  does not show appears while the pointer is over the row or focus is in it, after what the message
-  ends with (`MessageItem`'s `trailing`), and keeps its room unseen the rest of the time
-  (`markdown::GroupTime`'s `visible`), so showing it moves nothing: after the last word of its text,
-  faint and held together by no-break spaces, as the edited mark is (`markdown::AfterMark::Time`),
-  drawn in no colour and offering no tooltip while unseen, and not read out either way; or after the
-  saved mark beside the poll, plugin card, files, or last link card that ends it, level with the
-  block's top, or under the block where the line has no room, drawn `invisible` while unseen; or
-  beside the code block or table that ends it, level with its foot, or under the block (see How a
-  message's text is drawn). Where it would reach under the actions it is drawn just below them,
-  measured from where the actions were last drawn (`message_end::Trail`, `trailingDrop`), a move of
-  where it is drawn (`relative` and `top`) that changes no layout. The rows driver holds this:
-  hovering a grouped poll, its time beside the card under the actions and then under the card, moves
-  neither its row nor the row above, and its time beside a short code block and a short table and
-  under a long code block. A concealed spoiler is a button over its words
-  (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a click reveals, and its words are not
-  read out until then. The list is a scroll view with a scroll bar; Page Up and Page Down, and
-  assistive technology's scrolling, move it a screen at a time.
+  named by the whole message, since a row focus is on is said by its name alone (`heard::Heard`,
+  made from the records by `heard::Teller`): who wrote it, whether or not the row shows them; whom
+  it answers; its words (`markdown::words`: without marks, a custom emoji by name, a tag and a link
+  within Aspen as they are shown, and a hidden spoiler as "hidden spoiler", never its words); what
+  it carries (files with their descriptions, a poll, a card, reactions), that it tags the reader, is
+  edited, pinned, or has replies; and last when it was sent. A notice, a call, and a closed blocked
+  run are named by all they say. The name follows what the message says (`conversation::hearing`),
+  but for the row focus is in, whose name keeps still while the message says the same, reactions and
+  the marks after its words left to be heard when the row is next come to: Orca reads a focused name
+  again, whole, each time it changes. Every message the window holds is told to assistive
+  technology, drawn or not: a message out of view is an article of the same name with its text
+  within it, made from the store as the tree is written (`Conversation::unseen_row`, the gpui fork's
+  `List::unseen_items`) and laid out as nothing, with no height, along the edge of the list it lies
+  past. A channel opening or a page landing tells of them over the frames that follow, the nearest
+  to what is on screen first, so a full window takes about a dozen; one told of stays told of.
+  Focusing one, or asking for it to be scrolled to, brings its row into view as a row key does
+  (`Conversation::reach_row`), and it is drawn from then on; a closed blocked run is told as the one
+  line it draws. On a computer, the time a grouped message does not show appears while the pointer
+  is over the row or focus is in it, after what the message ends with (`MessageItem`'s `trailing`),
+  and keeps its room unseen the rest of the time (`markdown::GroupTime`'s `visible`), so showing it
+  moves nothing: after the last word of its text, faint and held together by no-break spaces, as the
+  edited mark is (`markdown::AfterMark::Time`), drawn in no colour and offering no tooltip while
+  unseen, and not read out either way; or after the saved mark beside the poll, plugin card, files,
+  or last link card that ends it, level with the block's top, or under the block where the line has
+  no room, drawn `invisible` while unseen; or beside the code block or table that ends it, level
+  with its foot, or under the block (see How a message's text is drawn). Where it would reach under
+  the actions it is drawn just below them, measured from where the actions were last drawn
+  (`message_end::Trail`, `trailingDrop`), a move of where it is drawn (`relative` and `top`) that
+  changes no layout. The rows driver holds this: hovering a grouped poll, its time beside the card
+  under the actions and then under the card, moves neither its row nor the row above, and its time
+  beside a short code block and a short table and under a long code block. A concealed spoiler is a
+  button over its words (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a click reveals,
+  and its words are not read out until then. The list is a scroll view with a scroll bar; Page Up
+  and Page Down, and assistive technology's scrolling, move it a screen at a time.
 - **Runs of messages by people the reader blocked here** (`core::blocked_runs`, which
   `spec/blocked_run_vectors.json` holds to the TypeScript client's `windowParts`) are one row each,
   as `BlockedRun` draws them: closed, the row of the run's newest message says how many with Show
@@ -3373,7 +3381,7 @@ fork gives it each frame's tree.
 
 ## Forks
 
-Fifteen crates are built from copies under `client/gpui/forks/`. Fourteen are put in place of the
+Sixteen crates are built from copies under `client/gpui/forks/`. Fifteen are put in place of the
 published ones by `[patch.crates-io]`: `gpui`, with two of upstream's later fixes to which input
 counts as the pointer's, a base text style for the window, a scale of the text within part of it,
 what the message list needs to hold the view still, lines laid out from their clusters in reading
@@ -3401,16 +3409,18 @@ brackets, tabs, and what one block makes of the next, as micromark does, and any
 grows with its length; `accesskit_android`, which sends Android no accessibility event while
 accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is,
 that a disabled button is disabled, which way a sorted heading sorts, which nodes are in a live
-region, which are busy, and a heading's level; `gpui-component`, whose Close buttons are named in
-the app's language, whose icon-only buttons' tooltips are their names, whose overlays start below
-the title bar the app draws, whose context menus open where and as a browser's do, whose dialogs can
-show beside what opened them, whose toasts show in a region the app draws, and whose sheets slide in
-and out; and `symphonia-format-isomp4`, which reads an MP4's composition offsets, sync samples, and
-first edit, so a video with B-frames, or one that starts late, plays each picture at its time (see
-Media). The fifteenth, `gpui_platform_android`, is GPUI's Android platform, which `aspen-android`
-names by path (see Android). Each changes as little as it can, marks each change `Aspen fork:`, and
-is a workspace of its own, its tests run from its own directory. `forks/README.md` says what each
-changes, how to run its tests, and when it can be dropped.
+region, which are busy, and a heading's level; `accesskit_unix`, which says what it adds and removes
+in the form libatspi reads, so that a control that leaves and comes back is not dead to Orca;
+`gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
+tooltips are their names, whose overlays start below the title bar the app draws, whose context
+menus open where and as a browser's do, whose dialogs can show beside what opened them, whose toasts
+show in a region the app draws, and whose sheets slide in and out; and `symphonia-format-isomp4`,
+which reads an MP4's composition offsets, sync samples, and first edit, so a video with B-frames, or
+one that starts late, plays each picture at its time (see Media). The sixteenth,
+`gpui_platform_android`, is GPUI's Android platform, which `aspen-android` names by path (see
+Android). Each changes as little as it can, marks each change `Aspen fork:`, and is a workspace of
+its own, its tests run from its own directory. `forks/README.md` says what each changes, how to run
+its tests, and when it can be dropped.
 
 ## Linux
 

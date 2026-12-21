@@ -14,13 +14,14 @@
 use super::Settings;
 use crate::dialogs::InLargeDialog as _;
 use crate::icons::Icon;
-use crate::layout::{BarButton as _, medium_window};
+use crate::layout::{medium_window, touch_only};
 use crate::theme::ActiveTokens as _;
 use crate::{rail, spoken};
 use aspen_client_core::i18n::tr;
 use gpui_kit::base::{LogicalStyledExt as _, Tab, Tabs, claims_back};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use strum::VariantArray as _;
 
@@ -306,8 +307,8 @@ impl Settings {
                         h_flex().flex_row_dir(cx).child(
                             Button::new("settings-back")
                                 .ghost()
-                                .in_a_bar()
-                                .icon(Icon::ArrowLeft.along_text())
+                                .when(!touch_only(), |button| button.small())
+                                .icon(Icon::ArrowLeft.along_text().size(px(16.)))
                                 .label(tr::settings::back_to_sections())
                                 .on_click(
                                     cx.listener(|settings, _, window, cx| {

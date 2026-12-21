@@ -117,10 +117,17 @@ fn found(
     keep: impl Fn(&ElementSnapshot) -> bool,
 ) -> Vec<ElementSnapshot> {
     window
-        .find_all_by_label(label)
+        .elements()
         .into_iter()
+        .filter(|element| element.label().is_some_and(|said| ends_as(said, label)))
         .filter(|element| keep(element))
         .collect()
+}
+
+/// Whether `said` is `label`, or ends with it after what tells it from others of its label.
+fn ends_as(said: &str, label: &str) -> bool {
+    said.strip_suffix(label)
+        .is_some_and(|before| before.is_empty() || before.ends_with(' '))
 }
 
 /// Clicks the one element labelled `label` that `keep` keeps, where others share the label.
@@ -156,7 +163,12 @@ type Entries = fn(usize) -> bool;
 
 /// How many entries of the page offer to go to what they show.
 fn goes(window: &Window) -> usize {
-    window.find_all_by_label(&tr::pins::jump()).len()
+    let jump = tr::pins::jump();
+    window
+        .elements()
+        .iter()
+        .filter(|element| element.label().is_some_and(|said| ends_as(said, &jump)))
+        .count()
 }
 
 /// How many messages `client` has saved, as the deployment holds them.
@@ -661,16 +673,17 @@ fn thread_head(
     save(cx, window, directory, "thread-head");
 }
 
+/// Whether `element` is a message the search found.
+fn is_result(element: &ElementSnapshot) -> bool {
+    matches!(element.path().last(), Some(ElementId::Name(name)) if name.starts_with("result-") && !name.starts_with("result-item-"))
+}
+
 /// How many results the search shows.
 fn results(window: &Window) -> usize {
     window
         .elements()
         .iter()
-        .filter(|element| {
-            element
-                .label()
-                .is_some_and(|label| label.starts_with(&format!("{}: ", tr::search::jump())))
-        })
+        .filter(|element| is_result(element))
         .count()
 }
 
@@ -719,11 +732,7 @@ fn search(
         let result = window
             .elements()
             .into_iter()
-            .find(|element| {
-                element
-                    .label()
-                    .is_some_and(|label| label.starts_with(&format!("{}: ", tr::search::jump())))
-            })
+            .find(is_result)
             .expect("the result");
         click(window, &result, cx);
     })

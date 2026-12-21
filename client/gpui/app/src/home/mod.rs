@@ -1442,7 +1442,7 @@ impl Home {
                 Button::new("empty-sign-out")
                     .outline()
                     .danger()
-                    .icon(Icon::SignOut)
+                    .icon(Icon::SignOut.sized(16.))
                     .label(tr::sign_out())
                     .on_click(move |_, window, cx| {
                         accounts.sign_out(accounts.account(), window, cx)

@@ -20,7 +20,7 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::{Disableable as _, Icon as KitIcon, Sizable as _, h_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
@@ -217,7 +217,7 @@ impl<R: 'static> Directory<R> {
             .ghost()
             .xsmall()
             .label(column.heading.clone())
-            .icon(KitIcon::new(icon).xsmall())
+            .icon(icon.sized(12.))
             .when(state != SortState::None, |button| {
                 button.text_color(tokens.ink)
             })
@@ -247,7 +247,7 @@ impl<R: 'static> Directory<R> {
             .outline()
             .small()
             .label(figures::count(current))
-            .icon(KitIcon::new(Icon::CaretDown).xsmall())
+            .icon(Icon::CaretDown.sized(14.))
             .accessibility_label(label.clone())
             .named_menu(label.clone(), move |menu, _, _| {
                 PAGE_SIZES.iter().fold(menu, |menu, size| {
@@ -341,7 +341,7 @@ impl<R: 'static> Render for Directory<R> {
                         div().w_full().max_w(px(384.)).child(labelled(
                             self.shape.search_label.clone().into(),
                             Input::new(&self.search)
-                                .prefix(KitIcon::new(Icon::MagnifyingGlass).small())
+                                .prefix(Icon::MagnifyingGlass.sized(16.))
                                 .aria_label(self.shape.search_label.clone()),
                         )),
                     )

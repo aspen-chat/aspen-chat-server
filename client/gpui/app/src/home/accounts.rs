@@ -292,7 +292,7 @@ pub fn switcher(
                     if count < MAX_ACCOUNTS {
                         popup.item(
                             PopupMenuItem::new(tr::accounts::add())
-                                .icon(Icon::Plus)
+                                .icon(Icon::Plus.sized(16.))
                                 .on_click(move |_, window, cx| adding.add(window, cx)),
                         )
                     } else {

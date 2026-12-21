@@ -8,7 +8,6 @@
 
 use crate::failure::failure_text;
 use crate::home::{Source, Sources};
-use crate::icons::Icon;
 use crate::theme::{ActiveTokens as _, Tokens};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::presence::{
@@ -18,7 +17,8 @@ use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::user::{PresenceOverride, UserOnlineStatus};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Side, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
 
@@ -158,18 +158,32 @@ pub fn dot(status: UserOnlineStatus, large: bool, ground: Rgba, cx: &App) -> Any
         .into_any_element()
 }
 
-/// One status in the menu: its mark, its name, and what it does beneath where
-/// `status_description` says; the one in force is ticked by the menu.
-fn choice_row(status: UserOnlineStatus, cx: &App) -> AnyElement {
+/// One status in the menu: its mark, its name, and `detail` beneath, what choosing it does or,
+/// for the one chosen, until when. The menu draws the tick beside it.
+fn choice_row(
+    status: UserOnlineStatus,
+    detail: Option<String>,
+    chosen: bool,
+    cx: &App,
+) -> AnyElement {
     h_flex()
+        .flex_1()
+        .min_w_0()
         .gap_2()
+        .py(px(6.))
         .items_center()
         .child(mark(status, px(12.), None, cx))
         .child(
             v_flex()
+                .flex_1()
                 .min_w_0()
-                .child(div().text_sm().child(status_name(status)))
-                .children(status_description(status).map(|detail| {
+                .child(
+                    div()
+                        .text_sm()
+                        .when(chosen, |name| name.font_weight(FontWeight::MEDIUM))
+                        .child(status_name(status)),
+                )
+                .children(detail.map(|detail| {
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
@@ -198,40 +212,44 @@ pub fn menu(
             io.local_time(until.timestamp_millis()),
         )),
     });
+    let holds_none = chosen.is_none();
     let online = {
         let sources = sources.clone();
-        PopupMenuItem::element(|_, cx| choice_row(UserOnlineStatus::Online, cx))
-            .accessibility_label(status_name(UserOnlineStatus::Online))
-            .checked(chosen.is_none())
-            .on_click(move |_, window, cx| choose(&sources, None, None, window, cx))
+        PopupMenuItem::element(move |_, cx| {
+            choice_row(UserOnlineStatus::Online, None, holds_none, cx)
+        })
+        .accessibility_label(status_name(UserOnlineStatus::Online))
+        .checked(holds_none)
+        .on_click(move |_, window, cx| choose(&sources, None, None, window, cx))
     };
     let mut popup = popup
         .accessibility_label(tr::presence::menu())
         .min_w(px(288.))
+        .check_side(Side::Right)
         .item(online);
     for choice in CHOICES {
         let status = UserOnlineStatus::from(choice);
         let is_chosen = chosen.is_some_and(|chosen| chosen.presence_override == choice);
-        let label = match (&ends, is_chosen) {
-            (Some(ends), true) => format!("{} · {ends}", status_name(status)),
-            _ => status_name(status),
+        let detail = match &ends {
+            Some(ends) if is_chosen => Some(ends.clone()),
+            _ => status_description(status),
         };
         let sources = sources.clone();
-        popup = popup.submenu_with_icon(
-            is_chosen.then(|| Icon::Check.into()),
-            label,
-            window,
-            cx,
-            move |popup, _, _| {
-                let mut popup = popup.accessibility_label(status_name(status));
-                for duration in DURATIONS {
-                    let sources = sources.clone();
-                    popup = popup.item(PopupMenuItem::new(duration_name(duration)).on_click(
-                        move |_, window, cx| choose(&sources, Some(choice), duration, window, cx),
-                    ));
-                }
-                popup
-            },
+        let durations = PopupMenu::build(window, cx, move |popup, _, _| {
+            let mut popup = popup.accessibility_label(status_name(status));
+            for duration in DURATIONS {
+                let sources = sources.clone();
+                popup = popup.item(PopupMenuItem::new(duration_name(duration)).on_click(
+                    move |_, window, cx| choose(&sources, Some(choice), duration, window, cx),
+                ));
+            }
+            popup
+        });
+        popup = popup.item(
+            PopupMenuItem::submenu(status_name(status), durations)
+                .when_some(detail.clone(), |item, detail| item.detail(detail))
+                .checked(is_chosen)
+                .drawn(move |_, cx| choice_row(status, detail.clone(), is_chosen, cx)),
         );
     }
     popup

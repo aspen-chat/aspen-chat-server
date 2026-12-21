@@ -326,7 +326,7 @@ impl InviteManager {
         let expiry = Button::new("invite-expiry")
             .outline()
             .label(lifetime_name(lifetime))
-            .icon(KitIcon::new(Icon::CaretDown).small())
+            .icon(Icon::CaretDown.sized(14.))
             .accessibility_label(tr::expiry_label())
             .named_menu(tr::expiry_label(), move |menu, _, _| {
                 InviteLifetime::ALL.into_iter().fold(menu, |menu, choice| {
@@ -525,7 +525,7 @@ impl InviteManager {
             Button::new(("invite-qr", at))
                 .outline()
                 .small()
-                .icon(KitIcon::new(Icon::QrCode))
+                .icon(Icon::QrCode.sized(16.))
                 .accessibility_label(tr::qr::show())
                 .tooltip(tr::qr::show())
                 .selected(shown)

@@ -973,7 +973,7 @@ impl SecurityPanel {
                     .child(
                         Button::new("security-passkey-add")
                             .primary()
-                            .icon(Icon::Key)
+                            .icon(Icon::Key.sized(16.))
                             .label(if pending {
                                 passkeys.waiting()
                             } else {
@@ -1048,7 +1048,7 @@ impl SecurityPanel {
                     Button::new(SharedString::from(format!("security-passkey-rename-{id}")))
                         .outline()
                         .small()
-                        .icon(Icon::PencilSimple)
+                        .icon(Icon::PencilSimple.sized(14.))
                         .accessibility_label(rename.clone())
                         .tooltip(rename)
                         .on_click(cx.listener(move |panel, _, window, cx| {
@@ -1060,7 +1060,7 @@ impl SecurityPanel {
                         .outline()
                         .danger()
                         .small()
-                        .icon(Icon::Trash)
+                        .icon(Icon::Trash.sized(14.))
                         .accessibility_label(remove.clone())
                         .tooltip(remove)
                         .on_click(cx.listener(move |panel, _, window, cx| {
@@ -1169,7 +1169,7 @@ impl SecurityPanel {
                 .outline()
                 .danger()
                 .small()
-                .icon(Icon::LinkBreak)
+                .icon(Icon::LinkBreak.sized(14.))
                 .accessibility_label(unlink.clone())
                 .tooltip(unlink)
                 .on_click(cx.listener(move |panel, _, window, cx| {

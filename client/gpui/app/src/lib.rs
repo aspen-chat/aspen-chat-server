@@ -48,6 +48,7 @@ mod gallery;
 #[cfg(all(calls, target_os = "linux"))]
 pub mod h264;
 pub mod handoff;
+mod heard;
 mod hold;
 mod home;
 pub mod icons;

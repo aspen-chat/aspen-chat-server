@@ -20,6 +20,7 @@ use crate::contained::{self, contained};
 use crate::embed::{self, BrowserView};
 use crate::failure::failure_text;
 use crate::gallery::Gallery;
+use crate::heard::{Heard, Teller};
 use crate::hold::{self, Hold};
 use crate::home::rows::{RowKey, row_key};
 use crate::icons::Icon;
@@ -997,6 +998,7 @@ impl Conversation {
     fn clicked(&mut self, clicked: Clicked, window: &mut Window, cx: &mut Context<Self>) {
         match clicked {
             Clicked::Reveal(key) => {
+                self.hearing.revealed(key.message);
                 self.revealed.insert(key);
                 cx.notify();
             }
@@ -1203,6 +1205,7 @@ impl Conversation {
     ) {
         match action {
             MediaAction::Reveal(attachment) => {
+                self.hearing.revealed(message);
                 self.revealed_files
                     .entry(message)
                     .or_default()
@@ -1632,25 +1635,67 @@ impl Conversation {
         let community = store
             .channel(self.channel)
             .and_then(|channel| channel.community);
-        let author = || crate::announce::author_of(message, community, &store);
-        let (told, whole) = self.hearing.of(
+        let (told, whole) = self.hearing.out_of_view(
             id,
-            || heard_as(&author(), &self.sent(message)),
-            || crate::announce::said_by(message, &author(), community, &store),
+            || {
+                let author = crate::announce::author_of(message, community, &store);
+                Heard::unread(author, self.sent(message))
+            },
+            || self.heard(message, community, &store),
         );
         let mut node = accesskit::Node::new(Role::Article);
-        node.set_label(told.label.as_ref());
-        let body = told.text.map(|text| {
-            let mut body = accesskit::Node::new(Role::Label);
-            body.set_value(text);
-            body
-        });
+        let name = self.hearing.name(id, &told, self.focused_in(id, false));
+        node.set_label(name.as_ref());
+        // Within the row too, for a screen reader that reads a page's text rather than names.
+        let mut body = accesskit::Node::new(Role::Label);
+        body.set_value(told.heard.body());
         let item = UnseenItem {
             id: row_id(id),
             node,
-            children: body.into_iter().collect(),
+            children: vec![body],
         };
         Some((item, whole))
+    }
+
+    /// `message` as assistive technology is told it (`crate::heard`).
+    fn heard(
+        &self,
+        message: &Message,
+        community: Option<CommunityId>,
+        store: &RecordStore,
+    ) -> Heard {
+        Teller {
+            store,
+            sync: &self.sync,
+            community,
+            hosts: &self.hosts,
+            revealed: &self.revealed,
+            revealed_files: self.revealed_files.get(&message.id),
+            loopback: self.loopback,
+            time: &|at| i18n::date_time(self.io.local_time(at)),
+            document: &|message| self.document(message),
+        }
+        .heard(message)
+    }
+
+    /// What the row of `message`, on screen, is named.
+    fn row_name(
+        &self,
+        message: &Message,
+        community: Option<CommunityId>,
+        starter: bool,
+        store: &RecordStore,
+    ) -> SharedString {
+        let told = self
+            .hearing
+            .on_screen(message.id, || self.heard(message, community, store));
+        // The same message may head its thread's panel and be a row of the list at once; focus is
+        // only ever in the row.
+        if starter {
+            return told.name;
+        }
+        self.hearing
+            .name(message.id, &told, self.focused_in(message.id, false))
     }
 
     /// Brings the row at `at`, which the reader moved focus to, into view: the reader's own move
@@ -2373,13 +2418,19 @@ impl Conversation {
 
     /// Message `id`'s text as it was written.
     fn plain_row(&self, id: MessageId, starter: bool, cx: &App) -> AnyElement {
-        let content = self
-            .sync
-            .store()
+        let store = self.sync.store();
+        let community = store
+            .channel(self.channel)
+            .and_then(|channel| channel.community);
+        let (content, name) = store
             .message(id)
-            .map(|message| message.content.clone())
+            .map(|message| {
+                let name = self.row_name(message, community, starter, &store);
+                (message.content.clone(), name)
+            })
             .unwrap_or_default();
         self.row_frame(id, starter, cx)
+            .aria_label(name)
             .w_full()
             .ps(BESIDE_COLUMN, cx)
             .pe(ROW_END, cx)
@@ -2403,10 +2454,7 @@ impl Conversation {
         {
             return self
                 .row_frame(id, starter, cx)
-                .aria_label(heard_as(
-                    &author_name(message, community, &store),
-                    &self.sent(message),
-                ))
+                .aria_label(self.row_name(message, community, starter, &store))
                 .w_full()
                 .ps(BESIDE_COLUMN, cx)
                 .pe(ROW_END, cx)
@@ -2650,6 +2698,7 @@ impl Conversation {
         } else {
             self.headed(message, community, &author, &sent, body, &store, cx)
         };
+        let row_name = self.row_name(message, community, starter, &store);
         let tags_me = store.mentions_me(message);
         let arriving = self.arriving_since(id, store.arrived_within(id, ARRIVING_MS), cx);
         drop(store);
@@ -2693,7 +2742,7 @@ impl Conversation {
         });
         let row = self
             .row_frame(id, starter, cx)
-            .aria_label(heard_as(&author, &sent))
+            .aria_label(row_name)
             .relative()
             .w_full()
             .when(!touch, |row| row.on_hover(self.on_pointer(Under::Row, id)))
@@ -3414,12 +3463,6 @@ fn author_name(
 /// The id of the element `id`'s row is drawn as, and of its node while it is out of view.
 fn row_id(id: MessageId) -> ElementId {
     ElementId::Name(format!("message-{id}").into())
-}
-
-/// What assistive technology hears a message's row as: who wrote it and when, whether the row
-/// shows them, continues its author's group and shows neither, or is out of view.
-fn heard_as(author: &str, sent: &str) -> SharedString {
-    format!("{author} {sent}").into()
 }
 
 /// What a row is drawn as, as far as runs of messages by blocked people go.

@@ -7,7 +7,7 @@
 //! and the list shown reads its channel's again, as asking for a list the store lacks does.
 
 use crate::icons::Icon;
-use crate::layout::BarButton as _;
+use crate::layout::IconButton as _;
 use crate::listed::{self, Bodies, Listed, OnDemand, RowAction, Run};
 use crate::message_actions;
 use crate::navigate::Navigate;
@@ -98,8 +98,7 @@ pub fn button(pins: &Entity<Pins>, channel: ChannelId, name: &str) -> impl IntoE
         .trigger(
             Button::new("pins-open")
                 .ghost()
-                .in_a_bar()
-                .icon(Icon::PushPin)
+                .in_a_bar(Icon::PushPin, 20., 4.)
                 .accessibility_label(label.clone())
                 .tooltip(label),
         )

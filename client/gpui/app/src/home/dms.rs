@@ -19,7 +19,7 @@ use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
 use crate::icons::{Icon, Weight};
-use crate::layout::BarButton as _;
+use crate::layout::IconButton as _;
 use crate::people_picker::{self, Choosing, Host};
 use crate::person_chip::{name_on_the_way, on_the_way};
 use crate::person_menu;
@@ -192,8 +192,7 @@ impl Home {
         let title = self.sidebar_title();
         let new = Button::new("dms-new")
             .ghost()
-            .in_a_bar()
-            .icon(Icon::NotePencil)
+            .in_a_bar(Icon::NotePencil, 18., 6.)
             .accessibility_label(tr::dms::new_message())
             .tooltip(tr::dms::new_message())
             .on_click(cx.listener(|home, _, window, cx| home.new_message(window, cx)))
@@ -798,8 +797,7 @@ impl Home {
                         .child(
                             Button::new("dm-add-people")
                                 .ghost()
-                                .in_a_bar()
-                                .icon(Icon::UserPlus)
+                                .in_a_bar(Icon::UserPlus, 20., 4.)
                                 .accessibility_label(tr::dms::add_people())
                                 .tooltip(tr::dms::add_people())
                                 .on_click(cx.listener(move |home, _, window, cx| {
@@ -809,8 +807,7 @@ impl Home {
                         .child(
                             Button::new("dm-leave")
                                 .ghost()
-                                .in_a_bar()
-                                .icon(Icon::SignOut)
+                                .in_a_bar(Icon::SignOut, 20., 4.)
                                 .accessibility_label(tr::dms::leave())
                                 .tooltip(tr::dms::leave())
                                 .on_click(cx.listener(move |home, _, window, cx| {
@@ -850,8 +847,7 @@ impl Home {
             Some(
                 Button::new("dm-call")
                     .ghost()
-                    .in_a_bar()
-                    .icon(Icon::Phone)
+                    .in_a_bar(Icon::Phone, 20., 4.)
                     .accessibility_label(label.clone())
                     .tooltip(label)
                     .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.join(channel, cx)))

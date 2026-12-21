@@ -11,7 +11,7 @@
 use aspen_client_core::i18n::{self, Direction};
 use gpui_kit::assets::IconNamed;
 use gpui_kit::component::Icon as Glyph;
-use gpui_kit::{AssetSource, Result, SharedString, Transformation, size};
+use gpui_kit::{AssetSource, Result, SharedString, Styled as _, Transformation, px, size};
 use std::borrow::Cow;
 
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
@@ -19,6 +19,12 @@ include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 impl Icon {
     pub const fn weight(self, weight: Weight) -> Weighted {
         Weighted { icon: self, weight }
+    }
+
+    /// This icon `side` pixels across, whatever the text's size and the button it is in, as
+    /// `size={side}` draws it in the TypeScript client.
+    pub fn sized(self, side: f32) -> Glyph {
+        self.weight(Weight::Regular).sized(side)
     }
 
     /// This icon pointing along the text: mirrored while the language shown runs right to left,
@@ -49,6 +55,11 @@ pub struct Weighted {
 impl Weighted {
     fn asset_path(self) -> &'static str {
         PATHS[self.icon as usize][self.weight as usize]
+    }
+
+    /// See [`Icon::sized`].
+    pub fn sized(self, side: f32) -> Glyph {
+        Glyph::new(self).size(px(side))
     }
 }
 

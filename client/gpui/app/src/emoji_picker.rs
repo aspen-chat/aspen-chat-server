@@ -387,7 +387,7 @@ impl EmojiPicker {
                                 .justify_center()
                                 .rounded_md()
                                 .cursor_pointer()
-                                .when(chosen, |cell| cell.bg(theme.selection))
+                                .when(chosen, |cell| cell.bg(theme.list_active))
                                 .hover(|cell| cell.bg(theme.accent))
                                 // A press picks without taking the keyboard from where it is.
                                 .on_mouse_down(MouseButton::Left, |_, window, _| {
@@ -501,7 +501,7 @@ impl EmojiPicker {
                 .text_size(px(20.))
                 .hover(|button| button.bg(theme.accent))
                 .focus_visible(|button| button.bg(theme.accent))
-                .when(tone == chosen, |button| button.bg(theme.selection))
+                .when(tone == chosen, |button| button.bg(theme.list_active))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .child(glyph)
         };

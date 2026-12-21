@@ -401,7 +401,7 @@ impl Render for EditProfile {
             .tooltip(emoji_label.clone())
             .map(|button| match &self.status_emoji {
                 Some(emoji) => button.label(emoji.clone()),
-                None => button.icon(crate::icons::Icon::Smiley),
+                None => button.icon(crate::icons::Icon::Smiley.sized(18.)),
             });
         let view = cx.entity().downgrade();
         let emoji = emoji_picker::popover(
@@ -500,7 +500,7 @@ impl Render for EditProfile {
                         row.child(
                             Button::new("clear-status")
                                 .ghost()
-                                .icon(crate::icons::Icon::X)
+                                .icon(crate::icons::Icon::X.sized(16.))
                                 .accessibility_label(tr::profile::clear_status())
                                 .tooltip(tr::profile::clear_status())
                                 .on_click(cx.listener(|editor, _, window, cx| {

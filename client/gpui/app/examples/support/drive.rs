@@ -3,9 +3,11 @@
 
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{MemoryStorage, Storage, VaultBackend, VaultRead};
+use aspen_client_core::presence::{status_description, status_name};
 use aspen_client_io::{Io, Profile};
 use aspen_gpui::Root;
 use aspen_gpui::settings::Section;
+use aspen_wire::user::UserOnlineStatus;
 use aspen_wire::{ChannelId, MessageId};
 use futures::future::LocalBoxFuture;
 use gpui_kit::component::WindowExt as _;
@@ -823,6 +825,13 @@ pub fn turn_on_notifications(
     settle(cx, window, |window| {
         window.find_all_by_label(&desktop).is_empty()
     });
+}
+
+/// What the status menu's row for `status`, which is not the one in force, is read as: its name
+/// and what choosing it does.
+pub fn status_choice(status: UserOnlineStatus) -> String {
+    let does = status_description(status).expect("a status that says what it does");
+    format!("{}, {does}", status_name(status))
 }
 
 /// The menu item named `name`, said alone or followed by what it is set to, as a submenu with a

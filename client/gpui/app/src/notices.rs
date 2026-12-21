@@ -15,10 +15,10 @@ use aspen_client_core::i18n::{self, Key, Part, Value, tr};
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::notices::{call_record, growth_text};
 use aspen_client_core::polls::outcome_text;
-use aspen_client_core::store::Missing;
+use aspen_client_core::store::{Missing, RecordStore};
 use aspen_client_core::sync::Sync;
 use aspen_wire::message::MessageKind;
-use aspen_wire::message_enum::Message;
+use aspen_wire::message_enum::{Message, Poll};
 use aspen_wire::{CommunityId, PollId, UserId};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::{Icon as KitIcon, h_flex};
@@ -94,6 +94,55 @@ pub fn notice(
     )
 }
 
+/// What `message` says as a notice, drawn as [`notice`] draws it, in words alone; `None` for a
+/// message drawn as its author's. `community` is the one its people are named by.
+pub fn words(
+    message: &Message,
+    community: Option<CommunityId>,
+    store: &RecordStore,
+) -> Option<String> {
+    let author = || crate::announce::author_of(message, community, store);
+    match message.kind {
+        MessageKind::Call => {
+            let name = store
+                .user(message.author)
+                .map_or_else(tr::unknown_user, |user| shown_name(user).to_owned());
+            Some(call_record(&name, message.call_seconds))
+        }
+        MessageKind::MissedCall => Some(tr::voice::missed_call(author())),
+        MessageKind::MemberJoined => Some(tr::member_joined(author())),
+        MessageKind::CommunityGrew => {
+            let name = community
+                .and_then(|community| store.community(community))
+                .map_or_else(tr::community_grew::this_community, |held| held.name.clone());
+            Some(growth_text(message.growth.as_ref(), &name))
+        }
+        MessageKind::PollClosed => {
+            let poll = message.poll?;
+            Some(match store.poll(poll) {
+                Some(poll) => closed_words(poll),
+                None if store.missing(Missing::Poll(poll)) => tr::poll::unavailable(),
+                None => tr::notifications::poll_closed(),
+            })
+        }
+        MessageKind::Standard
+        | MessageKind::Poll
+        | MessageKind::Command
+        | MessageKind::ThreadEcho
+        | MessageKind::Warning
+        | MessageKind::Unrecognized => None,
+    }
+}
+
+/// What a closed poll's announcement says: the poll's question, and how it came out.
+fn closed_words(poll: &Poll) -> String {
+    format!(
+        "{} {}",
+        tr::poll::closed_notice(&poll.question),
+        outcome_text(poll)
+    )
+}
+
 /// `user` by the name their profile gives, as a call's record names its starter: a DM's call
 /// has no community whose nickname would apply.
 fn plain_name(user: UserId, sync: &Sync) -> String {
@@ -162,11 +211,7 @@ fn poll_closed(poll: PollId, sync: &Sync, on_jump: &OnJump, cx: &App) -> AnyElem
             .child(waiting::skeleton().h(px(14.)).w(relative(0.6)).mt_0p5())
             .into_any_element();
     };
-    let said = format!(
-        "{} {}",
-        tr::poll::closed_notice(&held.question),
-        outcome_text(held)
-    );
+    let said = closed_words(held);
     let (target, on_jump) = (held.message_id, on_jump.clone());
     let link = div()
         .id("show-poll")

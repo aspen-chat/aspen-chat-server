@@ -8,7 +8,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{DeviceChoice, NotificationChoice};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Icon as KitIcon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 /// A device as the system or the browser lists it, by the id it is chosen by. Its name is empty
@@ -136,7 +136,7 @@ pub(crate) fn select(
                 Button::new(SharedString::from(format!("settings-{id}")))
                     .outline()
                     .label(shown.clone())
-                    .icon(KitIcon::new(Icon::CaretDown).xsmall())
+                    .icon(Icon::CaretDown.sized(14.))
                     .accessibility_label(format!("{label}, {shown}"))
                     .named_menu(label, items),
             ),

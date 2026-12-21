@@ -633,7 +633,15 @@ impl Inner {
         if response.status == 403 {
             self.notice_requirement(&response);
         }
-        if response.status != 401 || !self.refresh().await {
+        if response.status != 401 {
+            return Ok(response);
+        }
+        // Heard late, the refusal may be of a token another request has refreshed since.
+        let refreshed = self.session.borrow().as_ref().is_some_and(|held| {
+            held.refresh_token == session.refresh_token
+                && held.session_token != session.session_token
+        });
+        if !refreshed && !self.refresh().await {
             return Ok(response);
         }
         let Some(fresh) = self.session.borrow().clone() else {
@@ -656,10 +664,23 @@ impl Inner {
     }
 
     /// A request without a session, which presents this device's credential. Refused for
-    /// lacking one, it earns one and is sent once more.
+    /// lacking one, it earns one and is sent once more. Heard late, the refusal may be of what the
+    /// device held before another request earned one, which is then tried before another puzzle.
     async fn anonymous(self: &Rc<Self>, request: Request) -> Result<Response, Error> {
-        let response = self.as_device(request.clone()).await?;
-        if response.status != 401 || !is_problem(&response, ProblemCode::DeviceCredentialRequired) {
+        let refused = |response: &Response| {
+            response.status == 401 && is_problem(response, ProblemCode::DeviceCredentialRequired)
+        };
+        let presented = self.devices.load();
+        let mut response = self.as_device(request.clone()).await?;
+        if refused(&response)
+            && self
+                .devices
+                .load()
+                .is_some_and(|held| Some(held) != presented)
+        {
+            response = self.as_device(request.clone()).await?;
+        }
+        if !refused(&response) {
             return Ok(response);
         }
         match self.earn().await {

@@ -84,6 +84,11 @@ pub enum PopupMenuItem {
         /// read after its label (a channel's notification level).
         detail: Option<SharedString>,
         disabled: bool,
+        /// Aspen fork: one of several choices, and the one in force.
+        checked: bool,
+        /// Aspen fork: draws the row in place of its label and detail, which
+        /// are then only read (a status's mark, name, and what it does).
+        render: Option<Box<dyn Fn(&mut Window, &mut App) -> AnyElement + 'static>>,
         menu: Entity<PopupMenu>,
     },
 }
@@ -132,6 +137,8 @@ impl PopupMenuItem {
             label: label.into(),
             detail: None,
             disabled: false,
+            checked: false,
+            render: None,
             menu,
         }
     }
@@ -230,6 +237,9 @@ impl PopupMenuItem {
             PopupMenuItem::ElementItem { checked: c, .. } => {
                 *c = checked;
             }
+            PopupMenuItem::Submenu { checked: c, .. } => {
+                *c = checked;
+            }
             _ => {}
         }
         self
@@ -254,6 +264,25 @@ impl PopupMenuItem {
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         if let PopupMenuItem::Submenu { detail: d, .. } = &mut self {
             *d = Some(detail.into());
+        }
+        self
+    }
+
+    /// Aspen fork: draws a submenu's row with `builder`, as
+    /// [`PopupMenuItem::element`] draws an item's. Its label and detail still
+    /// name it to assistive technology, and its tick and arrow are drawn after
+    /// it.
+    ///
+    /// Only works for [`PopupMenuItem::Submenu`].
+    pub fn drawn<F, E>(mut self, builder: F) -> Self
+    where
+        F: Fn(&mut Window, &mut App) -> E + 'static,
+        E: IntoElement,
+    {
+        if let PopupMenuItem::Submenu { render, .. } = &mut self {
+            *render = Some(Box::new(move |window, cx| {
+                builder(window, cx).into_any_element()
+            }));
         }
         self
     }
@@ -345,7 +374,9 @@ impl PopupMenuItem {
             PopupMenuItem::ElementItem { icon, checked, .. } => {
                 icon.is_some() || (check_side.is_left() && *checked)
             }
-            PopupMenuItem::Submenu { icon, .. } => icon.is_some(),
+            PopupMenuItem::Submenu { icon, checked, .. } => {
+                icon.is_some() || (check_side.is_left() && *checked)
+            }
             _ => false,
         }
     }
@@ -355,6 +386,7 @@ impl PopupMenuItem {
         match self {
             PopupMenuItem::Item { checked, .. } => *checked,
             PopupMenuItem::ElementItem { checked, .. } => *checked,
+            PopupMenuItem::Submenu { checked, .. } => *checked,
             _ => false,
         }
     }
@@ -1316,9 +1348,9 @@ impl PopupMenu {
     /// closing), so it fades out rather than going at once, and forgets one
     /// that has gone or opened again.
     fn note_submenu_departure(&mut self, cx: &App) {
-        let open = self.selected_index.filter(|&ix| {
-            matches!(self.menu_items.get(ix), Some(PopupMenuItem::Submenu { .. }))
-        });
+        let open = self
+            .selected_index
+            .filter(|&ix| matches!(self.menu_items.get(ix), Some(PopupMenuItem::Submenu { .. })));
         if open != self.shown_submenu {
             if let Some(closed) = self.shown_submenu {
                 self.departing_submenu =
@@ -1716,6 +1748,8 @@ impl PopupMenu {
                 detail,
                 menu,
                 disabled,
+                render,
+                ..
             } => this
                 .when(!disabled, |this| {
                     this.on_click(cx.listener(move |this, event, window, cx| {
@@ -1734,7 +1768,7 @@ impl PopupMenu {
                         .gap_x_1()
                         .children(Self::render_icon(
                             has_left_icon,
-                            false,
+                            is_left_check,
                             icon.clone(),
                             window,
                             cx,
@@ -1750,23 +1784,30 @@ impl PopupMenu {
                                 .when(cfg!(test), |this| {
                                     this.debug_selector(|| "submenu-label".into())
                                 })
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .child(label.clone()),
-                                )
-                                .children(detail.clone().map(|detail| {
-                                    div()
-                                        .flex_shrink_0()
-                                        .whitespace_nowrap()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(detail)
-                                }))
+                                .map(|this| match render {
+                                    Some(render) => this.child(
+                                        div().flex_1().min_w(px(0.)).child(render(window, cx)),
+                                    ),
+                                    None => this
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(0.))
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .child(label.clone()),
+                                        )
+                                        .children(detail.clone().map(|detail| {
+                                            div()
+                                                .flex_shrink_0()
+                                                .whitespace_nowrap()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(detail)
+                                        })),
+                                })
+                                .children(right_check_icon)
                                 .child(
                                     Icon::new(if LayoutDirection::global(cx).is_rtl() {
                                         IconName::ChevronLeft
@@ -2044,9 +2085,9 @@ fn side_of(bounds: Bounds<Pixels>, parent: Bounds<Pixels>) -> Side {
     }
 }
 
-/// An item's icon at the size it was given, or the menu's small one.
+/// An item's icon at the size it was given, or, Aspen fork: as tall as the item's text.
 fn item_icon(icon: Icon) -> Icon {
-    if icon.has_size() { icon } else { icon.xsmall() }
+    if icon.has_size() { icon } else { icon.small() }
 }
 
 #[cfg(test)]
@@ -2070,7 +2111,7 @@ mod tests {
         assert!(item_icon(styled.clone()).same_layout(&styled));
 
         let unsized_icon = Icon::new(IconName::Search);
-        assert!(item_icon(unsized_icon).same_layout(&Icon::new(IconName::Search).xsmall()));
+        assert!(item_icon(unsized_icon).same_layout(&Icon::new(IconName::Search).small()));
     }
 
     #[gpui::test]
@@ -2590,7 +2631,10 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.update(|window, _| {
-            assert!(find(window, &[], &"submenu".into()).is_some(), "the submenu opened");
+            assert!(
+                find(window, &[], &"submenu".into()).is_some(),
+                "the submenu opened"
+            );
         });
 
         cx.simulate_mouse_move(one.center(), None, Default::default());
@@ -2611,6 +2655,70 @@ mod tests {
             assert!(
                 menu.departing_submenu.is_none(),
                 "the submenu is gone once its departure ends"
+            );
+        });
+    }
+
+    /// A submenu's row drawn by its builder is still named by its label and
+    /// detail, says whether it is the choice in force, and opens.
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn a_submenu_row_drawn_by_its_builder_is_named_and_ticked(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, ElementId, Render};
+        use gpui_base::test_support::find;
+
+        struct MenuHost {
+            menu: Entity<PopupMenu>,
+        }
+        impl Render for MenuHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(self.menu.clone())
+            }
+        }
+
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let submenu = PopupMenu::build(window, cx, |menu, _, _| {
+                menu.item(PopupMenuItem::new("One hour"))
+            });
+            let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+                menu.check_side(Side::Right).item(
+                    PopupMenuItem::submenu("Away", submenu)
+                        .detail("Until you change it")
+                        .checked(true)
+                        .drawn(|_, _| {
+                            div()
+                                .h(px(60.))
+                                .child("drawn")
+                                .debug_selector(|| "drawn".into())
+                        }),
+                )
+            });
+            MenuHost { menu }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            cx.debug_bounds("drawn").is_some(),
+            "the builder's row is drawn"
+        );
+        let row = cx.update(|window, _| {
+            let row = find(window, &[], &ElementId::from(0usize)).expect("the row");
+            assert_eq!(row.label(), Some("Away, Until you change it"));
+            assert_eq!(row.checked(), Some(true));
+            row.bounds()
+        });
+        assert!(
+            row.size.height >= px(60.),
+            "the row is as tall as what it draws"
+        );
+
+        cx.simulate_mouse_move(row.center(), None, Default::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, _| {
+            assert!(
+                find(window, &[], &"submenu".into()).is_some(),
+                "the submenu opened"
             );
         });
     }

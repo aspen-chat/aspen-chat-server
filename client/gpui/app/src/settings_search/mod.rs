@@ -27,7 +27,7 @@ use aspen_client_core::settings_search::{Described, search};
 use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::{Icon as Glyph, Sizable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
@@ -168,7 +168,7 @@ pub fn find<Context, Tab: Copy>(
 pub fn field(input: &Entity<InputState>) -> impl IntoElement {
     Input::new(input)
         .aria_label(tr::setting_search::label())
-        .prefix(Glyph::new(Icon::MagnifyingGlass).small())
+        .prefix(Icon::MagnifyingGlass.sized(16.))
         .cleanable(true)
 }
 

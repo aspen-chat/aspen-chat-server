@@ -11,7 +11,7 @@
 use super::devices::{self, Kind};
 use super::live::{self, Calls, CameraFailure, ShareFailure, ShareOffer, Unsent, UnsentSource};
 use crate::icons::Icon;
-use crate::layout::{in_grid, touch_only};
+use crate::layout::{IconButton as _, in_grid, touch_only};
 #[cfg(native_media)]
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::theme::ActiveTokens as _;
@@ -29,6 +29,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 use voice_client::state::{CallStatus, ErrorKind};
+
+/// How large the icon of a call bar button is drawn.
+const CONTROL_ICON: f32 = 24.;
 
 /// Opens a channel's screen, as the call bar's place does.
 pub type OpenChannel = Rc<dyn Fn(ChannelId, &mut Window, &mut App)>;
@@ -265,7 +268,7 @@ pub(crate) fn share_button(calls: &Entity<Calls>, cx: &App) -> Option<AnyElement
     if !connected || !state.grants.share_screen {
         return None;
     }
-    let button = Button::new("voice-share").icon(Icon::Screencast);
+    let button = Button::new("voice-share").icon(Icon::Screencast.sized(18.));
     if !held.sharing() {
         return Some(share_offered(
             button,
@@ -346,12 +349,19 @@ fn problem(
         .child(
             Button::new(SharedString::from(format!("{id}-dismiss")))
                 .ghost()
-                .compact()
-                .icon(Icon::X)
+                .around(Icon::X, 14., 0.)
                 .accessibility_label(tr::files::dismiss())
                 .on_click(move |_, _, cx| dismiss(cx)),
         )
         .into_any_element()
+}
+
+/// A button of the call bar, as wide as its share of the row (`callBarShapeClass`).
+pub(super) fn bar_button(id: &'static str, icon: Icon) -> Button {
+    Button::new(id)
+        .icon(icon.sized(CONTROL_ICON))
+        .w_full()
+        .h(if touch_only() { px(48.) } else { px(40.) })
 }
 
 /// Mute, deafen, the camera, share, the files, and leave, each an equal share of its row; mute,
@@ -387,20 +397,21 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, window: &Window, cx: &App) -> An
         } else {
             tr::voice::mute()
         };
-        Button::new("call-mute")
-            .ghost()
-            .w_full()
-            .icon(if muted {
+        bar_button(
+            "call-mute",
+            if muted {
                 Icon::MicrophoneSlash
             } else {
                 Icon::Microphone
-            })
-            .when(muted, |button| button.text_color(tokens.danger))
-            .accessibility_label(label.clone())
-            .tooltip(label)
-            .toggled(muted)
-            .on_click(move |_, _, cx| calls.read(cx).set_muted(!muted))
-            .into_any_element()
+            },
+        )
+        .ghost()
+        .when(muted, |button| button.text_color(tokens.danger))
+        .accessibility_label(label.clone())
+        .tooltip(label)
+        .toggled(muted)
+        .on_click(move |_, _, cx| calls.read(cx).set_muted(!muted))
+        .into_any_element()
     };
     let deafen = {
         let calls = calls.clone();
@@ -409,20 +420,21 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, window: &Window, cx: &App) -> An
         } else {
             tr::voice::deafen()
         };
-        Button::new("call-deafen")
-            .ghost()
-            .w_full()
-            .icon(if deafened {
+        bar_button(
+            "call-deafen",
+            if deafened {
                 Icon::HeadphonesSlash
             } else {
                 Icon::Headphones
-            })
-            .when(deafened, |button| button.text_color(tokens.danger))
-            .accessibility_label(label.clone())
-            .tooltip(label)
-            .toggled(deafened)
-            .on_click(move |_, _, cx| calls.read(cx).set_deafened(!deafened))
-            .into_any_element()
+            },
+        )
+        .ghost()
+        .when(deafened, |button| button.text_color(tokens.danger))
+        .accessibility_label(label.clone())
+        .tooltip(label)
+        .toggled(deafened)
+        .on_click(move |_, _, cx| calls.read(cx).set_deafened(!deafened))
+        .into_any_element()
     };
     let camera = (connected && state.grants.camera && super::CAPABILITIES.video).then(|| {
         let calls = calls.clone();
@@ -432,38 +444,36 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, window: &Window, cx: &App) -> An
         } else {
             tr::voice::camera_on()
         };
-        Button::new("call-camera")
-            .ghost()
-            .w_full()
-            .icon(if on {
+        bar_button(
+            "call-camera",
+            if on {
                 Icon::VideoCamera
             } else {
                 Icon::VideoCameraSlash
-            })
-            .when(on, |button| button.text_color(tokens.accent))
-            .when(!on && held.camera_failure().is_some(), |button| {
-                button.text_color(tokens.danger)
-            })
-            .accessibility_label(label.clone())
-            .tooltip(label)
-            .toggled(on)
-            .on_click(move |_, _, cx| {
-                calls.update(cx, |calls, cx| {
-                    if on {
-                        calls.stop_camera(cx);
-                    } else {
-                        calls.start_camera(cx);
-                    }
-                });
-            })
-            .into_any_element()
+            },
+        )
+        .ghost()
+        .when(on, |button| button.text_color(tokens.accent))
+        .when(!on && held.camera_failure().is_some(), |button| {
+            button.text_color(tokens.danger)
+        })
+        .accessibility_label(label.clone())
+        .tooltip(label)
+        .toggled(on)
+        .on_click(move |_, _, cx| {
+            calls.update(cx, |calls, cx| {
+                if on {
+                    calls.stop_camera(cx);
+                } else {
+                    calls.start_camera(cx);
+                }
+            });
+        })
+        .into_any_element()
     });
     let share = (connected && state.grants.share_screen)
         .then(|| {
-            let button = Button::new("call-share")
-                .ghost()
-                .w_full()
-                .icon(Icon::Screencast);
+            let button = bar_button("call-share", Icon::Screencast).ghost();
             if !held.sharing() {
                 return Some(share_offered(
                     button,
@@ -487,10 +497,8 @@ fn controls(calls: &Entity<Calls>, sync: &Sync, window: &Window, cx: &App) -> An
         .flatten();
     let leave = {
         let calls = calls.clone();
-        Button::new("call-leave")
+        bar_button("call-leave", Icon::PhoneDisconnect)
             .danger()
-            .w_full()
-            .icon(Icon::PhoneDisconnect)
             .accessibility_label(tr::voice::leave())
             .tooltip(tr::voice::leave())
             .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.leave(cx)))
@@ -565,6 +573,6 @@ fn mark(icon: Icon, label: String, color: Rgba) -> AnyElement {
         .test_support()
         .role(Role::Image)
         .named_tip(label)
-        .child(KitIcon::new(icon).size(px(18.)).text_color(color))
+        .child(icon.sized(CONTROL_ICON).text_color(color))
         .into_any_element()
 }

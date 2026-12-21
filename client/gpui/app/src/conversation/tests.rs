@@ -4,6 +4,7 @@
 mod touch;
 
 use super::Conversation;
+use crate::markdown::{Clicked, SpoilerKey};
 use crate::media::Media;
 use crate::theme::{self, Choices};
 use crate::threads::ThreadPanel;
@@ -517,6 +518,99 @@ fn open_on(
     };
     open.settle(cx);
     open
+}
+
+/// The message [`told_whole`]'s channel holds: a reply saying something of every kind a message's
+/// text can, with a picture that is described, two reactions, and an edit.
+const TOLD: &str = "eeeeeeee-eeee-7eee-8eee-000000000003";
+const PICTURE: &str = "abababab-abab-7bab-8bab-000000000001";
+/// What the row of [`TOLD`] is named.
+const NAMED: &str = "me, Replying to me, Look at this page, @me: hidden spoiler. \
+    Quote: so it was said, 1. first, 2. second, Image: A red bicycle, Edited, Reactions: 👍 2, ";
+
+/// `deployment`, its channel holding [`TOLD`], [`STARTER`], and two system messages.
+fn told_whole(request: &Request) -> Response {
+    if path(request) != format!("/api/v1/channels/{CHANNEL}/messages") {
+        return deployment(request);
+    }
+    let text = format!(
+        "Look at **this** page, <@{ME}>: ||{SECRET}||.\n\
+         > so it was said\n\n1. first\n2. second"
+    );
+    let mut told = message(TOLD, CHANNEL, &text, None);
+    told["replyTo"] = STARTER.into();
+    told["editedAt"] = SERVER_TIME.into();
+    told["attachments"] = json!([PICTURE]);
+    let mut joined = message(REPLY, CHANNEL, "", None);
+    joined["kind"] = "memberJoined".into();
+    let picture = record_json(
+        "attachment",
+        json!({
+            "id": PICTURE, "fileName": "img.png", "mimeType": "image/png",
+            "downloadUrl": "https://files.invalid/img.png", "inline": true,
+            "description": "A red bicycle",
+        }),
+    );
+    json(
+        200,
+        json!({
+            "data": [message(STARTER, CHANNEL, "what starts it", None), joined, told],
+            "included": {
+                "attachments": [picture],
+                "reactions": [{ "messageId": TOLD, "emoji": "👍", "count": 2, "me": true, "users": [ME] }],
+            },
+            "moreBefore": false, "moreAfter": false,
+        }),
+    )
+}
+
+/// The name of a row holds all its message says, in the order it is told: a screen reader says a
+/// focused row's name, and nothing within it.
+#[gpui_kit::test]
+fn a_row_is_named_by_all_its_message_says(cx: &mut TestAppContext) {
+    let io = Io::new().unwrap();
+    cx.update(|cx| Media::install_reading(&io, Rc::new(Files), cx));
+    let open = open_on(told_whole, None, false, cx);
+    VisualTestContext::from_window(open.window, cx).simulate_accessibility_activation();
+    let names = |open: &Open, cx: &mut TestAppContext| -> Vec<String> {
+        open.heard(cx)
+            .iter()
+            .filter(|aria| aria["role"] == "Article")
+            .map(|aria| aria["label"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    let at = {
+        let store = open.sync.store();
+        let sent = store.message(id(STARTER)).unwrap().timestamp;
+        open.shown.read_with(cx, |shown, cx| {
+            let io = shown.channel.read(cx).io.clone();
+            aspen_client_core::i18n::date_time(io.local_time(sent.timestamp_millis()))
+        })
+    };
+    assert_eq!(
+        names(&open, cx),
+        [
+            format!("me, what starts it, {at}"),
+            format!("me joined the community. {at}"),
+            format!("{NAMED}{at}"),
+        ]
+    );
+
+    // Once the reader reveals the spoiler it is said, in time.
+    open.with(cx, |shown, window, cx| {
+        let revealed = SpoilerKey {
+            message: id(TOLD),
+            text: 0,
+            spoiler: 0,
+        };
+        shown.channel.update(cx, |channel, cx| {
+            channel.clicked(Clicked::Reveal(revealed), window, cx)
+        });
+    });
+    assert_eq!(
+        names(&open, cx)[2],
+        format!("{NAMED}{at}").replace("hidden spoiler", SECRET)
+    );
 }
 
 #[gpui_kit::test]

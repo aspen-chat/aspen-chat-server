@@ -10,6 +10,7 @@ pub mod invites;
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::layout::IconButton as _;
 use crate::manage::{failed, labelled};
 use crate::navigate::Navigate;
 use crate::saved::LOOPBACK_PLAIN_TEXT;
@@ -23,7 +24,7 @@ use aspen_client_markup::links::{AspenLink, pasted_invite};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::v_flex;
-use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex};
+use gpui_kit::component::{ActiveTheme, Disableable as _, WindowExt as _, h_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -337,8 +338,7 @@ impl Render for AddCommunity {
                         .child(
                             Button::new("add-community-back")
                                 .ghost()
-                                .small()
-                                .icon(Icon::ArrowLeft)
+                                .around(Icon::ArrowLeft, 18., 4.)
                                 .accessibility_label(tr::back())
                                 .on_click(cx.listener(|view, _, window, cx| {
                                     view.go(AddStep::Choose, window, cx)
