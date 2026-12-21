@@ -136,6 +136,14 @@ impl RenderOnce for Sheet {
                     cx.propagate();
                     close(&escape_request, &escape_notify, window, cx);
                 })
+                // Aspen fork: while it is modal, which one sliding out is not.
+                .when(self.overlay.is_some() && self.overlay_interactive, |this| {
+                    let request_close = request_close.clone();
+                    let on_close = on_close.clone();
+                    this.child(crate::claims_back(move |window, cx| {
+                        close(&request_close, &on_close, window, cx);
+                    }))
+                })
                 .when_some(self.overlay, |this, overlay| {
                     let request_close = request_close.clone();
                     let on_close = on_close.clone();

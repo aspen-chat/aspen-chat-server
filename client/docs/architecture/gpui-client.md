@@ -1609,6 +1609,13 @@ client does there ([Layout and touch](layout.md#touch)).
   from anywhere on it unless what is under the finger can still scroll up, as what a sheet scrolls
   itself says, and a list of its own inside it through `bottom_sheet_scrolls_up`. The module's tests
   hold each of these over touches of exact timing.
+- **The platform's back gesture** puts away what is open over the page, the front one alone: the
+  member drawer, a dialog, a sheet, a popover, or a menu (each in the kit's forks), the gallery, a
+  picture or a video made full screen (`Filling`), the emoji keyboard, and the message box's
+  suggestions. Each draws gpui-base's `claims_back` first within itself, so of several the one drawn
+  last, in front, has the gesture. A dialog Escape does not close keeps it from what is beneath, and
+  with nothing open it is the platform's. `app/src/back.rs` and `conversation/tests/touch.rs` send
+  the gesture to each, alone and over one another.
 - **A finger held on a message** (`app/src/hold.rs`, `Conversation::open_actions`) opens its actions
   in such a sheet (`message_actions::sheet`): the quick reactions and Add a reaction, read as the
   finger goes down, when it was sent, and everything the right-click menu offers, from the one list
@@ -3403,8 +3410,8 @@ cargo-ndk, at the NDK version it names, and then the APK with the Gradle project
   keyboard. The bars' icons follow the app's scheme rather than the system's
   (`android/src/system_bars.rs`, which calls `MainActivity.setLightSystemBars`).
 - **Back.** The back key, the navigation bar's button, and the predictive back gesture reach GPUI as
-  its back gesture, with the gesture's progress; when no element claims one, Android's own back
-  applies and the app goes to the background.
+  its back gesture, with the gesture's progress; what is open over the page claims it (On a touch
+  screen), and when nothing does, Android's own back applies and the app goes to the background.
 - **Accessibility.** GPUI's AccessKit tree is given to Android's accessibility services through
   `accesskit_android`, on the activity's surface view.
 - **Suspending.** The surface is dropped when the app goes to the background and made again when it

@@ -113,13 +113,14 @@ impl RenderOnce for Choice {
 #[cfg(test)]
 mod tests {
     use super::open;
+    use crate::back;
     use gpui_kit::component::{Root, WindowExt as _};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
-        AppContext as _, BackGestureEvent, BackGesturePhase, Bounds, Context, Entity, FocusHandle,
-        InputEvent as _, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _,
-        Pixels, Render, Size, Styled as _, TestAppContext, TouchEvent, TouchId, TouchPhase,
-        VisualTestContext, Window, div, point, px, size,
+        AppContext as _, BackGesturePhase, Bounds, Context, Entity, FocusHandle,
+        InteractiveElement as _, IntoElement, Modifiers, ParentElement as _, Pixels, Render, Size,
+        Styled as _, TestAppContext, TouchEvent, TouchId, TouchPhase, VisualTestContext, Window,
+        div, point, px, size,
     };
     use std::cell::Cell;
     use std::rc::Rc;
@@ -226,16 +227,7 @@ mod tests {
         }
 
         fn back(&mut self, phase: BackGesturePhase) -> bool {
-            self.cx.update(|window, cx| {
-                let event = BackGestureEvent {
-                    phase,
-                    start_position: point(px(200.), px(400.)),
-                    progress: 0.,
-                };
-                window
-                    .dispatch_event(event.to_platform_input(), cx)
-                    .default_prevented
-            })
+            self.cx.update(|window, cx| back::told(phase, window, cx))
         }
     }
 

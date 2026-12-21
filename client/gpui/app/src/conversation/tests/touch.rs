@@ -1,13 +1,15 @@
 //! What a finger does to a conversation on a touch screen.
 
 use super::{CHANNEL, Files, ME, Open, STARTER, covering, deployment, id, message, open, open_on};
+use crate::back;
 use crate::conversation::row_id;
 use crate::files;
 use crate::hold::testing::felt;
 use crate::layout::testing::TouchOnly;
 use crate::media::Media;
+use crate::soft_keyboard;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::net::{Method, Request, Response};
+use aspen_client_core::net::{MemoryStorage, Method, Request, Response};
 use aspen_client_core::testing::{json, path};
 use aspen_client_io::Io;
 use aspen_wire::MessageId;
@@ -556,4 +558,62 @@ fn enter_writes_a_line_on_a_touch_screen(cx: &mut TestAppContext) {
             assert_eq!(open.written()[before..], ["what starts itone"]);
         }
     }
+}
+
+/// The back gesture puts away what is over a conversation, or beneath its box, one thing at a time.
+#[gpui_kit::test]
+fn the_back_gesture_puts_away_what_is_open(cx: &mut TestAppContext) {
+    let _touch = TouchOnly::new();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let io = Io::new().unwrap();
+    cx.update(|cx| {
+        Media::install_reading(&io, Rc::new(Files), cx);
+        soft_keyboard::install(Rc::new(MemoryStorage::default()), cx);
+    });
+    let open = open_on(carrying, None, false, cx);
+    let back = |cx: &mut TestAppContext| {
+        open.draw(cx);
+        let claimed = cx
+            .update_window(open.window, |_, window, cx| back::gone_back(window, cx))
+            .unwrap();
+        open.settle(cx);
+        open.draw(cx);
+        claimed
+    };
+    let drawn = |id: &'static str, cx: &mut TestAppContext| {
+        open.draw(cx);
+        cx.update_window(open.window, |_, window, _| window.try_find(id).is_some())
+            .unwrap()
+    };
+    assert!(!back(cx), "with nothing open it is the platform's");
+
+    let smiley = open.labelled(&tr::emoji::insert(), cx).center();
+    open.tap(smiley, cx);
+    assert!(drawn("emoji-keyboard", cx));
+    let picture = open.bounds("picture-0", cx).center();
+    open.tap(picture, cx);
+    assert!(drawn("gallery", cx));
+    assert!(back(cx));
+    assert!(!drawn("gallery", cx));
+    assert!(drawn("emoji-keyboard", cx), "the gallery was over it");
+    assert!(back(cx));
+    assert!(!drawn("emoji-keyboard", cx));
+
+    let picture = open.bounds("picture-0", cx).center();
+    open.hold(picture, cx);
+    open.touch(TouchPhase::Ended, picture, 0, cx);
+    assert!(drawn("popup-menu", cx));
+    assert!(back(cx));
+    assert!(!drawn("popup-menu", cx));
+
+    open.with(cx, |shown, window, cx| {
+        let composer = shown.channel.read(cx).composer.clone();
+        composer.update(cx, |composer, cx| composer.focus(window, cx));
+    });
+    VisualTestContext::from_window(open.window, cx).simulate_input(":grin");
+    open.settle(cx);
+    assert!(drawn("emoji-suggestions", cx));
+    assert!(back(cx));
+    assert!(!drawn("emoji-suggestions", cx));
+    assert!(!back(cx));
 }

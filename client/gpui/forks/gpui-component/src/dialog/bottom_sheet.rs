@@ -12,11 +12,10 @@ use std::time::Instant;
 use web_time::Instant;
 
 use gpui::{
-    AnyElement, App, BackGestureEvent, BackGesturePhase, Bounds, DispatchPhase, Element, ElementId,
-    FocusHandle, GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement,
-    LayoutId, ParentElement as _, Pixels, Point, ScrollEvent, ScrollHandle, ScrollSource,
-    StatefulInteractiveElement as _, Styled as _, TouchPhase, Window, anchored, div, point,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, DispatchPhase, Element, ElementId, FocusHandle, GlobalElementId,
+    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels,
+    Point, ScrollEvent, ScrollHandle, ScrollSource, StatefulInteractiveElement as _, Styled as _,
+    TouchPhase, Window, anchored, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{
     ElementExt as _, TestSupportExt as _,
@@ -348,7 +347,7 @@ impl Dialog {
 }
 
 /// A sheet's surface, moved down from where it rests by how far it has yet to slide and how far
-/// a finger has pulled it, and what listens for the finger and the platform's back gesture.
+/// a finger has pulled it, and what listens for the finger.
 struct BottomSheetSurface {
     child: AnyElement,
     /// How much of what is left of it is out of the window, from 0 to 1.
@@ -356,7 +355,7 @@ struct BottomSheetSurface {
     pulled: Pixels,
     pull: Rc<RefCell<Pull>>,
     topmost: bool,
-    /// Whether Escape, and so a pull and the back gesture, put it away.
+    /// Whether Escape, and so a pull, puts it away.
     dismissable: bool,
     focus: FocusHandle,
     scrolls_up: ScrollsUp,
@@ -435,20 +434,6 @@ impl Element for BottomSheetSurface {
                 }
                 cx.stop_propagation();
                 window.refresh();
-            });
-            let focus = self.focus.clone();
-            window.on_mouse_event(move |event: &BackGestureEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture {
-                    return;
-                }
-                window.prevent_default();
-                cx.stop_propagation();
-                match event.phase {
-                    BackGesturePhase::Committed => focus.dispatch_action(&Cancel, window, cx),
-                    BackGesturePhase::Started
-                    | BackGesturePhase::Progressed
-                    | BackGesturePhase::Cancelled => {}
-                }
             });
         }
         self.child.paint(window, cx);

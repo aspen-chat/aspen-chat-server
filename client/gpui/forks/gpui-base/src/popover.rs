@@ -507,6 +507,14 @@ impl RenderOnce for Popover {
             .track_focus(&focus_handle)
             .key_context(CONTENT_CONTEXT)
             .on_action(window.listener_for(&state, PopoverState::on_action_cancel))
+            // Aspen fork
+            .child(crate::claims_back({
+                let state = state.clone();
+                move |window, cx| {
+                    state.update(cx, |state, cx| state.dismiss(window, cx));
+                    cx.notify(parent_view_id);
+                }
+            }))
             .when_some(self.content, |this, content| {
                 this.child(state.update(cx, |state, cx| (content)(state, window, cx)))
             })

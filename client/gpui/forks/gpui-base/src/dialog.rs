@@ -674,6 +674,18 @@ impl RenderOnce for Dialog {
                             }
                         })
                     })
+                    // Aspen fork: back does what Escape does, and what Escape does not close keeps
+                    // back from what is beneath it.
+                    .when(self.topmost, |this| {
+                        let focus = self.focus.clone();
+                        if self.keyboard {
+                            this.child(crate::claims_back(move |window, cx| {
+                                focus.dispatch_action(&Cancel, window, cx);
+                            }))
+                        } else {
+                            this.child(crate::withholds_back())
+                        }
+                    })
                     .when_some(self.backdrop, |this, backdrop| {
                         let cancel = self.on_cancel.clone();
                         let closed = self.on_close.clone();

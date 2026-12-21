@@ -760,6 +760,14 @@ rm Cargo.lock
   all of it through, so the press that closes one also presses what it lands on, and one press
   closes both; the test of that is changed, marked.
 
+  And in what the platform's back gesture does (`src/back.rs`): `claims_back`, drawn first within
+  something open over the page, claims the gesture while it is drawn and puts the thing away once it
+  is committed, the one drawn last, in front, before any other; `withholds_back` keeps it from what
+  is beneath and leaves it the platform's. `Popover` and a modal `Sheet` claim it, and so does the
+  topmost `Dialog`, which is closed as by Escape, or withholds it where Escape does not close it.
+  Upstream's claim nothing, so on Android back leaves the app with a dialog open. The app's `back::`
+  tests hold it.
+
   And in which menu a right click opens, which `gpui-component`'s context menu asks:
   - `GlobalState::claim_context_menu` and `take_context_menu_claim` let a control inside a context
     menu's trigger keep a right click for its own menu; the input claims the press it opens its cut,
@@ -1141,6 +1149,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - An open context menu, and the fallback native menu, is drawn over gpui-base's `shield` (above),
     so the press that closes it presses nothing else and a right click opens the next menu. 1.0.0
     blocks scrolling alone, and its option to block presses too (`occlude`) blocks the right click.
+    Each claims the platform's back gesture (`PopupMenu::claims_back`, by gpui-base's `claims_back`,
+    above), which closes it.
   - A right click opens no menu with Shift held, which leaves the press to the platform, nor one a
     control inside claimed (gpui-base's `claim_context_menu`, above), so the input's own menu opens
     inside a trigger; over text selected within the trigger it opens a menu that copies it (a
@@ -1161,10 +1171,10 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     it. It slides as a `Sheet` does, follows a finger pulled down, and goes the way the finger was
     thrown or, let go at rest, the way it is mostly; a pull where something can still scroll up
     scrolls that (`bottom_sheet_scrolls_up`, for content that scrolls by itself). A press above it,
-    Escape, and the platform's back gesture put it away, and focus starts on the sheet rather than
-    on its first control. The kit's own `Sheet` opens beneath every dialog, one at a time, and
-    follows no finger. A dialog opening over another or in its place dims the window at least as
-    much as that one does (`overlay_beneath`), where 1.0.0 lightens it and dims it again.
+    Escape, and the platform's back gesture, as of any dialog, put it away, and focus starts on the
+    sheet rather than on its first control. The kit's own `Sheet` opens beneath every dialog, one at
+    a time, and follows no finger. A dialog opening over another or in its place dims the window at
+    least as much as that one does (`overlay_beneath`), where 1.0.0 lightens it and dims it again.
   - `Dialog::fills` has a dialog fill the window, with no margin, border, or rounded corners, clear
     only of the window's insets, and open with the focus on itself rather than on its first control.
   - `notification::ToastRegion`, drawn inside a positioned element, shows the notifications within

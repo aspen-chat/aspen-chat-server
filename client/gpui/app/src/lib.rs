@@ -14,6 +14,8 @@ mod auto_table;
 #[cfg(feature = "automation")]
 pub mod automation;
 mod avatar;
+#[cfg(test)]
+mod back;
 pub mod background;
 mod blocking;
 mod bots;

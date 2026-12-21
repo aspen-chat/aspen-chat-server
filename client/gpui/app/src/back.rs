@@ -1,0 +1,248 @@
+//! What the platform's back gesture (Android's back button among them) does to what a phone shows
+//! over a page: each thing open claims it (gpui-base's `claims_back`), and one gesture puts away
+//! the front one alone. With nothing open it is the platform's.
+
+use crate::calls::full_screen::Filling;
+use crate::dialogs::{self, Enter};
+use crate::named_menu::NamedContextMenu as _;
+use gpui_kit::base::Placement;
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::{Root, WindowExt as _, button::Button};
+use gpui_kit::test::{TestQueryExt as _, TestSupportExt as _, TestWindowExt as _};
+use gpui_kit::{
+    App, AppContext as _, BackGestureEvent, BackGesturePhase, Context, Entity, InputEvent as _,
+    InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _, Render,
+    Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size,
+};
+
+/// Tells `window` of the back gesture's `phase`; whether something claimed it.
+pub fn told(phase: BackGesturePhase, window: &mut Window, cx: &mut App) -> bool {
+    let event = BackGestureEvent {
+        phase,
+        start_position: point(px(200.), px(400.)),
+        progress: 0.,
+    };
+    window
+        .dispatch_event(event.to_platform_input(), cx)
+        .default_prevented
+}
+
+/// A back gesture made whole, or the back button pressed, as Android tells of either; whether
+/// something claimed it, without which the system is left to answer it.
+pub fn gone_back(window: &mut Window, cx: &mut App) -> bool {
+    told(BackGesturePhase::Started, window, cx) && {
+        told(BackGesturePhase::Committed, window, cx);
+        true
+    }
+}
+
+/// A page with a popover, a context menu, and a picture that can fill the window.
+#[derive(Default)]
+struct Page {
+    filling: Filling,
+}
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page = cx.entity();
+        div()
+            .size_full()
+            .child(popover("popover"))
+            .child(
+                div()
+                    .id("menued")
+                    .size(px(100.))
+                    .test_support()
+                    .named_context_menu("Menu", |menu, _, _| menu.label("In the menu")),
+            )
+            .children(self.filling.overlay("filling", "Filling".into(), {
+                move |window, cx| {
+                    page.update(cx, |page, cx| {
+                        page.filling.leave(window, cx);
+                        cx.notify();
+                    })
+                }
+            }))
+    }
+}
+
+fn popover(id: &'static str) -> impl IntoElement {
+    Popover::new(id)
+        .trigger(Button::new("trigger").label("Open"))
+        .child(div().id("in-popover").size(px(50.)).test_support())
+}
+
+struct Phone<'a> {
+    cx: &'a mut VisualTestContext,
+    page: Entity<Page>,
+}
+
+fn phone(cx: &mut TestAppContext) -> Phone<'_> {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let page = cx.new(|_| Page::default());
+    let shown = page.clone();
+    let (_, cx) = cx.add_window_view(|window, cx| Root::new(shown, window, cx));
+    cx.simulate_resize(size(px(400.), px(800.)));
+    let mut phone = Phone { cx, page };
+    phone.settle();
+    phone
+}
+
+impl Phone<'_> {
+    fn settle(&mut self) {
+        self.cx.run_until_parked();
+        for _ in 0..2 {
+            self.cx.update(|window, cx| window.render_frame(cx));
+        }
+    }
+
+    fn back(&mut self) -> bool {
+        let claimed = self.cx.update(gone_back);
+        self.settle();
+        claimed
+    }
+
+    fn open_drawer(&mut self) {
+        self.cx.update(|window, cx| {
+            window.open_sheet_at(Placement::Right, cx, |sheet, _, _| sheet.title("Members"))
+        });
+        self.settle();
+    }
+
+    /// A dialog holding what is drawn as `id`, and a popover.
+    fn open_dialog(&mut self, id: &'static str, dismissable: bool) {
+        self.cx.update(|window, cx| {
+            dialogs::open(window, cx, Enter::Nothing, move |dialog, _, _| {
+                dialog
+                    .title("A dialog")
+                    .child(div().id(id).size_4().test_support())
+                    .child(popover("in-dialog"))
+                    .keyboard(dismissable)
+            })
+        });
+        self.settle();
+    }
+
+    fn drawer(&mut self) -> bool {
+        self.cx.update(|window, cx| window.has_active_sheet(cx))
+    }
+
+    fn drawn(&mut self, id: &'static str) -> bool {
+        self.cx.update(|window, _| window.try_find(id).is_some())
+    }
+
+    /// Presses the popover's trigger drawn last, the front one.
+    fn open_popover(&mut self) {
+        let at = self.cx.update(|window, _| {
+            let triggers = window.find_all_by_label("Open");
+            triggers.last().expect("a trigger").bounds().center()
+        });
+        self.cx.simulate_click(at, Modifiers::default());
+        self.settle();
+        assert!(self.drawn("in-popover"));
+    }
+}
+
+#[gpui_kit::test]
+fn with_nothing_open_it_is_the_platforms(cx: &mut TestAppContext) {
+    assert!(!phone(cx).back());
+}
+
+#[gpui_kit::test]
+fn it_puts_the_drawer_away(cx: &mut TestAppContext) {
+    let mut phone = phone(cx);
+    phone.open_drawer();
+    assert!(
+        phone
+            .cx
+            .update(|window, cx| told(BackGesturePhase::Started, window, cx))
+    );
+    phone
+        .cx
+        .update(|window, cx| told(BackGesturePhase::Cancelled, window, cx));
+    phone.settle();
+    assert!(phone.drawer(), "a gesture let go of early changes nothing");
+    assert!(phone.back());
+    assert!(!phone.drawer());
+    assert!(!phone.back(), "a drawer gone claims nothing");
+}
+
+/// Front to back: a popover in a dialog, the dialog over another, and the drawer beneath them.
+#[gpui_kit::test]
+fn it_puts_away_the_front_one_alone(cx: &mut TestAppContext) {
+    let mut phone = phone(cx);
+    phone.open_drawer();
+    phone.open_dialog("beneath", true);
+    phone.open_dialog("above", true);
+    phone.open_popover();
+    assert!(phone.back());
+    assert!(!phone.drawn("in-popover"));
+    let left = |phone: &mut Phone| (phone.drawer(), phone.drawn("beneath"), phone.drawn("above"));
+    assert_eq!(left(&mut phone), (true, true, true));
+    assert!(phone.back());
+    assert_eq!(left(&mut phone), (true, true, false));
+    assert!(phone.back());
+    assert_eq!(left(&mut phone), (true, false, false));
+    assert!(phone.back());
+    assert_eq!(left(&mut phone), (false, false, false));
+    assert!(!phone.back());
+}
+
+/// What Escape does not close, the gesture does not either, nor what is beneath it.
+#[gpui_kit::test]
+fn a_dialog_to_be_answered_stays(cx: &mut TestAppContext) {
+    let mut phone = phone(cx);
+    phone.open_drawer();
+    phone.open_dialog("asked", false);
+    assert!(!phone.back());
+    assert!(phone.drawer() && phone.drawn("asked"));
+}
+
+#[gpui_kit::test]
+fn it_puts_a_popover_away(cx: &mut TestAppContext) {
+    let mut phone = phone(cx);
+    phone.open_popover();
+    assert!(phone.back());
+    assert!(!phone.drawn("in-popover"));
+    assert!(!phone.back());
+}
+
+#[gpui_kit::test]
+fn it_puts_a_context_menu_away(cx: &mut TestAppContext) {
+    let mut phone = phone(cx);
+    let at = phone
+        .cx
+        .update(|window, _| window.find("menued").bounds().center());
+    phone
+        .cx
+        .simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    phone
+        .cx
+        .simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    phone.settle();
+    assert!(phone.drawn("popup-menu"));
+    assert!(phone.back());
+    assert!(!phone.drawn("popup-menu"));
+    assert!(!phone.back());
+}
+
+/// A call's picture, or a message's video, made full screen.
+#[gpui_kit::test]
+fn it_leaves_full_screen(cx: &mut TestAppContext) {
+    let mut phone = phone(cx);
+    let page = phone.page.clone();
+    phone.cx.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.filling.enter(window, cx);
+            cx.notify();
+        })
+    });
+    phone.settle();
+    assert!(phone.cx.update(|window, _| window.is_fullscreen()));
+    assert!(phone.back());
+    assert!(!phone.cx.update(|window, _| window.is_fullscreen()));
+    assert!(!phone.back());
+}

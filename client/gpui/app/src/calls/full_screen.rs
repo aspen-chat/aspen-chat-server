@@ -9,6 +9,7 @@ use crate::icons::Icon;
 use crate::person_chip::name_in;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::Sync;
+use gpui_kit::base::claims_back;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 use gpui_kit::*;
@@ -102,6 +103,10 @@ impl Filling {
                 // Nothing under the picture takes the pointer: the voice channel's header puts
                 // its share button where the leave button sits.
                 .occlude()
+                .child(claims_back({
+                    let leave = leave.clone();
+                    move |window, cx| leave(window, cx)
+                }))
                 .on_key_down({
                     let leave = leave.clone();
                     move |event, window, cx| {

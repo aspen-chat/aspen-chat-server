@@ -23,7 +23,7 @@ use crate::waiting;
 use aspen_client_core::i18n::{self, Direction, tr};
 use aspen_client_core::media::Picture;
 use aspen_wire::AttachmentId;
-use gpui_kit::base::LogicalStyledExt as _;
+use gpui_kit::base::{LogicalStyledExt as _, claims_back};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Icon as Glyph, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -435,6 +435,10 @@ impl Render for Gallery {
                     })),
             )
             .child(Self::finger_listener(cx.entity()))
+            .child(claims_back({
+                let gallery = cx.entity();
+                move |window, cx| gallery.update(cx, |gallery, cx| gallery.close(window, cx))
+            }))
             .child(
                 canvas(
                     |_, _, _| (),
