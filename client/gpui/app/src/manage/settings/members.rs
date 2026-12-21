@@ -287,7 +287,7 @@ impl Members {
                 .outline()
                 .small()
                 .label(tr::members::edit_roles())
-                .icon(Icon::CaretDown.sized(12.))
+                .child(Icon::CaretDown.sized(12.))
                 .accessibility_label(tr::members::roles_of(&name))
                 .disabled(pending)
                 .named_menu(tr::members::roles_of(&name), move |menu, _, _| {

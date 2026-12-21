@@ -53,13 +53,17 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     list pinned to its end does not jump, and revealing the last item of a list aligned to its
     bottom pins it to its end, as scrolling there does (the End key); an item already wholly in view
     is left where it is, the view unchanged, so a list pinned to its end stays pinned when the
-    keyboard focuses an item in view. `ListState::overscroll` says what scrolling past an end does:
-    `Overscroll::Stops`, as upstream's list stops, or `Overscroll::Elastic`, under which a
-    trackpad's precise scrolling past an end stretches it like a rubber band, drawing the items
-    displaced while their places stay as laid out (`ListState::drawn_stretch`), and the stretch
-    springs back once the gesture ends or pauses, as `NSScrollView` does. A wheel's notches stretch
-    nothing, given in lines or, as browsers on a Mac give them, in pixels (`ScrollSource::Notches`,
-    `ScrollEvent::is_continuous`). Upstream has none of these.
+    keyboard focuses an item in view. A list aligned to its bottom and pinned to its end stays where
+    it is while a finger is on it or its scrollbar's thumb is held, whatever grows or is added
+    below, and goes to its end once let go of (`Window::is_touch_down` tells a list whose element
+    was gone by then); one sent to its end, or whose view changes size, goes there all the same.
+    `ListState::overscroll` says what scrolling past an end does: `Overscroll::Stops`, as upstream's
+    list stops, or `Overscroll::Elastic`, under which a trackpad's precise scrolling past an end
+    stretches it like a rubber band, drawing the items displaced while their places stay as laid out
+    (`ListState::drawn_stretch`), and the stretch springs back once the gesture ends or pauses, as
+    `NSScrollView` does. A wheel's notches stretch nothing, given in lines or, as browsers on a Mac
+    give them, in pixels (`ScrollSource::Notches`, `ScrollEvent::is_continuous`). Upstream has none
+    of these.
   - Lines laid out from their clusters (`src/text_system/clusters.rs`), where the text system gives
     each glyph's pen position and advance (`GlyphMetrics`, carried in `ShapedGlyphs`; the
     cosmic-text text system below gives them, on every platform but Windows, whose text system does

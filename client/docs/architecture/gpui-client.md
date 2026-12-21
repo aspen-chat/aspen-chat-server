@@ -767,6 +767,11 @@ has nothing but fingers is `layout::touch_only`, the TypeScript client's media q
   GPUI's leading of the finger (`Window::set_touch_prediction_enabled`), which at a list's end drew
   the list back off it. A finger that stops something coasting does only that, however long it is
   held or where it lifts.
+- **What a finger holds stays under it.** The message list at its end follows it as messages arrive
+  and pictures come, but not while a finger is on it, or a hand on the thumb of its scrollbar: what
+  is in view stays where it is (`ListState`, in the gpui fork), and the list goes to its end once
+  let go of, as `listScroller.ts` has it for a finger. A list that changes height under the finger,
+  as a keyboard comes, follows its end even so.
 - **An element may take a touch for itself.** It hears each raw `TouchEvent` and takes the touch by
   `window.prevent_default()`, at any moment or as the scroll it would be begins
   (`TouchPhase::Started`), once the axis is known; no tap, long press, scroll, or coasting comes of
@@ -796,8 +801,9 @@ has nothing but fingers is `layout::touch_only`, the TypeScript client's media q
 
 `web/drive`'s `dragging`, `drawer`, and `gallery` check these with fingers sent through Chromium's
 own input (`web/drive/touch.mjs`): back through 600 messages, each step moving the view by the
-finger's own and the top of what is loaded never coming into view; stopping a throw; the drawer each
-way; and the pictures swiped, thrown, pinched, panned, and tapped; right to left too.
+finger's own and the top of what is loaded never coming into view; stopping a throw; a picture
+coming under a finger that holds the list still; the drawer each way; and the pictures swiped,
+thrown, pinched, panned, and tapped; right to left too.
 
 ## What a message shows besides its text
 

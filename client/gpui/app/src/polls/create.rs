@@ -11,7 +11,7 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::layout::IconButton as _;
 use crate::manage::{failed, hint, labelled};
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::polls::keep_line_within;
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::PollCreateRequest;
@@ -306,12 +306,9 @@ impl PollForm {
     fn duration_field(&self, cx: &mut Context<Self>) -> Div {
         let label = tr::poll::duration();
         let (chosen, form) = (self.duration, cx.entity().downgrade());
-        let button = Button::new("poll-duration")
-            .outline()
-            .label((DURATIONS[chosen].1)())
-            .dropdown_caret(true)
-            .accessibility_label(label.clone())
-            .named_menu(label.clone(), move |menu, _, _| {
+        let button = dropdown("poll-duration", label.clone(), (DURATIONS[chosen].1)()).named_menu(
+            label.clone(),
+            move |menu, _, _| {
                 DURATIONS
                     .iter()
                     .enumerate()
@@ -326,7 +323,8 @@ impl PollForm {
                             },
                         ))
                     })
-            });
+            },
+        );
         labelled(label.into(), button)
     }
 }
