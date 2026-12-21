@@ -481,7 +481,9 @@ fn main() {
     gone(&mut cx, window, &tr::voice::input_volume());
     click_label(&mut cx, window, &tr::settings::title());
     show_section(&mut cx, window, Section::Audio);
-    shows(&mut cx, window, &tr::settings::speaker());
+    let speaker = tr::settings::speaker();
+    let chosen = format!("{speaker}, {}", tr::settings::system_default());
+    shows(&mut cx, window, &chosen);
     shows(&mut cx, window, &tr::voice::output_volume());
     save(&mut cx, window, &screens, "04-audio-settings");
     press(&mut cx, window, "escape");

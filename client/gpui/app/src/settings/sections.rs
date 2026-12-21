@@ -113,7 +113,7 @@ impl Settings {
             .iter()
             .copied()
             .filter(|section| match section {
-                Section::Audio => cfg!(calls),
+                Section::Audio => crate::calls::CAPABILITIES.calls,
                 Section::Fonts => self.fonts.is_some(),
                 Section::Desktop => {
                     let offered = crate::background::offered(cx);
