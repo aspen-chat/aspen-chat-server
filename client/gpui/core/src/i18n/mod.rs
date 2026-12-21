@@ -1198,5 +1198,13 @@ pub fn reads_right_to_left(text: &str) -> bool {
     unicode_bidi::get_base_direction(text) == unicode_bidi::Direction::Rtl
 }
 
+/// Whether any of `text` is drawn right to left: a letter of a right-to-left script, or a digit of
+/// Arabic's own.
+pub fn holds_right_to_left(text: &str) -> bool {
+    use unicode_bidi::BidiClass::{AL, AN, R};
+    text.chars()
+        .any(|character| matches!(unicode_bidi::bidi_class(character), R | AL | AN))
+}
+
 #[cfg(test)]
 mod tests;

@@ -390,6 +390,8 @@ pub struct TextSelectionRun {
     triple_click: TripleClickSelection,
     /// Aspen fork: what of `text` no selection takes ([`Self::leaving_out`]).
     left_out: Rc<[Range<usize>]>,
+    /// Aspen fork: what of `text` is copied as other text ([`Self::copying_as`]).
+    copied_as: Rc<[(Range<usize>, SharedString)]>,
 }
 
 #[derive(Clone, Copy)]
@@ -409,6 +411,7 @@ impl TextSelectionRun {
             bounds,
             triple_click: TripleClickSelection::LogicalLine,
             left_out: Rc::default(),
+            copied_as: Rc::default(),
         }
     }
 
@@ -433,6 +436,32 @@ impl TextSelectionRun {
         selected.push(from..range.end);
         selected.retain(|range| !range.is_empty());
         selected
+    }
+
+    /// Aspen fork: copies each of `ranges` of the text, however little of it is selected, as the
+    /// text beside it, as a page copies a picture as its `alt`. They are in order, apart, and on
+    /// character boundaries.
+    pub fn copying_as(mut self, ranges: Rc<[(Range<usize>, SharedString)]>) -> Self {
+        self.copied_as = ranges;
+        self
+    }
+
+    /// Aspen fork: what copying a selection from `range.start` to `range.end` gives: what it
+    /// takes ([`Self::selected`]), with other text in place of some ([`Self::copying_as`]).
+    pub fn copied(&self, range: Range<usize>) -> String {
+        let mut copied = String::with_capacity(range.len());
+        for taken in self.selected(range) {
+            let mut at = taken.start;
+            for (room, text) in self.copied_as.iter() {
+                if room.start < taken.end && at < room.end {
+                    copied.push_str(&self.text[at..room.start.max(at)]);
+                    copied.push_str(text);
+                    at = room.end.min(taken.end);
+                }
+            }
+            copied.push_str(&self.text[at..taken.end]);
+        }
+        copied
     }
 
     /// Sets the run's logical order within the participant.
@@ -1316,13 +1345,8 @@ impl SelectableTextState {
                 state.as_ref().map(|range| {
                     debug_assert!(run.text.is_char_boundary(range.start));
                     debug_assert!(run.text.is_char_boundary(range.end));
-                    // Aspen fork: without what the run leaves out.
-                    let text: String = run
-                        .selected(range.clone())
-                        .into_iter()
-                        .map(|range| &run.text[range])
-                        .collect();
-                    (run.document_order, index, text)
+                    // Aspen fork: without what the run leaves out, and what it copies as other text.
+                    (run.document_order, index, run.copied(range.clone()))
                 })
             })
             .collect::<Vec<_>>();

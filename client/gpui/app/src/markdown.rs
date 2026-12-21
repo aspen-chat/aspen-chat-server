@@ -19,7 +19,7 @@ use crate::selectable::SelectableLine;
 use crate::sideways::Sideways;
 use crate::theme::ActiveTokens as _;
 use crate::tip::Tip as _;
-use aspen_client_core::i18n::{self, reads_right_to_left, tr};
+use aspen_client_core::i18n::{self, holds_right_to_left, reads_right_to_left, tr};
 use aspen_client_core::identity::shown_name;
 use aspen_client_core::route::{link_dm, link_names};
 use aspen_client_core::safe_url::message_link_url;
@@ -108,6 +108,18 @@ const TABLE_FRAME: auto_table::Frame = auto_table::Frame {
 /// left, as a bidirectionally mirrored character.
 const CARET: &str = " \u{203A} ";
 
+/// What holds a name apart from the words around it in a line with right-to-left text
+/// ([`Written::name`]): Unicode's isolates, each three bytes, the first closed by [`APART_END`].
+/// A name reads in its line's direction, as one in a box of its own does, which Chromium's
+/// `<button>` for the TypeScript client's tags is.
+const APART: &str = "\u{2066}";
+const APART_RIGHT_TO_LEFT: &str = "\u{2067}";
+/// What holds apart words that are the app's own, which read in their own language's direction: a
+/// mark after the text, which would otherwise be ordered with the text's last words, or, written
+/// in the script of a link, with everything since.
+const APART_AS_WRITTEN: &str = "\u{2068}";
+const APART_END: &str = "\u{2069}";
+
 /// What drawing a message's text needs beyond the text.
 pub struct Drawing<'a> {
     pub message: MessageId,
@@ -144,18 +156,21 @@ pub struct Drawing<'a> {
 
 impl Drawing<'_> {
     /// `line`, which draws `text` as `layout` lays it out, as part of the window's selection where
-    /// the text can be selected, but for `hidden`, what of it a concealed spoiler hides.
+    /// the text can be selected, but for `hidden`, what of it a concealed spoiler hides. What
+    /// lies in `copied_as` is copied as the text beside it.
     fn selectable(
         &self,
         id: ElementId,
         text: &SharedString,
         layout: &TextLayout,
+        copied_as: Vec<(Range<usize>, SharedString)>,
         hidden: Vec<Range<usize>>,
         line: AnyElement,
     ) -> AnyElement {
         if self.selectable {
             SelectableLine::new(id, text.clone(), layout.clone(), line)
                 .leaving_out(hidden)
+                .copying_as(copied_as)
                 .into_any_element()
         } else {
             line
@@ -435,6 +450,81 @@ struct Written {
     /// Whether `text` holds what is not read out ([`AfterMark::Time`]), so the line is read as
     /// `spoken`.
     unspoken: bool,
+    /// Whether the line holds right-to-left text, and so each name in it is held apart
+    /// ([`APART`]).
+    mixed: bool,
+    /// Where each [`APART`] lies in `text`, and each [`APART_END`]: drawn as nothing, and neither
+    /// read out nor copied.
+    apart: Vec<Range<usize>>,
+}
+
+impl Written {
+    /// Writes `shown`, a name that stands where its author wrote an id, read out as `spoken`. Where
+    /// the line holds right-to-left text it is held apart from the words around it, so two names
+    /// side by side stay in the order they were written whatever scripts they are in: without it
+    /// the two, and a link beside them, are ordered as one piece of the script they share.
+    fn name(&mut self, shown: &str, spoken: &str) {
+        self.held(APART, shown);
+        self.spoken.push_str(spoken);
+    }
+
+    /// Writes `shown`, held apart by `mark` where the line holds right-to-left text, and returns
+    /// where it lies.
+    fn held(&mut self, mark: &str, shown: &str) -> Range<usize> {
+        if self.mixed {
+            self.hold(mark);
+        }
+        let start = self.text.len();
+        self.text.push_str(shown);
+        let room = start..self.text.len();
+        if self.mixed {
+            self.hold(APART_END);
+        }
+        room
+    }
+
+    fn hold(&mut self, mark: &str) {
+        let start = self.text.len();
+        self.text.push_str(mark);
+        self.apart.push(start..self.text.len());
+        self.unspoken = true;
+    }
+
+    /// What is copied as other than it is drawn, in order, with what it is copied as: a custom
+    /// emoji as its `:name:`, the `alt` of the TypeScript client's picture, and as nothing one
+    /// nobody knows, the Saved marker, and what draws nothing (what holds a name apart, and where
+    /// a line may break beside a picture).
+    fn copied_as(&self) -> Vec<(Range<usize>, SharedString)> {
+        let pictures = self.glyphs.iter().map(|(room, _)| room).chain(&self.saved);
+        let mut copied: Vec<_> = pictures
+            .flat_map(custom_emoji::beside_room)
+            .chain(self.apart.iter().chain(&self.saved).cloned())
+            .map(|room| (room, SharedString::default()))
+            .chain(self.glyphs.iter().map(|(room, glyph)| {
+                let name = match glyph {
+                    Glyph::Unknown => String::new(),
+                    Glyph::Blank { .. } | Glyph::Picture { .. } => glyph.spoken(),
+                };
+                (room.clone(), name.into())
+            }))
+            .collect();
+        copied.sort_by_key(|(room, _)| room.start);
+        copied
+    }
+
+    /// Whether the line reads right to left, which its names are then set to follow. The names
+    /// held apart decide nothing of it: the author's own words do.
+    fn settle_direction(&mut self) -> bool {
+        let right_to_left = reads_right_to_left(&self.text);
+        if right_to_left {
+            for mark in &self.apart {
+                if self.text[mark.clone()] == *APART {
+                    self.text.replace_range(mark.clone(), APART_RIGHT_TO_LEFT);
+                }
+            }
+        }
+        right_to_left
+    }
 }
 
 impl Drawer<'_, '_> {
@@ -578,6 +668,7 @@ impl Drawer<'_, '_> {
             ElementId::NamedInteger("selectable-code".into(), index as u64),
             &code,
             &layout,
+            Vec::new(),
             Vec::new(),
             styled.into_any_element(),
         );
@@ -823,7 +914,25 @@ impl Drawer<'_, '_> {
             Some((link, chips[link].as_ref()?))
         };
 
-        let mut line = Written::default();
+        let mixed = text.runs.iter().any(|run| match &run.piece {
+            Piece::Text(text) | Piece::Code(text) => holds_right_to_left(text),
+            Piece::Mention { kind, id, text } => {
+                holds_right_to_left(&self.tag_shown(*kind, id, text))
+            }
+            Piece::AfterText => self.after.iter().any(|mark| match mark {
+                AfterMark::Words { text, .. } => holds_right_to_left(text),
+                AfterMark::Time(time) => holds_right_to_left(&time.shown),
+                AfterMark::Saved => false,
+            }),
+            Piece::Break | Piece::CustomEmoji { .. } | Piece::FootnoteReference { .. } => false,
+        }) || chips
+            .iter()
+            .flatten()
+            .any(|chip| holds_right_to_left(&chip.shown));
+        let mut line = Written {
+            mixed,
+            ..Written::default()
+        };
         let mut runs = Vec::with_capacity(text.runs.len());
         // Where the concealed spoilers' runs lie in the text, by byte.
         let mut concealed_rooms: Vec<Range<usize>> = Vec::new();
@@ -844,9 +953,12 @@ impl Drawer<'_, '_> {
                 // A chip is written once, in its first run's place; its other runs take none.
                 Some((link, chip)) => {
                     if links[link].runs.start == at {
-                        skeleton = chip.skeleton.clone();
-                        line.text.push_str(&chip.shown);
-                        line.spoken.push_str(&chip.spoken);
+                        let held = if mixed { APART.len() } else { 0 };
+                        skeleton = chip
+                            .skeleton
+                            .as_ref()
+                            .map(|room| room.start + held..room.end + held);
+                        line.name(&chip.shown, &chip.spoken);
                     }
                 }
                 None => self.write(run, &mut line),
@@ -1026,6 +1138,8 @@ impl Drawer<'_, '_> {
         }
         people.retain(|(range, _)| !clicks.iter().any(|(taken, _)| overlaps(taken, range)));
         let tagged: Rc<Cell<Option<UserId>>> = Rc::default();
+        let right_to_left = line.settle_direction();
+        let copied_as = line.copied_as();
         let Written {
             text: written,
             spoken,
@@ -1034,10 +1148,11 @@ impl Drawer<'_, '_> {
             saved,
             unseen: _,
             unspoken,
+            mixed: _,
+            apart: _,
         } = line;
         tips.extend(after);
         tips.extend(saved.clone().map(|room| (room, tr::saved::marker())));
-        let right_to_left = reads_right_to_left(&written);
         let written = SharedString::from(written);
         let measure = Measure {
             text: written.clone(),
@@ -1081,7 +1196,14 @@ impl Drawer<'_, '_> {
         };
         let selectable = |text: AnyElement| {
             let id = ElementId::NamedInteger("selectable-text".into(), index as u64);
-            drawing.selectable(id, &written, &layout, concealed_rooms.clone(), text)
+            drawing.selectable(
+                id,
+                &written,
+                &layout,
+                copied_as,
+                concealed_rooms.clone(),
+                text,
+            )
         };
         let plain = glyphs.is_empty() && parts.is_empty() && saved.is_none() && !unspoken;
         if plain && self.heading.is_none() && !right_to_left {
@@ -1341,14 +1463,11 @@ impl Drawer<'_, '_> {
         let shown = match &run.piece {
             Piece::Text(text) | Piece::Code(text) => text.clone(),
             Piece::Break => "\n".to_owned(),
-            Piece::Mention { kind, id, text } => tag_shown(
-                *kind,
-                id,
-                text,
-                self.drawing.store,
-                self.drawing.community,
-                self.drawing.sync,
-            ),
+            Piece::Mention { kind, id, text } => {
+                let name = self.tag_shown(*kind, id, text);
+                line.name(&name, &name);
+                return;
+            }
             Piece::CustomEmoji { id, .. } => {
                 let drawing = self.drawing;
                 let glyph = match (uuid::Uuid::parse_str(id), drawing.sync) {
@@ -1375,11 +1494,10 @@ impl Drawer<'_, '_> {
                     line.text.push(' ');
                     match mark {
                         AfterMark::Words { text, tip } => {
-                            let start = line.text.len();
-                            line.text.push_str(text);
+                            let room = line.held(APART_AS_WRITTEN, text);
                             line.spoken.push(' ');
                             line.spoken.push_str(text);
-                            line.after.push((start..line.text.len(), tip.clone()));
+                            line.after.push((room, tip.clone()));
                         }
                         AfterMark::Saved => {
                             let len = *self.room.get_or_insert_with(|| {
@@ -1391,9 +1509,8 @@ impl Drawer<'_, '_> {
                         }
                         // A no-break space holds the time together as the line wraps.
                         AfterMark::Time(time) => {
-                            let start = line.text.len();
-                            line.text.push_str(&time.shown.replace(' ', "\u{a0}"));
-                            let room = start..line.text.len();
+                            let shown = time.shown.replace(' ', "\u{a0}");
+                            let room = line.held(APART_AS_WRITTEN, &shown);
                             if time.visible {
                                 line.after.push((room, time.full.clone()));
                             } else {
@@ -1408,6 +1525,18 @@ impl Drawer<'_, '_> {
         };
         line.text.push_str(&shown);
         line.spoken.push_str(&shown);
+    }
+
+    fn tag_shown(&self, kind: MentionKind, id: &str, text: &str) -> String {
+        let drawing = self.drawing;
+        tag_shown(
+            kind,
+            id,
+            text,
+            drawing.store,
+            drawing.community,
+            drawing.sync,
+        )
     }
 
     /// The colour a tag is drawn in (`Mention`): a person's name colour where the message is,
@@ -1662,22 +1791,122 @@ fn bolder(weight: FontWeight) -> FontWeight {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drawing, FontWeight, NO_MENTIONS, body, bolder};
+    use super::{Drawing, FontWeight, NO_MENTIONS, Written, body, bolder};
+    use crate::custom_emoji::{self, Glyph};
     use crate::message_text::MessageText;
     use crate::selectable::tests::headless;
     use aspen_client_core::i18n::tr;
     use aspen_client_core::store::RecordStore;
     use aspen_client_markup::{KnownHosts, parse};
     use aspen_wire::MessageId;
-    use gpui_kit::base::{TextSelection, TextSelectionLayer};
+    use gpui_kit::base::{TextSelection, TextSelectionLayer, TextSelectionRun};
     use gpui_kit::test::{TestEventExt as _, TestQueryExt as _};
     use gpui_kit::{
-        AppContext as _, Context, IntoElement, MouseButton, ParentElement as _, Render,
-        Styled as _, Window, accesskit, div, point, px, size,
+        AppContext as _, Bounds, Context, IntoElement, MouseButton, ParentElement as _, Render,
+        Styled as _, StyledText, Window, accesskit, div, point, px, size,
     };
     use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
+    use std::ops::Range;
     use std::rc::Rc;
+
+    /// `words` around the names "@Kate" and "@أحمد", side by side, in a line that is `mixed`.
+    fn named(words: [&str; 2], mixed: bool) -> (Written, bool) {
+        let mut line = Written {
+            mixed,
+            ..Written::default()
+        };
+        for (piece, name) in [(words[0], "@Kate"), (" ", "@أحمد")] {
+            line.text.push_str(piece);
+            line.spoken.push_str(piece);
+            line.name(name, name);
+        }
+        line.text.push_str(words[1]);
+        line.spoken.push_str(words[1]);
+        let right_to_left = line.settle_direction();
+        (line, right_to_left)
+    }
+
+    #[test]
+    fn names_are_held_apart_in_their_lines_direction() {
+        let (line, right_to_left) = named(["مرحبا ", ""], true);
+        assert!(right_to_left);
+        assert_eq!(
+            line.text,
+            "مرحبا \u{2067}@Kate\u{2069} \u{2067}@أحمد\u{2069}"
+        );
+        // The author's words decide the direction, not a name that comes first.
+        let (line, right_to_left) = named(["", " hello"], true);
+        assert!(!right_to_left);
+        assert_eq!(
+            line.text,
+            "\u{2066}@Kate\u{2069} \u{2066}@أحمد\u{2069} hello"
+        );
+        let (_, right_to_left) = named(["", " مرحبا"], true);
+        assert!(right_to_left);
+    }
+
+    #[test]
+    fn what_holds_names_apart_is_neither_copied_nor_read_out() {
+        let (line, _) = named(["مرحبا ", "!"], true);
+        assert_eq!(line.spoken, "مرحبا @Kate @أحمد!");
+        assert!(line.unspoken);
+        assert_eq!(copied(&line, 0..line.text.len()), line.spoken);
+        // From within the first name to within the second.
+        let at = |name: &str| line.text.find(name).unwrap();
+        assert_eq!(copied(&line, at("ate")..at("حمد")), "ate @أ");
+    }
+
+    #[test]
+    fn a_custom_emoji_is_copied_as_its_name() {
+        let mut line = Written::default();
+        for (words, glyph) in [
+            (
+                "a ",
+                Glyph::Picture {
+                    name: "aspen".to_owned(),
+                    src: String::new(),
+                },
+            ),
+            (
+                " b ",
+                Glyph::Blank {
+                    name: "leaf".to_owned(),
+                },
+            ),
+            (" c ", Glyph::Unknown),
+        ] {
+            line.text.push_str(words);
+            let room = custom_emoji::write_room(&mut line.text, 3);
+            line.glyphs.push((room, glyph));
+        }
+        line.text.push_str(" d");
+        assert_eq!(copied(&line, 0..line.text.len()), "a :aspen: b :leaf: c  d");
+        // From within the first's room to before the second's.
+        let (first, second) = (line.glyphs[0].0.clone(), line.glyphs[1].0.clone());
+        let space = line.text[first.clone()].chars().next().unwrap().len_utf8();
+        assert_eq!(
+            copied(&line, first.start + space..second.start),
+            ":aspen: b "
+        );
+        assert_eq!(copied(&line, 0..first.start), "a ");
+        assert_eq!(copied(&line, first.end..second.start), " b ");
+    }
+
+    /// What copying a selection of `range` of the line gives.
+    fn copied(line: &Written, range: Range<usize>) -> String {
+        let layout = StyledText::new("").layout().clone();
+        TextSelectionRun::new(line.text.clone(), layout, Bounds::default())
+            .copying_as(line.copied_as().into())
+            .copied(range)
+    }
+
+    #[test]
+    fn a_line_all_in_one_direction_holds_nothing_apart() {
+        let (line, _) = named(["Hello ", "!"], false);
+        assert_eq!(line.text, line.spoken);
+        assert!(line.apart.is_empty() && !line.unspoken);
+    }
 
     struct Message(&'static str);
 
