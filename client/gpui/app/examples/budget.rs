@@ -651,7 +651,5 @@ fn focused_row(window: &Window) -> Option<ElementId> {
         .into_iter()
         .filter(|element| element.focused_itself() == Some(true))
         .filter_map(|element| element.path().last().cloned())
-        .find(|id| {
-            matches!(id, ElementId::Name(name) if name.starts_with("message-message-id-"))
-        })
+        .find(|id| matches!(id, ElementId::Name(name) if name.starts_with("message-message-id-")))
 }

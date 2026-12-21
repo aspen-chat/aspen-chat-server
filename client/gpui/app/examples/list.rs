@@ -234,7 +234,10 @@ fn main() {
             break reached;
         }
         passed.push(on);
-        assert!(passed.len() < 20, "Shift+Tab never reached a row: {passed:?}");
+        assert!(
+            passed.len() < 20,
+            "Shift+Tab never reached a row: {passed:?}"
+        );
     };
     assert_eq!(
         reached,
@@ -636,8 +639,11 @@ fn main() {
         &mut cx,
         window,
         &directory,
-        "the editor closed, and its message focused",
-        |window| !editing(window) && focused_row_itself(window) == Some(history.newest),
+        "the editor a click opened closed, and the message box focused",
+        |window| {
+            let message_box = support::drive::message_box(window, "general");
+            !editing(window) && message_box.is_some_and(|held| held.try_focused() == Ok(Some(true)))
+        },
     );
     wheel(&mut cx, window, 1200.);
     linger(&mut cx, window, Duration::from_millis(400));
@@ -705,8 +711,9 @@ fn main() {
 const SHORT_LINES: usize = 320;
 
 /// Focus goes on to what is nearest where what had it goes from the list: from a spoiler, once
-/// revealed, to its message, and from a message deleted, by another device or from its own menu, to
-/// the one that takes its place, or the one before the last. Ends on the message that was newest.
+/// revealed, and an editor, once closed, to its message, and from a message deleted, by another
+/// device or from its own menu, to the one that takes its place, or the one before the last. Ends
+/// on the message that was newest.
 fn focus_outlasts_what_had_it(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
@@ -755,12 +762,27 @@ fn focus_outlasts_what_had_it(
         shot(cx, window, directory, "stuck");
         panic!("Tab never reached {label:?}");
     };
+    let tap = |cx: &mut HeadlessAppContext, key: &str| {
+        cx.update_window(window, |_, window, cx| {
+            window.key_down(key, false, cx);
+            window.key_up(key, cx);
+        })
+        .unwrap();
+    };
     tab_until(cx, &tr::reveal_spoiler());
     press(cx, window, "enter");
     on(cx, "the message once its spoiler was revealed", spoiled);
 
     block_on(me.call(operations::delete_message(&spoiled))).expect("deleting");
     on(cx, "the message after the one deleted", last);
+
+    tab_until(cx, &tr::edit_message());
+    tap(cx, "enter");
+    awaited(cx, window, directory, "the editor", |window| {
+        editing(window)
+    });
+    press(cx, window, "escape");
+    on(cx, "the message once its editor was closed", last);
 
     tab_until(cx, &tr::more_message_actions());
     press(cx, window, "enter");
@@ -776,11 +798,7 @@ fn focus_outlasts_what_had_it(
     linger(cx, window, Duration::from_millis(300));
     shot(cx, window, directory, "deleting");
     tab_until(cx, &tr::delete());
-    cx.update_window(window, |_, window, cx| {
-        window.key_down("enter", false, cx);
-        window.key_up("enter", cx);
-    })
-    .unwrap();
+    tap(cx, "space");
     on(cx, "the message before the last, deleted", before);
 }
 

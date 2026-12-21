@@ -1107,9 +1107,11 @@ impl Conversation {
         let Some(editor) = MessageEditor::open(self.sync.clone(), message, window, cx) else {
             return;
         };
-        let done = cx.subscribe(&editor, |conversation, _, _: &EditorDone, cx| {
-            conversation.stop_editing(cx)
-        });
+        let done = cx.subscribe_in(
+            &editor,
+            window,
+            |conversation, _, _: &EditorDone, window, cx| conversation.stop_editing(window, cx),
+        );
         // The editor grows and shrinks with its text, its notes, and its keyboard.
         let resized = cx.observe(&editor, move |conversation, _, _| {
             conversation.remeasure(message)
@@ -1117,6 +1119,7 @@ impl Conversation {
         if let Some(previous) = self.editing.replace(Editing {
             message,
             editor,
+            by_keyboard: window.last_input_was_keyboard(),
             _done: done,
             _resized: resized,
         }) {
@@ -1125,9 +1128,15 @@ impl Conversation {
         self.remeasure(message);
     }
 
-    fn stop_editing(&mut self, cx: &mut Context<Self>) {
+    /// Closes the editor. Focus in it goes to the message for whoever opened it by the keyboard,
+    /// and to the message box for whoever pressed Edit with a pointer.
+    fn stop_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editing) = self.editing.take() {
             self.remeasure(editing.message);
+            if editing.editor.read(cx).holds_focus(window, cx) {
+                let row = self.row_focus.get(&editing.message).cloned();
+                self.give_focus(row.filter(|_| editing.by_keyboard), window, cx);
+            }
             cx.notify();
         }
     }
@@ -1540,8 +1549,8 @@ impl Conversation {
     }
 
     /// Focus is no longer on anything drawn. Where what had it was in a row and went from it (a
-    /// spoiler revealed, a message rewritten, a control its message no longer offers) it goes to
-    /// the row, and where the row itself left, to the one that took its place.
+    /// spoiler revealed, a control its message no longer offers) it goes to the row, and where the
+    /// row itself left, to the one that took its place.
     fn focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let elsewhere = window
             .focused(cx)
@@ -1583,7 +1592,7 @@ impl Conversation {
         self.give_focus(row, window, cx);
     }
 
-    /// Gives focus, on nothing drawn, to `row`, or to the message box where there is none, and for
+    /// Gives focus, on nothing drawn from now on, to `row`, or to the message box where there is none, and for
     /// whoever last used a pointer, who would see a row they have left shaded as if they were in
     /// it. A finger is given nothing, as the message box would bring up the keyboard.
     fn give_focus(
@@ -3694,6 +3703,8 @@ fn in_open_run(row: AnyElement, cx: &App) -> AnyElement {
 struct Editing {
     message: MessageId,
     editor: Entity<MessageEditor>,
+    /// Whether it was opened by the keyboard.
+    by_keyboard: bool,
     _done: Subscription,
     _resized: Subscription,
 }

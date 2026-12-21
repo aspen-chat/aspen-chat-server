@@ -297,9 +297,8 @@ mod tests {
             });
             settle(cx);
         };
-        let asked = |cx: &mut VisualTestContext| {
-            cx.update(|window, cx| window.has_active_dialog(cx))
-        };
+        let asked =
+            |cx: &mut VisualTestContext| cx.update(|window, cx| window.has_active_dialog(cx));
         settle(cx);
         press(cx, "tab");
         let button = cx.update(|window, cx| window.focused(cx).expect("the button is a stop"));

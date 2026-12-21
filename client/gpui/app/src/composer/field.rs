@@ -183,6 +183,11 @@ impl Field {
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
+    pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        let focus = self.input.read(cx).focus_handle(cx);
+        focus.contains_focused(window, cx)
+    }
+
     /// Whether it is the message box, whose emoji keyboard is at the window's foot, rather than the
     /// editor's, partway up the list.
     pub(super) fn at_the_foot(&self) -> bool {
