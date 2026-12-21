@@ -20,7 +20,7 @@ use aspen_client_core::net::{Client, Error, NewAccount, PendingAccount};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Disableable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -420,6 +420,7 @@ impl Render for Register {
             .child(
                 Button::new("register")
                     .primary()
+                    .large()
                     .label(if self.pending {
                         tr::registering()
                     } else {
@@ -635,6 +636,7 @@ impl Render for ProviderAccount {
             .child(
                 Button::new("provider-account-register")
                     .primary()
+                    .large()
                     .label(if self.pending {
                         tr::registering()
                     } else {

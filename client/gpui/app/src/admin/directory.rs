@@ -397,7 +397,6 @@ impl<R: 'static> Render for Directory<R> {
                             .child(
                                 Button::new(SharedString::from(format!("{id}-previous")))
                                     .outline()
-                                    .small()
                                     .label(tr::admin::previous_page())
                                     .disabled(self.page == 0 || self.loading)
                                     .on_click(cx.listener(|directory, _, _, cx| {
@@ -408,7 +407,6 @@ impl<R: 'static> Render for Directory<R> {
                             .child(
                                 Button::new(SharedString::from(format!("{id}-next")))
                                     .outline()
-                                    .small()
                                     .label(tr::admin::next_page())
                                     .disabled(!more || self.loading)
                                     .on_click(cx.listener(|directory, _, _, cx| {

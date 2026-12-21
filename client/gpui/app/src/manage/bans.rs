@@ -40,9 +40,7 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::radio::{Radio, RadioGroup};
-use gpui_kit::component::{
-    ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -782,7 +780,6 @@ impl BulkBanDialog {
                         .child(
                             Button::new("bulk-ban-all")
                                 .outline()
-                                .small()
                                 .label(tr::bulk_ban::pick_all())
                                 .on_click(cx.listener(|dialog, _, _, cx| {
                                     dialog.left_out.clear();
@@ -792,7 +789,6 @@ impl BulkBanDialog {
                         .child(
                             Button::new("bulk-ban-none")
                                 .outline()
-                                .small()
                                 .label(tr::bulk_ban::pick_none())
                                 .on_click(cx.listener(move |dialog, _, _, cx| {
                                     dialog.left_out = bannable.iter().copied().collect();

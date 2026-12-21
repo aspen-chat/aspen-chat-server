@@ -25,7 +25,9 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{ActiveTheme, Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::*;
 use strum::VariantArray as _;
 
@@ -357,6 +359,7 @@ impl Render for ReportForm {
                 h_flex().justify_end().child(
                     Button::new("report-send")
                         .primary()
+                        .large()
                         .label(label)
                         .disabled(!ready)
                         .on_click(cx.listener(|form, _, window, cx| form.send(window, cx))),

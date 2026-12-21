@@ -61,7 +61,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{Disableable as _, Icon as KitIcon, WindowExt as _, v_flex};
+use gpui_kit::component::{
+    Disableable as _, Icon as KitIcon, Sizable as _, WindowExt as _, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -1305,6 +1307,7 @@ impl Render for RenameFolder {
                 div().child(
                     Button::new("rename-folder-save")
                         .primary()
+                        .large()
                         .label(tr::folders::save())
                         .disabled(unchanged)
                         .on_click(cx.listener(|rename, _, window, cx| {

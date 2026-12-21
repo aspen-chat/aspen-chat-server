@@ -442,6 +442,10 @@ pub struct ThemeConfigColors {
     /// Border color for inputs such as Input, Select, etc.
     #[serde(rename = "input.border")]
     pub input: Option<SharedString>,
+    /// Aspen fork: background color of inputs; unset, a dark theme's is mixed from the border
+    /// color and a light theme's is the background.
+    #[serde(rename = "input.background")]
+    pub input_background: Option<SharedString>,
     /// Link text color.
     #[serde(rename = "link")]
     pub link: Option<SharedString>,
@@ -797,6 +801,14 @@ impl ThemeColor {
         apply_color!(border);
         apply_color!(foreground);
         apply_color!(input, fallback = self.border);
+        apply_color!(
+            input_background,
+            fallback = if config.mode.is_dark() {
+                self.input.mix_oklab(gpui::transparent_black(), 0.3)
+            } else {
+                self.background
+            }
+        );
         apply_background_color!(muted);
         apply_color!(
             muted_foreground,

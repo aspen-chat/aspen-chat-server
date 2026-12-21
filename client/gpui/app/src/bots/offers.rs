@@ -4,6 +4,7 @@
 
 use super::token_reveal;
 use crate::failure::failure_text;
+use crate::layout::BesideLarge as _;
 use crate::manage::failed;
 use aspen_client_api::BotTransfer;
 use aspen_client_core::i18n::{figures, tr};
@@ -14,7 +15,7 @@ use aspen_client_io::Io;
 use aspen_wire::UserId;
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 
 pub struct BotOffers {
@@ -131,6 +132,7 @@ impl Render for BotOffers {
                         .child(
                             Button::new(SharedString::from(format!("bot-offer-accept-{}", bot.0)))
                                 .primary()
+                                .large()
                                 .label(tr::bots::accept())
                                 .on_click(
                                     cx.listener(move |view, _, _, cx| view.settle(bot, true, cx)),
@@ -139,6 +141,7 @@ impl Render for BotOffers {
                         .child(
                             Button::new(SharedString::from(format!("bot-offer-decline-{}", bot.0)))
                                 .outline()
+                                .beside_large()
                                 .label(tr::bots::decline())
                                 .on_click(
                                     cx.listener(move |view, _, _, cx| view.settle(bot, false, cx)),

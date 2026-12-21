@@ -19,7 +19,7 @@ use aspen_client_io::Io;
 use aspen_client_markup::links::ProviderReturn;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
 /// The return page signed out, while the flow is claimed and when claiming it failed.
@@ -111,6 +111,7 @@ impl Render for Returning {
                     h_flex().child(
                         Button::new("provider-return-leave")
                             .primary()
+                            .large()
                             .label(tr::identity_providers::sign_in_another_way())
                             .on_click(cx.listener(|_, _, _, cx| {
                                 cx.emit(Go::SignIn {

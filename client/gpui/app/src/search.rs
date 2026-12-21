@@ -18,7 +18,7 @@ use crate::failure::failure_text;
 use crate::heard::{Teller, joined};
 use crate::home::{Source, Sources};
 use crate::icons::Icon;
-use crate::layout::IconButton as _;
+use crate::layout::{IconButton as _, accent_words};
 use crate::listed;
 use crate::manage::picker::MemberPicker;
 use crate::navigate::Navigate;
@@ -453,6 +453,7 @@ impl SearchPanel {
             .child(
                 Button::new("search-submit")
                     .primary()
+                    .large()
                     .label(if pending {
                         tr::search::searching()
                     } else {
@@ -692,8 +693,7 @@ impl SearchPanel {
         };
         let more = (!exhausted).then(|| {
             Button::new("search-more")
-                .ghost()
-                .small()
+                .custom(accent_words(cx))
                 .label(tr::search::more())
                 .disabled(pending)
                 .on_click(cx.listener(|panel, _, window, cx| panel.search(true, window, cx)))
@@ -786,7 +786,7 @@ impl Render for SearchPanel {
                     )
                     .child(
                         Button::new("search-stop")
-                            .ghost()
+                            .custom(accent_words(cx))
                             .small()
                             .label(tr::search::stop())
                             .on_click(cx.listener(|panel, _, _, cx| panel.stop(cx))),

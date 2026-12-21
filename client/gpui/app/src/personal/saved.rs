@@ -8,6 +8,7 @@
 use super::Personal;
 use crate::failure::failure_text;
 use crate::icons::Icon;
+use crate::layout::accent_words;
 use crate::listed::{self, Listed, RowAction};
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
@@ -16,7 +17,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::place::channel_place;
 use aspen_client_core::sync::SAVED_PAGE;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Sizable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -235,8 +236,7 @@ impl Personal {
                 page.child(
                     div().flex().justify_center().child(
                         Button::new("saved-more")
-                            .ghost()
-                            .small()
+                            .custom(accent_words(cx))
                             .label(tr::saved::more())
                             .on_click(cx.listener(|personal, _, _, cx| {
                                 personal.saved.shown += SAVED_PAGE as usize;

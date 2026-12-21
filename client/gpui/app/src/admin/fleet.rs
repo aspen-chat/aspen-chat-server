@@ -810,16 +810,22 @@ impl Render for Latency {
                     let _ = view.update(cx, |view, cx| view.choose(range, cx));
                 }
             },
+            cx,
         );
-        let toggle = table_toggle("admin-latency", self.as_table, {
-            let view = view.clone();
-            move |_, cx| {
-                let _ = view.update(cx, |view, cx| {
-                    view.as_table = !view.as_table;
-                    cx.notify();
-                });
-            }
-        });
+        let toggle = table_toggle(
+            "admin-latency",
+            self.as_table,
+            {
+                let view = view.clone();
+                move |_, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        view.as_table = !view.as_table;
+                        cx.notify();
+                    });
+                }
+            },
+            cx,
+        );
         let failure = self.read.error.clone().map(|error| {
             read_failed(
                 "admin-latency",

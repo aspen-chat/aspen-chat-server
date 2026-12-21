@@ -4,6 +4,7 @@
 //! in the community holds it, and so does the community's Overview.
 
 use crate::failure::failure_text;
+use crate::layout::BesideLarge as _;
 use crate::manage::{failed, hint, labelled};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::shown_name;
@@ -187,7 +188,7 @@ impl Render for NicknameForm {
                         row.child(
                             Button::new("save-nickname")
                                 .primary()
-                                .small()
+                                .large()
                                 .label(tr::profile::save_nickname())
                                 .disabled(
                                     pending || typed.is_empty() || Some(&typed) == held.as_ref(),
@@ -199,7 +200,7 @@ impl Render for NicknameForm {
                         row.child(
                             Button::new("clear-my-nickname")
                                 .outline()
-                                .small()
+                                .beside_large()
                                 .label(tr::profile::clear_my_nickname())
                                 .disabled(pending)
                                 .on_click(

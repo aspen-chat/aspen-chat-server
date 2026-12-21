@@ -406,6 +406,8 @@ impl Federation {
                     Button::new(SharedString::from(format!("federation-note-{domain}")))
                         .ghost()
                         .xsmall()
+                        .h_6()
+                        .text_color(tokens.ink_muted)
                         .label(if row.note.is_none() {
                             tr::federation::add_note()
                         } else {
@@ -459,6 +461,8 @@ impl Federation {
             Button::new(SharedString::from(format!("federation-{key}-{domain}")))
                 .ghost()
                 .xsmall()
+                .h_6()
+                .text_color(tokens.ink_muted)
                 .label(label)
                 .accessibility_label(spoken)
         };
@@ -586,6 +590,8 @@ impl Federation {
                         Button::new("federation-copy-key")
                             .ghost()
                             .xsmall()
+                            .h_6()
+                            .text_color(tokens.ink_muted)
                             .label(if self.copied.is_some() {
                                 tr::federation::copied()
                             } else {
@@ -672,6 +678,7 @@ impl Federation {
                                     )
                                 });
                             },
+                            cx,
                         ))
                 };
                 let shared = {
@@ -764,7 +771,7 @@ impl Federation {
                     .child(
                         Button::new("federation-gates-save")
                             .primary()
-                            .small()
+                            .large()
                             .label(if self.gates_saving {
                                 tr::federation::saving_gates()
                             } else {
@@ -845,7 +852,7 @@ impl Federation {
                 h_flex().child(
                     Button::new("federation-add-submit")
                         .primary()
-                        .small()
+                        .large()
                         .label(if self.adding {
                             tr::federation::adding()
                         } else {
@@ -1253,6 +1260,7 @@ impl Render for NoteForm {
                 h_flex().justify_end().child(
                     Button::new("federation-note-save")
                         .primary()
+                        .large()
                         .label(tr::save())
                         .disabled(self.saving)
                         .on_click(cx.listener(|form, _, window, cx| form.save(window, cx))),

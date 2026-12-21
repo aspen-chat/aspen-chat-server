@@ -37,7 +37,7 @@ use aspen_client_core::sync::Sync;
 use aspen_client_core::voice_list::{CALL_TILES_LIMIT, tiled_participants};
 use aspen_wire::{ChannelId, CommunityId, UserId};
 use gpui_kit::base::LogicalStyledExt as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 #[cfg(calls)]
@@ -491,6 +491,7 @@ fn actions(
     } else if super::may_join(sync, channel) {
         Button::new("voice-join")
             .primary()
+            .large()
             .icon(Icon::Phone.sized(18.))
             .label(join.to_owned())
             .on_click(move |_, _, cx| calls.update(cx, |calls, cx| calls.join(channel, cx)))

@@ -40,8 +40,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use support::drive::{
-    click, click_box, click_label, in_scope, linger, press, save, settle, shows_box, sign_in,
-    sign_in_at,
+    clear_box, click, click_box, click_label, in_scope, linger, press, save, settle, shows_box,
+    sign_in, sign_in_at,
 };
 use url::Url;
 
@@ -573,6 +573,9 @@ fn main() {
             .try_find_by_label(&tr::edit_message_label())
             .is_none()
     });
+    // A box of one line grows with the spacing by less than a row, so the row at the top of the
+    // view is still in it once it has.
+    clear_box(&mut cx, window, "general");
     wheel(&mut cx, window, 1200.);
     linger(&mut cx, window, Duration::from_millis(400));
     let (held, row) = row_at_top(&mut cx, window).expect("a row at the top of the view");

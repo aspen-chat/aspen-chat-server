@@ -414,11 +414,15 @@ impl SettingsForm {
                     let name = name.clone();
                     Button::new(self.field_id(field.name, "clear"))
                         .outline()
-                        .small()
                         .label(tr::plugins::clear_secret())
                         .accessibility_label(tr::plugins::clear_secret_of(&label))
                         .toggled(clearing)
-                        .when(clearing, |button| button.danger())
+                        .when(clearing, |button| {
+                            button
+                                .danger()
+                                .bg(cx.tokens().danger_soft)
+                                .border_color(cx.tokens().danger)
+                        })
                         .on_click(cx.listener(move |form, _, window, cx| {
                             form.set_clear(&name, !clearing, window, cx)
                         }))
@@ -652,7 +656,7 @@ impl Render for SettingsForm {
                     .child(
                         Button::new(self.field_id("form", "save"))
                             .primary()
-                            .small()
+                            .large()
                             .label(tr::plugins::save())
                             .disabled(self.pending || unchanged)
                             .on_click(cx.listener(|form, _, window, cx| form.save(window, cx))),

@@ -18,7 +18,7 @@ use aspen_client_io::Io;
 use aspen_wire::UserId;
 use futures::FutureExt as _;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{Disableable as _, Sizable as _, v_flex};
+use gpui_kit::component::{Disableable as _, v_flex};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -226,7 +226,6 @@ impl Render for Transfers {
         let more = log.has_more().then(|| {
             Button::new(SharedString::from(format!("{ID}-more")))
                 .outline()
-                .small()
                 .label(tr::admin::show_more())
                 .disabled(log.loading)
                 .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.more(cx)))

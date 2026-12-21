@@ -231,6 +231,10 @@ impl Users {
                 Button::new("admin-users-banned-only")
                     .outline()
                     .small()
+                    .px_3()
+                    .when(!banned_only, |button| {
+                        button.text_color(cx.tokens().ink_muted)
+                    })
                     .label(tr::deployments::banned_only())
                     .toggled(banned_only)
                     .on_click(move |_, _, cx| {
@@ -248,7 +252,6 @@ impl Users {
                 controls.child(
                     Button::new("admin-users-bulk-ban")
                         .outline()
-                        .small()
                         .label(tr::bulk_ban::open())
                         .on_click(move |_, window, cx| {
                             let ended = ended.clone();
@@ -459,6 +462,7 @@ impl Users {
             Button::new(SharedString::from(format!("admin-user-dms-{}", entry.id)))
                 .outline()
                 .xsmall()
+                .px_3()
                 .label(tr::admin::user_dms())
                 .accessibility_label(tr::admin::user_dms_heading(&name))
                 .on_click(move |_, window, cx| {
@@ -488,6 +492,7 @@ impl Users {
                 Button::new(SharedString::from(format!("admin-user-lift-{}", entry.id)))
                     .outline()
                     .xsmall()
+                    .px_3()
                     .label(tr::deployments::lift_ban())
                     .accessibility_label(tr::deployments::lift_ban_label(&name))
                     .disabled(lifting)
@@ -498,7 +503,8 @@ impl Users {
                 Button::new(SharedString::from(format!("admin-user-ban-{}", entry.id)))
                     .outline()
                     .xsmall()
-                    .text_color(tokens.danger)
+                    .px_3()
+                    .danger()
                     .label(tr::members::ban())
                     .accessibility_label(tr::deployments::ban_label(&name))
                     .on_click(move |_, window, cx| {
@@ -529,12 +535,11 @@ impl Users {
                 )
                 .child(
                     Button::new(SharedString::from(format!("admin-bot-delete-{}", entry.id)))
-                        .xsmall()
                         .map(|button| {
                             if confirming {
                                 button.danger()
                             } else {
-                                button.outline()
+                                button.outline().danger()
                             }
                         })
                         .label(if confirming {
@@ -963,7 +968,6 @@ impl Render for UserDms {
                 list.child(
                     Button::new("admin-dms-more")
                         .outline()
-                        .small()
                         .label(tr::admin::show_more())
                         .on_click(cx.listener(|dms, _, _, cx| {
                             let (sync, load) = (dms.sync.clone(), dms.load.clone());

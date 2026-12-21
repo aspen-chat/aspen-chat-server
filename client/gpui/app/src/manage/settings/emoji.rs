@@ -21,7 +21,7 @@ use aspen_wire::permissions::Permissions;
 use aspen_wire::{CommunityId, CustomEmojiId};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use image::{DynamicImage, ImageFormat as Format, ImageReader};
@@ -562,7 +562,6 @@ impl Emoji {
                 row.child(
                     Button::new(key("rename"))
                         .outline()
-                        .small()
                         .label(tr::emoji_panel::rename())
                         .on_click(cx.listener(move |emoji, _, window, cx| {
                             emoji.start_renaming(id, name.clone(), window, cx)
@@ -571,7 +570,6 @@ impl Emoji {
                 .child(
                     Button::new(key("remove"))
                         .danger()
-                        .small()
                         .label(tr::emoji_panel::remove())
                         .on_click(cx.listener(move |emoji, _, _, cx| {
                             emoji.rows.entry(id).or_default().removing = true;
@@ -583,7 +581,6 @@ impl Emoji {
                 row.child(
                     Button::new(key("save"))
                         .outline()
-                        .small()
                         .label(tr::emoji_panel::save())
                         .disabled(busy || typed_short)
                         .on_click(
@@ -593,7 +590,6 @@ impl Emoji {
                 .child(
                     Button::new(key("cancel-rename"))
                         .outline()
-                        .small()
                         .label(tr::emoji_panel::cancel())
                         .on_click(cx.listener(move |emoji, _, _, cx| emoji.stop_renaming(id, cx))),
                 )
@@ -608,7 +604,6 @@ impl Emoji {
                         .child(
                             Button::new(key("remove-now"))
                                 .danger()
-                                .small()
                                 .label(tr::emoji_panel::remove_now())
                                 .disabled(busy)
                                 .on_click(cx.listener(move |emoji, _, window, cx| {
@@ -618,7 +613,6 @@ impl Emoji {
                         .child(
                             Button::new(key("cancel-remove"))
                                 .outline()
-                                .small()
                                 .label(tr::emoji_panel::cancel())
                                 .on_click(cx.listener(move |emoji, _, _, cx| {
                                     emoji.rows.entry(id).or_default().removing = false;
