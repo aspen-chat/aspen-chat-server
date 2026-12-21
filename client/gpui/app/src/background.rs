@@ -329,7 +329,7 @@ fn quit_requested(cx: &mut App) -> bool {
 
 /// What the reader is asked about before.
 #[derive(Clone, Copy)]
-enum Leaving {
+pub(crate) enum Leaving {
     Close,
     Quit,
 }
@@ -357,7 +357,7 @@ const QUESTION: &str = "the question before leaving";
 
 /// Asks whether to leave while messages are still sending, as the Electron app's sending guard
 /// does: leaving goes on, and staying ends the quit, so the next close hides again.
-fn ask_before_leaving(leaving: Leaving, window: &mut Window, cx: &mut App) {
+pub(crate) fn ask_before_leaving(leaving: Leaving, window: &mut Window, cx: &mut App) {
     if cx.has_global::<Background>() {
         cx.global_mut::<Background>().asking = true;
     }

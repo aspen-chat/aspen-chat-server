@@ -201,15 +201,15 @@ the other's files or both run the same vectors.
   yet: its text system is DirectWrite's, which would need faces registered from memory under an
   alias, until it shapes as macOS does (see Text).
 
-- **The icons.** Phosphor's (MIT), the ones the TypeScript client imports, in all six weights, from
-  the phosphor-icons/core commit its installed `@phosphor-icons/react` was built from
-  (`client/gpui/icons`, fetched by `icons/icons.py`, which refuses any SVG that is not what the
-  package draws), and `HeadphonesSlash`, which `scripts/headphones_slash.py` writes for both
-  clients. `app`'s build script makes `icons::Icon` from `icons/manifest.json` and builds the SVGs
-  in; `icons::Assets` serves them and passes every other path to gpui-kit's own. `aspen_gpui`'s
-  `icons::tests` read the TypeScript sources and fail when the icons it imports or draws, the ones
-  it mirrors in right-to-left text (`Icon::mirrored_in_rtl`), or its Phosphor release differ from
-  the manifest.
+- **The icons.** Phosphor's (MIT), the ones the TypeScript client imports and the few only this one
+  draws (`OWN` in `icons.py`), in all six weights, from the phosphor-icons/core commit its installed
+  `@phosphor-icons/react` was built from (`client/gpui/icons`, fetched by `icons/icons.py`, which
+  refuses any SVG that is not what the package draws), and `HeadphonesSlash`, which
+  `scripts/headphones_slash.py` writes for both clients. `app`'s build script makes `icons::Icon`
+  from `icons/manifest.json` and builds the SVGs in; `icons::Assets` serves them and passes every
+  other path to gpui-kit's own. `aspen_gpui`'s `icons::tests` read the TypeScript sources and fail
+  when the icons it imports or draws, the ones it mirrors in right-to-left text
+  (`Icon::mirrored_in_rtl`), or its Phosphor release differ from the manifest.
 - **The emoji.** `core`'s build script reads the language list of the TypeScript client's
   `emojiData.ts` and, for each, the data file of its picker (`emoji-picker-react`'s
   `dist/data/emojis-<tag>.json`, which `pnpm install` lays out) that the list loads: every unicode
@@ -1178,7 +1178,15 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   it away (Touch). A change to a role shown apart, or a role shown apart given or taken, reads the
   sample again within `MEMBER_RESAMPLE_SPREAD`, as the TypeScript client does.
 - **Right to left**, every row and pane mirrors, through gpui-kit's `LayoutDirection` and its
-  logical spacing (`LogicalStyledExt`).
+  logical spacing (`LogicalStyledExt`). A line of text is laid out in the direction its first strong
+  letter reads in, which is right for what a person wrote. The app's own words follow the interface
+  instead, as they do under the page's `dir` in the TypeScript client: the catalogue gives a line
+  that begins with a letter of the other direction, such as an Arabic sentence that begins with
+  "Aspen", a mark that nothing draws (`read_in` in `core/src/i18n/mod.rs`), so it is right wherever
+  the words go, the system's notifications and menus among them. The mark stays out of what is kept
+  or compared: a string the app gives as a name (a pasted text's file, a new role, a device) is
+  given none (`GIVEN_AS_NAMES`), one put into another string or into a message's text leaves its own
+  behind (`inside`), and a letter typed in a list of tabs is looked for past it.
 - **The foot.** The user bar at the sidebar's foot is as tall as a channel's foot at rest (the
   typing line, and the form around an empty box of one line beside its buttons), so the rules over
   them meet in one line at every zoom, message text size and spacing, and system text size; both are

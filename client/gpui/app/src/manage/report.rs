@@ -67,7 +67,7 @@ pub fn aspect_list(aspects: &[ProfileAspect]) -> String {
     let named: Vec<String> = ProfileAspect::VARIANTS
         .iter()
         .filter(|aspect| aspects.contains(aspect))
-        .map(|&aspect| aspect_name(aspect))
+        .map(|&aspect| i18n::inside(aspect_name(aspect)))
         .collect();
     i18n::list_parts(named.len())
         .into_iter()

@@ -65,7 +65,7 @@ impl Section {
         match self {
             Section::Account => Icon::UserCircle,
             Section::Notifications => Icon::Bell,
-            Section::Accessibility => Icon::Eye,
+            Section::Accessibility => Icon::PersonArmsSpread,
             Section::Audio => Icon::Headphones,
             Section::Appearance => Icon::CircleHalf,
             Section::Messages => Icon::ChatCircle,

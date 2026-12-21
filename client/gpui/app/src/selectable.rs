@@ -186,11 +186,17 @@ pub(crate) mod tests {
     /// A headless app that lays text out as the client does, with its fonts and theme, and
     /// draws nothing.
     pub(crate) fn headless() -> HeadlessAppContext {
-        let mut cx = HeadlessAppContext::with_platform(
-            Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new("Noto Sans")),
-            Arc::new(crate::icons::Assets),
-            || Ok(None),
-        );
+        headless_with(Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new(
+            "Noto Sans",
+        )))
+    }
+
+    /// [`headless`], laying text out by `text_system`.
+    pub(crate) fn headless_with(text_system: Arc<dyn PlatformTextSystem>) -> HeadlessAppContext {
+        let mut cx =
+            HeadlessAppContext::with_platform(text_system, Arc::new(crate::icons::Assets), || {
+                Ok(None)
+            });
         cx.update(|cx| {
             gpui_kit::init(cx);
             crate::fonts::install(cx).unwrap();
@@ -313,6 +319,48 @@ pub(crate) mod tests {
 
     /// A drag from one line into the next selects the end of the first and the start of the
     /// second, in reading order, with the line break between them.
+    /// The space a line breaks at takes no room in a right-aligned line: the words meet the right
+    /// edge on every row, whichever way they read.
+    #[::core::prelude::v1::test]
+    fn a_wrapped_lines_rows_meet_the_edge_by_their_words() {
+        let latin = "Every row of this sentence ends where the box it is written in ends, and none \
+                     stops the width of a space short of it, however many rows it takes to say so.";
+        let hebrew = "כל שורה של המשפט הזה מתחילה בקצה של התיבה שבה היא כתובה, ואף אחת מהן אינה \
+                      מתחילה ברוחב של רווח ממנו, ולא משנה כמה שורות נדרשות כדי לומר זאת עד הסוף.";
+        let (mut cx, window, layouts) = window(vec![(latin, true), (hebrew, true)]);
+        let layouts = layouts.borrow().clone();
+        for (text, layout) in [latin, hebrew].into_iter().zip(layouts) {
+            let right = layout.bounds().right();
+            // The furthest right a word of each row reaches.
+            let mut rows: Vec<(Pixels, Pixels)> = Vec::new();
+            let mut from = 0;
+            for word in text.split(' ') {
+                let drawn = cx
+                    .update_window(window, |_, window, _| {
+                        layout.selection_bounds(from..from + word.len(), window)
+                    })
+                    .unwrap();
+                for word in drawn {
+                    match rows.last_mut() {
+                        Some((top, edge)) if *top == word.top() => {
+                            *edge = (*edge).max(word.right())
+                        }
+                        _ => rows.push((word.top(), word.right())),
+                    }
+                }
+                from += word.len() + 1;
+            }
+            assert!(rows.len() > 1, "{text:?} takes one row");
+            for (row, (_, edge)) in rows.into_iter().enumerate() {
+                assert!(
+                    (right - edge).abs() < px(1.5),
+                    "row {row} of {text:?} ends {:?} from the edge",
+                    right - edge
+                );
+            }
+        }
+    }
+
     #[::core::prelude::v1::test]
     fn a_drag_across_lines_selects_in_reading_order() {
         let (mut cx, window, layouts) = window(vec![("first line", false), ("second line", false)]);

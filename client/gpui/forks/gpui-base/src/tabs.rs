@@ -457,6 +457,14 @@ fn typed(event: &KeyDownEvent) -> Option<String> {
     one.is_alphanumeric().then(|| typed.to_lowercase())
 }
 
+/// Aspen fork: whether the first letter or figure of `name` is `typed`, in lowercase: what comes
+/// before it, such as a mark of the direction the name reads in, is no key someone would type.
+fn begins_with(name: &str, typed: &str) -> bool {
+    name.trim_start_matches(|character: char| !character.is_alphanumeric())
+        .to_lowercase()
+        .starts_with(typed)
+}
+
 fn handle_key_down(
     axis: Axis,
     tab_stop: bool,
@@ -519,7 +527,7 @@ fn handle_key_down(
                     entries[*ix]
                         .name
                         .as_ref()
-                        .is_some_and(|name| name.to_lowercase().starts_with(&typed))
+                        .is_some_and(|name| begins_with(name, &typed))
                 };
                 let (before, after): (Vec<usize>, Vec<usize>) =
                     enabled.iter().partition(|&&ix| ix <= current);
@@ -1068,7 +1076,8 @@ mod tests {
             focus: Vec<FocusHandle>,
         }
 
-        const NAMES: [&str; 4] = ["Account", "accessibility", "Messages", "Privacy"];
+        // One led by a mark of the direction it reads in, which its letter is found past.
+        const NAMES: [&str; 4] = ["Account", "accessibility", "\u{200F}Messages", "Privacy"];
 
         impl Render for Sections {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
