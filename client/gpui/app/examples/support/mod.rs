@@ -21,6 +21,7 @@ use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use serde_json::json;
 use std::io::Cursor;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// Every account the examples register signs in with this.
 pub const PASSWORD: &str = "correct horse battery staple";
@@ -264,6 +265,26 @@ pub fn custom_emoji(
     )))
     .expect("adding the emoji")
     .id
+}
+
+/// Waits until the server has made the previews of `attachments`.
+pub fn wait_for_previews(me: &Client, attachments: &[AttachmentId]) {
+    let started = Instant::now();
+    for attachment in attachments {
+        loop {
+            let record =
+                block_on(me.call(operations::get_attachment(attachment))).expect("reading it");
+            if record.preview.is_some() {
+                break;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(90),
+                "no preview of {} was made",
+                record.file_name
+            );
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
 }
 
 /// Uploads `bytes` as a file named `name` of type `mime_type`, with `more` of the upload's

@@ -2314,6 +2314,18 @@ fn the_links_of_a_message_gone_are_missing_and_a_failure_is_asked_again() {
         hold_linking(&h);
         h.sync.ensure_links(message_id());
         h.run();
+        // The message is held, as its event brought it, so a read finding none is made again
+        // for as long as its commit may take.
+        let reads = if status == 404 {
+            let mut wait = reads::UNCOMMITTED_READ_BASE;
+            for _ in 1..reads::UNCOMMITTED_READ_ATTEMPTS {
+                h.pass(wait.as_millis().try_into().unwrap(), wait);
+                wait = (wait * 2).min(reads::UNCOMMITTED_READ_CAP);
+            }
+            reads::UNCOMMITTED_READ_ATTEMPTS as usize
+        } else {
+            1
+        };
         for n in 0..LINKED.len() {
             assert_eq!(
                 h.sync.store().missing(Missing::Link(linked_id(n))),
@@ -2325,7 +2337,7 @@ fn the_links_of_a_message_gone_are_missing_and_a_failure_is_asked_again() {
         h.run();
         assert_eq!(
             h.asked(&message_path()),
-            if missing { 1 } else { 2 },
+            if missing { reads } else { 2 },
             "{code}"
         );
     }

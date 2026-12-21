@@ -1,5 +1,6 @@
-//! Drives DMs, threads, reactions, and blocking headlessly against a running deployment,
-//! checking what the deployment holds after each change and saving a PNG of each state:
+//! Drives DMs, pictures in them, threads, reactions, and blocking headlessly against a running
+//! deployment, checking what the deployment holds after each change and saving a PNG of each
+//! state:
 //! `cargo run -p aspen_gpui --example dms -- http://127.0.0.1:19100 <directory>`.
 //! Registers four accounts who share a community, and a dozen more who start enough group DMs
 //! with one of them to fill more than a page, so the deployment must allow registration without
@@ -23,13 +24,16 @@ use aspen_client_core::net::Client;
 use aspen_client_core::sync::DM_PAGE;
 use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
-use aspen_wire::message_enum::Channel;
+use aspen_wire::message_enum::{Channel, Message};
 use aspen_wire::{ChannelId, CommunityId, MessageId, UserId};
 use futures::executor::block_on;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
+use image::ImageFormat;
 use serde_json::json;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use support::drive::{
@@ -149,7 +153,7 @@ fn main() {
         .unwrap();
 
     let people = [&me, &pal, &third, &fourth];
-    direct_messages(&mut cx, window, &me, &pal, &directory);
+    direct_messages(&mut cx, window, &io, &me, &pal, &directory);
     group_messages(&mut cx, window, &people, &directory);
     reactions(&mut cx, window, &me, &pal, seeded.newest, &directory);
     threads(
@@ -160,7 +164,7 @@ fn main() {
         seeded.newest,
         &directory,
     );
-    thread_first_read(&mut cx, window, &pal, seeded.channel, &directory);
+    thread_announced(&mut cx, window, &pal, seeded.channel, &directory);
     blocking(&mut cx, window, &me, &pal, &directory);
     older_dms_on_sight(&mut cx, &io, &origin, &community, &invite.code, &directory);
 }
@@ -295,10 +299,11 @@ fn pick_people(
 }
 
 /// Starting a DM from the DMs' "New message", sending in it, and the other person's answer
-/// arriving.
+/// and picture arriving.
 fn direct_messages(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
+    io: &Io,
     me: &Person,
     pal: &Person,
     directory: &Path,
@@ -354,6 +359,37 @@ fn direct_messages(
     )))
     .expect("answering");
     assert!(matches!(answer, CreateMessageAnswer::Status201(_)));
+    // The other person's picture is drawn as its message is announced, which may be before the
+    // deployment has committed the message and so let the reader read the file.
+    let view = support::upload(
+        &pal.client,
+        io,
+        support::picture(800, 500, ImageFormat::Png, [60, 140, 200]),
+        "view.png",
+        "image/png",
+        json!({ "width": 800, "height": 500, "description": "A view across the bay" }),
+    );
+    support::wait_for_previews(&pal.client, &[view]);
+    // Sent beside the app rather than blocking it, which would hold the app's events back until
+    // the deployment answered, after the commit.
+    let sent = Rc::new(RefCell::new(None));
+    let sending = (pal.client.clone(), sent.clone());
+    let send = operations::create_message(
+        &dm,
+        &request(json!({ "content": "", "attachments": [view] })),
+    );
+    cx.update(|cx| {
+        cx.foreground_executor()
+            .spawn(async move {
+                let answer = sending.0.call(send).await;
+                *sending.1.borrow_mut() = Some(answer);
+            })
+            .detach()
+    });
+    settle(cx, window, |window| shows(window, "A view across the bay"));
+    settle(cx, window, |_| sent.borrow().is_some());
+    let sent = sent.take().unwrap().expect("sending a picture");
+    assert!(matches!(sent, CreateMessageAnswer::Status201(_)));
     linger(cx, window, Duration::from_secs(1));
     // The row is the DM's, the one open, which shows the other person's card rather than
     // going where the reader is.
@@ -677,7 +713,7 @@ fn threads(
     })
     .thread
     .unwrap();
-    until_held(
+    let first = until_held(
         cx,
         window,
         "the first reply",
@@ -687,10 +723,13 @@ fn threads(
                 .first()
                 .is_some_and(|m| m.content == "The first reply")
         },
-    );
-    // The panel shows the thread now, and the starter its summary.
+    )[0]
+    .id;
+    // The panel shows the thread now, its reply drawn, and the starter its summary. It opens the
+    // thread as the thread is announced, which may be before the deployment has committed it.
     settle(cx, window, |window| {
         shows(window, &tr::threads::unfollow())
+            && history_drawn(window, first)
             && window.find_all_by_role(Role::Link).iter().any(|link| {
                 link.label()
                     .is_some_and(|label| label.starts_with(&tr::threads::replies(1)))
@@ -761,17 +800,23 @@ fn threads(
     save(cx, window, directory, "thread-closed");
 }
 
-/// A thread another started, opened from its starter's summary: until its replies are first
-/// read, a skeleton stands in for them (`HistorySkeleton`), and then the reply shows.
-fn thread_first_read(
-    cx: &mut HeadlessAppContext,
-    window: AnyWindowHandle,
-    pal: &Person,
-    general: ChannelId,
-    directory: &Path,
-) {
+/// Whether `message`'s row is drawn, with no skeleton standing in for any history.
+fn history_drawn(window: &Window, message: MessageId) -> bool {
+    let row = ElementId::Name(format!("message-{message}").into());
+    window
+        .elements()
+        .iter()
+        .any(|element| element.path().last() == Some(&row))
+        && !window
+            .find_all_by_role(Role::Status)
+            .iter()
+            .any(|status| within(status, "history-loading"))
+}
+
+/// A thread `pal` starts in `channel` with one reply, returning the reply.
+fn start_thread(pal: &Person, channel: ChannelId) -> Message {
     let starter = block_on(pal.client.call(operations::create_message(
-        &general,
+        &channel,
         &request(json!({ "content": "Start a thread here" })),
     )))
     .expect("posting the starter");
@@ -786,6 +831,17 @@ fn thread_first_read(
     let ReplyInThreadAnswer::Status201(reply) = reply else {
         panic!("the reply was held");
     };
+    reply
+}
+
+/// Presses the summary of `reply`'s thread once it counts the reply, and draws the next frame
+/// before the executor runs again to take in any answer, returning whether a skeleton stands in
+/// for the thread's replies (`HistorySkeleton`) and whether the reply is drawn.
+fn open_thread(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    reply: &Message,
+) -> (bool, bool) {
     let summary = format!("thread-summary-{}", reply.channel_id.0);
     let replied = tr::threads::replies(1);
     let link = |window: &Window| {
@@ -799,8 +855,6 @@ fn thread_first_read(
             })
     };
     settle(cx, window, |window| link(window).is_some());
-    // The press opens the panel as its effects are flushed, and the next frame draws it before
-    // the executor runs again to take in any answer.
     cx.update_window(window, |_, window, cx| {
         let link = link(window).unwrap();
         click(window, &link, cx);
@@ -815,23 +869,29 @@ fn thread_first_read(
             .any(|status| {
                 within(&status, "history-loading") && status.label() == Some(tr::loading().as_str())
             });
-        assert!(reading, "a skeleton stands in for the thread's replies");
+        (reading, history_drawn(window, reply.id))
     })
-    .unwrap();
-    save(cx, window, directory, "thread-first-read");
-    let reply_row = ElementId::Name(format!("message-{}", reply.id).into());
-    settle(cx, window, |window| {
-        let drawn = window
-            .elements()
-            .iter()
-            .any(|element| element.path().last() == Some(&reply_row));
-        drawn
-            && !window
-                .find_all_by_role(Role::Status)
-                .iter()
-                .any(|status| within(status, "history-loading"))
-    });
-    save(cx, window, directory, "thread-read");
+    .unwrap()
+}
+
+/// A thread another starts while the reader watches, opened from its starter's summary. The
+/// store holds its replies from its announcement on (`RecordStore::hold_unreplied_thread`), so it
+/// opens with its reply drawn and no skeleton standing in, read from nothing.
+fn thread_announced(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    pal: &Person,
+    general: ChannelId,
+    directory: &Path,
+) {
+    open_general(cx, window);
+    let reply = start_thread(pal, general);
+    let (reading, drawn) = open_thread(cx, window, &reply);
+    assert!(
+        !reading && drawn,
+        "a thread announced while watched opens with its reply"
+    );
+    save(cx, window, directory, "thread-held");
     click_label(cx, window, &tr::threads::close());
     settle(cx, window, |window| !shows_box(window, BoxOf::Thread));
 }
