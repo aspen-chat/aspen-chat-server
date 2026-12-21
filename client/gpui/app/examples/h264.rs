@@ -150,6 +150,8 @@ mod linux {
         click_label(&mut cx, window, &tr::openh264::accept());
         shows(&mut cx, window, &tr::openh264::refused(503));
         assert!(!kept.exists(), "a refused download was kept");
+        // Why it failed takes room of its own, which puts the button below the fold.
+        reveal_in_settings(&mut cx, window, Section::Audio, &tr::openh264::try_again());
         save(&mut cx, window, directory, "settings-failed");
         click_label(&mut cx, window, &tr::openh264::try_again());
         shows(&mut cx, window, &tr::openh264::remove());
