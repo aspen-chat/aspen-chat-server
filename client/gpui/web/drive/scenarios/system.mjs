@@ -223,16 +223,15 @@ async function pointer(signed_in) {
   const viewport = { width: 900, height: 420 };
   const mouse = await signed_in("/", { viewport });
   await mouse.find("Settings", "Button");
+  await mouse.find("Message", "MultilineTextInput");
   await mouse.find(LATEST);
   await mouse.shot("short-under-a-mouse");
   const finger = await signed_in("/", { viewport, hasTouch: true, isMobile: true });
-  await finger.find(/./, "Button");
+  // The communities' own buttons are there while everything is still being read.
+  await finger.find("Settings", "Button");
   await finger.shot("short-under-a-finger");
-  const tree = await finger.tree();
-  const panes = [tree.all("Settings", "Button"), tree.all(LATEST)].filter(
-    (seen) => seen.length > 0,
-  );
-  assert.equal(panes.length, 1, "a finger's short window showed both panes");
+  const conversation = (await finger.tree()).all("Message", "MultilineTextInput");
+  assert.equal(conversation.length, 0, "a finger's short window showed both panes");
 }
 
 /** What Chrome and Safari on a Mac send of a trackpad's travel and of a mouse wheel's turning, in
