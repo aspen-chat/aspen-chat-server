@@ -157,7 +157,9 @@ where
                             builder(menu, window, cx)
                         });
                         menu.update(cx, |menu, cx| {
-                            menu.set_trigger_focus(Some(trigger_focus.clone()), cx)
+                            menu.set_trigger_focus(Some(trigger_focus.clone()), cx);
+                            // Aspen fork: for the item chosen to be run with focus there.
+                            menu.set_previous_focus(popover.previous_focus(), cx);
                         });
                         menu_state.update(cx, |state, _| {
                             state.menu = Some(menu.clone());

@@ -134,10 +134,14 @@ impl<E: Styled> InLargeDialog for E {}
 mod tests {
     use super::{Enter, InLargeDialog as _, LargeDialog as _, open};
     use crate::layout::testing::TouchOnly;
+    use gpui_kit::component::button::Button;
+    use gpui_kit::component::menu::{
+        ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem,
+    };
     use gpui_kit::component::{Root, WindowExt as _, v_flex};
     use gpui_kit::test::{TestSupportExt as _, TestWindowExt as _};
     use gpui_kit::{
-        AppContext as _, Bounds, Context, Empty, InteractiveElement as _, IntoElement,
+        AppContext as _, Bounds, Context, Empty, FocusHandle, InteractiveElement as _, IntoElement,
         ParentElement as _, Pixels, Point, Render, Size, StatefulInteractiveElement as _,
         Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
     };
@@ -236,6 +240,81 @@ mod tests {
             }
             cx.update(|window, cx| window.close_dialog(cx));
             cx.run_until_parked();
+        }
+    }
+
+    /// A button with a menu, whose one item opens a dialog, and a context menu with the same.
+    struct Menus(FocusHandle);
+
+    impl Render for Menus {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let asks = |menu: PopupMenu| {
+                menu.item(PopupMenuItem::new("Ask").on_click(|_, window, cx| {
+                    open(window, cx, Enter::Nothing, |dialog, _, _| {
+                        dialog.title("A question")
+                    });
+                }))
+            };
+            v_flex()
+                .child(
+                    Button::new("more")
+                        .label("More")
+                        .dropdown_menu(move |menu, _, _| asks(menu)),
+                )
+                .child(
+                    div()
+                        .id("row")
+                        .track_focus(&self.0)
+                        .size_4()
+                        .context_menu(move |menu, _, _| asks(menu)),
+                )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_dialog_opened_from_a_menu_gives_focus_back_to_what_had_it_before_the_menu(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let row = cx.update(|cx| cx.focus_handle());
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let menus = cx.new(|_| Menus(row.clone()));
+            Root::new(menus, window, cx)
+        });
+        let settle = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            for _ in 0..2 {
+                cx.update(|window, cx| window.render_frame(cx));
+            }
+        };
+        let press = |cx: &mut VisualTestContext, key: &str| {
+            cx.update(|window, cx| {
+                window.key_down(key, false, cx);
+                window.key_up(key, cx);
+            });
+            settle(cx);
+        };
+        let asked = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.has_active_dialog(cx))
+        };
+        settle(cx);
+        press(cx, "tab");
+        let button = cx.update(|window, cx| window.focused(cx).expect("the button is a stop"));
+        for (focus, key) in [(&button, "enter"), (&row, "shift-f10")] {
+            cx.update(|window, cx| focus.focus(window, cx));
+            settle(cx);
+            press(cx, key);
+            press(cx, "enter");
+            assert!(asked(cx), "the item of the menu {key} opens asks");
+            press(cx, "escape");
+            assert!(!asked(cx));
+            assert!(
+                cx.update(|window, _| focus.is_focused(window)),
+                "focus is back where {key} was pressed"
+            );
         }
     }
 }

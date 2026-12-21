@@ -2137,6 +2137,9 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   adding a channel or category, naming one, the profile card's nickname, community settings); and
   one that is not a form ignores it (`Enter::Nothing`), its buttons the only way out.
   `--example integration` presses Enter in one of each.
+- **A dialog gives focus back as it closes** to what had it as the dialog opened, and one opened
+  from a menu to what had it before the menu, since a screen reader's user left on nothing would
+  start again from the window's top. `dialogs.rs`'s tests hold both.
 - **The caller's profile** (`app::edit_profile`): the picture, display name, pronouns, status with
   its emoji, and bio, each cut to the deployment's `Limits`, saved as one merge patch
   (`core::profile::ProfileForm`). A picture chosen, or dropped on its field, opens a crop to a

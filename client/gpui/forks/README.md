@@ -1223,6 +1223,10 @@ The client's `a11y` driver checks that what leaves and comes back is live to lib
     control inside claimed (gpui-base's `claim_context_menu`, above), so the input's own menu opens
     inside a trigger; over text selected within the trigger it opens a menu that copies it (a
     `NativeMenu` with Copy). 1.0.0 opens the trigger's menu over all three.
+  - Choosing an item of a menu gives focus back to what had it before the menu, and then runs the
+    item (`PopupMenu::give_focus_back`), so a dialog the item opens gives focus back there as it
+    closes. In 1.0.0 the dialog remembers the menu, which is gone by then, and focus is left on
+    nothing.
   - A menu item marked `keeps_menu_open` leaves the menu open when chosen, so a list of toggles (a
     member's roles) can be worked through; `PopupMenu::refresh` rebuilds an open menu keeping its
     highlight, so its ticks follow what changed. A submenu may show a detail beside its label
