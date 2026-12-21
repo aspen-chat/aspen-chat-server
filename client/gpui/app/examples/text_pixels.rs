@@ -610,7 +610,7 @@ impl Render for Picture {
         let (text, drawn) = (self.text.clone(), self.drawn.clone());
         div()
             .size_full()
-            .bg(self.paper.unwrap_or(tokens.surface.into()))
+            .bg(self.paper.unwrap_or(tokens.surface))
             .p(px(PADDING))
             .font(case_font(self.chosen))
             .text_size(px(FONT_SIZE))
@@ -977,7 +977,7 @@ fn coverage(
     let (plain, _) = picture(None, None);
     let (alone, _) = picture(None, Some((selected, lone)));
     let (paper, lone) = (channels(paper), channels(lone));
-    let text = cx.update(|cx| channels(cx.tokens().ink.into()));
+    let text = cx.update(|cx| channels(cx.tokens().ink));
     let colour = |image: &RgbaImage, x: u32, y: u32| -> [f32; 3] {
         let pixel = image.get_pixel(x, y);
         std::array::from_fn(|i| f32::from(pixel[i]) / 255.)
@@ -1095,7 +1095,7 @@ fn compare(directory: &Path) -> bool {
             (".typescript", None),
         ];
         let pairs = if chosen { &pairs[..2] } else { &pairs[..] };
-        for (variant, selected) in pairs.iter().cloned() {
+        for (variant, selected) in pairs {
             let name = format!("{}{variant}", case.id);
             let chromium_path = directory.join(format!("{name}.chromium.png"));
             let chromium = image::open(&chromium_path)
