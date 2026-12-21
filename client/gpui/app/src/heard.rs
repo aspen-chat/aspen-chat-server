@@ -148,6 +148,20 @@ impl Teller<'_> {
         }
     }
 
+    /// `message` as it is said outside its own conversation: of one by someone the reader blocked,
+    /// only who wrote it, that it is blocked, and when it was sent.
+    pub fn quoted(&self, message: &Message) -> Heard {
+        if !self.store.silenced(message.author) {
+            return self.heard(message);
+        }
+        Heard {
+            author: Some(self.author(message)),
+            content: vec![tr::blocking::blocked_messages(1)],
+            sent: (self.time)(message.timestamp.timestamp_millis()),
+            ..Heard::default()
+        }
+    }
+
     /// Who wrote `message`, with what their header shows beside their name.
     fn author(&self, message: &Message) -> String {
         let name = author_of(message, self.community, self.store);
@@ -172,11 +186,9 @@ impl Teller<'_> {
     /// Whom a reply answers; `None` while the message it answers is on its way.
     fn reply(&self, original: MessageId) -> Option<String> {
         match Original::of(original, self.store) {
-            Original::Shown(original) => Some(tr::replies::replying_to_name(author_of(
-                original,
-                self.community,
-                self.store,
-            ))),
+            Original::Shown(original) | Original::Blocked(original) => Some(
+                tr::replies::replying_to_name(author_of(original, self.community, self.store)),
+            ),
             Original::Deleted => Some(tr::replies::deleted()),
             Original::Unavailable => Some(tr::replies::unavailable()),
             Original::Loading => None,
@@ -243,7 +255,8 @@ impl Teller<'_> {
     fn poll(&self, poll: PollId) -> Option<String> {
         let poll = self.store.poll(poll)?;
         let answers = poll.options.len() + poll.write_ins.len();
-        let options = (0..answers as u32).filter_map(|index| choice_name(poll, index));
+        let options = (0..answers as u32)
+            .filter_map(|index| choice_name(poll, index, |writer| self.store.silenced(writer)));
         Some(joined(
             std::iter::once(tr::poll::label(&poll.question)).chain(options),
         ))
@@ -316,7 +329,9 @@ impl Teller<'_> {
         said.extend(unavailable.iter().map(|_| tr::attachment_unavailable()));
     }
 
-    /// A message `linked` to beneath another, by its author and text.
+    /// A message `linked` to beneath another: its author, text, and files, as its frame shows them,
+    /// its spoilered files always covered; or that it is blocked where the reader blocked its
+    /// author.
     fn linked(&self, linked: MessageId) -> Option<String> {
         use aspen_client_api::LinkedState;
         let link = self.store.linked_message(linked)?;
@@ -324,11 +339,24 @@ impl Teller<'_> {
             (LinkedState::Available, Some(found)) => {
                 let teller = Teller {
                     community: link.community,
+                    revealed_files: None,
                     ..*self
                 };
+                let media =
+                    crate::attachments::contents(found, self.store, Some(self.sync), self.loopback);
+                let mut said = Vec::new();
+                if self.store.silenced(found.author) {
+                    said.push(tr::blocking::blocked_messages(1));
+                } else {
+                    if !media.picture_only {
+                        said.push(teller.text(found));
+                    }
+                    teller.files(&media.sorted, &mut said);
+                }
+                said.retain(|part| !part.is_empty());
                 Some(tr::heard::quoting(
                     author_of(found, link.community, self.store),
-                    teller.text(found),
+                    joined(said),
                 ))
             }
             (LinkedState::Deleted, _) | (LinkedState::Available, None) => {

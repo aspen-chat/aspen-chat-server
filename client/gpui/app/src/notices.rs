@@ -120,7 +120,7 @@ pub fn words(
         MessageKind::PollClosed => {
             let poll = message.poll?;
             Some(match store.poll(poll) {
-                Some(poll) => closed_words(poll),
+                Some(poll) => closed_words(poll, store),
                 None if store.missing(Missing::Poll(poll)) => tr::poll::unavailable(),
                 None => tr::notifications::poll_closed(),
             })
@@ -135,11 +135,11 @@ pub fn words(
 }
 
 /// What a closed poll's announcement says: the poll's question, and how it came out.
-fn closed_words(poll: &Poll) -> String {
+fn closed_words(poll: &Poll, store: &RecordStore) -> String {
     format!(
         "{} {}",
         tr::poll::closed_notice(&poll.question),
-        outcome_text(poll)
+        outcome_text(poll, |writer| store.silenced(writer))
     )
 }
 
@@ -211,7 +211,7 @@ fn poll_closed(poll: PollId, sync: &Sync, on_jump: &OnJump, cx: &App) -> AnyElem
             .child(waiting::skeleton().h(px(14.)).w(relative(0.6)).mt_0p5())
             .into_any_element();
     };
-    let said = closed_words(held);
+    let said = closed_words(held, &store);
     let (target, on_jump) = (held.message_id, on_jump.clone());
     let link = div()
         .id("show-poll")

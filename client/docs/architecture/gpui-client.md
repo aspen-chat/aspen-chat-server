@@ -655,7 +655,21 @@ and holds the view by the row at its top and an offset into it. It does what the
   button over its words (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a click reveals,
   and its words are not read out until then. The list is a scroll view with a scroll bar; Page Up
   and Page Down, and assistive technology's scrolling, move it a screen at a time.
-- **Runs of messages by people the reader blocked here** (`core::blocked_runs`, which
+- **A blocked person's words are hidden everywhere.** `RecordStore::silenced` says whose: anyone the
+  reader blocked, on this deployment or another the account uses. Their messages are runs, as below,
+  and wherever else one would be shown it is "1 blocked message" with its author and time kept, and
+  no words, files, or cards: under a message linking to it (`conversation::linked`), in the line
+  over a reply to it (`replies::Original::Blocked`), in the pins, saved messages, and activity feed,
+  whose menu then offers no copying of its text (`listed`), and among a search's results
+  (`heard::Teller::quoted`). An answer they wrote in on a poll is "Blocked answer" on its card and
+  in its result, still counted and voted for (`core::polls::choices`); a poll that keeps its voters
+  secret does not say who wrote one, so it shows. The rows' names say the same, none of their
+  messages is read out arriving or notified of, and a channel open as a block is made or lifted
+  follows it. What is meant to be read whoever wrote it still is: a run or a thread's starter the
+  reader opens, and a report's messages before a moderator. The TypeScript client shows their words
+  in linked messages, replies, search results, and polls, and collapses only the messages of people
+  blocked on the deployment shown.
+- **Runs of messages by people the reader blocked** (`core::blocked_runs`, which
   `spec/blocked_run_vectors.json` holds to the TypeScript client's `windowParts`) are one row each,
   as `BlockedRun` draws them: closed, the row of the run's newest message says how many with Show
   beside it, and the rest are drawn as nothing, so the list keeps one item per message; open, a line

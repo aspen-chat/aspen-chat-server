@@ -181,7 +181,7 @@ impl Hearing {
                     .for_each(|(_, held)| held.stale = true),
                 Topic::Channel(thread) => stale_thread(told, *thread),
                 // Name a message's author, its text, or what it carries, or say whether the
-                // reader saved it or its channel pinned it.
+                // reader saved it, its channel pinned it, or the reader blocked whom it quotes.
                 Topic::User(_)
                 | Topic::Me
                 | Topic::Community(_)
@@ -192,6 +192,7 @@ impl Hearing {
                 | Topic::Attachment(_)
                 | Topic::Pins(_)
                 | Topic::Saved
+                | Topic::Silenced
                 | Topic::Plugins => {
                     told.values_mut().for_each(|held| held.stale = true);
                 }

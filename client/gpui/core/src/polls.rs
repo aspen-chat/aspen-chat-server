@@ -6,7 +6,7 @@
 use crate::i18n::tr;
 use aspen_wire::UserId;
 use aspen_wire::message_enum::Poll;
-use aspen_wire::poll::PollOption;
+use aspen_wire::poll::{PollOption, PollWriteIn};
 use std::time::Duration;
 
 /// One answer a poll offers, at the index votes name it by.
@@ -40,9 +40,21 @@ fn name_of(label: &str, emoji: Option<&str>) -> String {
     }
 }
 
-/// Every answer a poll offers: its creator's options, then the standing write-ins. Write-ins
-/// number on from the options, and a removed one keeps its index, so the indexes can skip.
-pub fn choices(poll: &Poll) -> Vec<Choice> {
+/// What the write-in `written` is called: what was written, or, by someone `silenced`
+/// (`RecordStore::silenced`), that it is a blocked person's. A poll that does not say who wrote
+/// it in, as an anonymous one does not, shows it whoever wrote it.
+fn write_in_label(written: &PollWriteIn, silenced: impl Fn(UserId) -> bool) -> String {
+    if written.written_by.is_some_and(silenced) {
+        tr::blocking::blocked_answer()
+    } else {
+        written.label.clone()
+    }
+}
+
+/// Every answer a poll offers: its creator's options, then the standing write-ins, those by
+/// someone `silenced` without what they wrote. Write-ins number on from the options, and a
+/// removed one keeps its index, so the indexes can skip.
+pub fn choices(poll: &Poll, silenced: impl Fn(UserId) -> bool) -> Vec<Choice> {
     let listed = poll.options.iter().enumerate().map(|(at, option)| Choice {
         index: index_of(at),
         label: option.label.clone(),
@@ -57,7 +69,7 @@ pub fn choices(poll: &Poll) -> Vec<Choice> {
         .filter_map(|(at, written)| {
             written.as_ref().map(|written| Choice {
                 index: index_of(poll.options.len() + at),
-                label: written.label.clone(),
+                label: write_in_label(written, &silenced),
                 emoji: None,
                 write_in: true,
                 written_by: written.written_by,
@@ -73,8 +85,9 @@ fn index_of(at: usize) -> u32 {
 }
 
 /// The answer at `index`, an option or a standing write-in, as prose; `None` for a removed
-/// write-in or an index past the end (`choiceAt`).
-pub fn choice_name(poll: &Poll, index: u32) -> Option<String> {
+/// write-in or an index past the end (`choiceAt`). A write-in by someone `silenced` is named as
+/// [`choices`] labels it.
+pub fn choice_name(poll: &Poll, index: u32, silenced: impl Fn(UserId) -> bool) -> Option<String> {
     let index = usize::try_from(index).ok()?;
     match poll.options.get(index) {
         Some(option) => Some(option_name(option)),
@@ -82,7 +95,7 @@ pub fn choice_name(poll: &Poll, index: u32) -> Option<String> {
             .write_ins
             .get(index - poll.options.len())?
             .as_ref()
-            .map(|written| written.label.clone()),
+            .map(|written| write_in_label(written, silenced)),
     }
 }
 
@@ -120,9 +133,10 @@ pub fn outcome(poll: &Poll) -> Outcome {
     }
 }
 
-/// The announcement of a closed poll's result, from its final tally, in the shown language.
-pub fn outcome_text(poll: &Poll) -> String {
-    let named = |index: u32| choice_name(poll, index).unwrap_or_default();
+/// The announcement of a closed poll's result, from its final tally, in the shown language,
+/// a write-in by someone `silenced` named as [`choices`] labels it.
+pub fn outcome_text(poll: &Poll, silenced: impl Fn(UserId) -> bool) -> String {
+    let named = |index: u32| choice_name(poll, index, &silenced).unwrap_or_default();
     match outcome(poll) {
         Outcome::NoVotes => tr::poll::no_votes(),
         Outcome::Winner { option, count } => tr::poll::winner(named(option), count),
@@ -223,6 +237,11 @@ mod tests {
         serde_json::from_value(json!(format!("00000000-0000-7000-8000-0000000000{n:02}"))).unwrap()
     }
 
+    /// Nobody is blocked.
+    fn nobody(_: UserId) -> bool {
+        false
+    }
+
     fn poll(counts: &[u32]) -> Poll {
         serde_json::from_value(json!({
             "id": "00000000-0000-7000-8000-000000000001",
@@ -258,7 +277,7 @@ mod tests {
                 written_by: None,
             }),
         ];
-        let listed: Vec<(u32, String, bool, Option<UserId>)> = choices(&tacos)
+        let listed: Vec<(u32, String, bool, Option<UserId>)> = choices(&tacos, nobody)
             .into_iter()
             .map(|c| (c.index, c.label, c.write_in, c.written_by))
             .collect();
@@ -271,9 +290,17 @@ mod tests {
                 (4, "Curry".into(), true, None),
             ]
         );
-        assert_eq!(choice_name(&tacos, 3), None);
-        assert_eq!(choice_name(&tacos, 5), None);
-        assert_eq!(outcome_text(&tacos), tr::poll::winner("Tacos", 3));
+        assert_eq!(choice_name(&tacos, 3, nobody), None);
+        assert_eq!(choice_name(&tacos, 5, nobody), None);
+        assert_eq!(outcome_text(&tacos, nobody), tr::poll::winner("Tacos", 3));
+
+        // By someone blocked, it is named so everywhere, and still counted.
+        let writer = |id: UserId| id == user(9);
+        let blocked = tr::blocking::blocked_answer();
+        assert_eq!(choices(&tacos, writer)[2].label, blocked);
+        assert_eq!(choice_name(&tacos, 2, writer), Some(blocked.clone()));
+        assert_eq!(choice_name(&tacos, 4, writer), Some("Curry".into()));
+        assert_eq!(outcome_text(&tacos, writer), tr::poll::winner(blocked, 3));
     }
 
     #[test]
@@ -294,8 +321,11 @@ mod tests {
                 count: 2
             }
         );
-        assert_eq!(outcome_text(&poll(&[0, 0])), tr::poll::no_votes());
-        assert_eq!(outcome_text(&poll(&[2, 2, 1])), tr::poll::tie("o0, o1", 2));
+        assert_eq!(outcome_text(&poll(&[0, 0]), nobody), tr::poll::no_votes());
+        assert_eq!(
+            outcome_text(&poll(&[2, 2, 1]), nobody),
+            tr::poll::tie("o0, o1", 2)
+        );
     }
 
     #[test]

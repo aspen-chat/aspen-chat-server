@@ -95,10 +95,15 @@ fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
 }
 
 fn post(author: &Person, channel: ChannelId, content: &str) -> MessageId {
-    match block_on(author.client.call(operations::create_message(
-        &channel,
-        &request(json!({ "content": content })),
-    )))
+    send(author, channel, json!({ "content": content }))
+}
+
+fn send(author: &Person, channel: ChannelId, message: serde_json::Value) -> MessageId {
+    match block_on(
+        author
+            .client
+            .call(operations::create_message(&channel, &request(message))),
+    )
     .expect("posting")
     {
         CreateMessageAnswer::Status201(message) => message.id,
@@ -160,6 +165,20 @@ fn in_row(window: &Window, message: MessageId, label: &str) -> Option<ElementSna
         .find_all_by_label(label)
         .into_iter()
         .find(|element| element.path().contains(&row))
+}
+
+/// What the line over `message`, a reply, is named.
+fn reply_line(window: &Window, message: MessageId) -> Option<String> {
+    let row = row_id(message);
+    window
+        .elements()
+        .into_iter()
+        .find(|element| {
+            element.path().contains(&row)
+                && element.path().last() == Some(&ElementId::Name("reply-original".into()))
+        })?
+        .label()
+        .map(str::to_owned)
 }
 
 /// The Show or Hide button of the run starting at `start`: inside the row of a closed run, and
@@ -396,9 +415,31 @@ fn blocked_runs(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cas
             .into_iter()
             .find(|element| element.path().contains(&row))
     };
-    settle(cx, window, "the link's chip", |window| {
+    // What it finds, and what a reply to one of them answers, say it is blocked and none of it.
+    let answer = send(
+        third,
+        channel,
+        json!({ "content": "An answer to them", "replyTo": p1 }),
+    );
+    let quoted = tr::heard::quoting(&pal.name, &one);
+    settle(cx, window, "the link's chip, and the reply", |window| {
         chip(window).is_some()
+            && row_of(window, link)
+                .and_then(|row| row.label().map(|name| name.contains(&quoted)))
+                .unwrap_or_default()
+            && reply_line(window, answer).is_some_and(|line| line.contains(&one))
     });
+    cx.update_window(window, |_, window, _| {
+        let telling: Vec<String> = window
+            .elements()
+            .iter()
+            .filter_map(|element| element.label().map(str::to_owned))
+            .filter(|label| label.contains("The first blocked message"))
+            .collect();
+        assert_eq!(telling, Vec::<String>::new(), "their words are nowhere");
+    })
+    .unwrap();
+    shot(cx, window, "quoted-while-blocked");
     cx.update_window(window, |_, window, cx| {
         let chip = chip(window).unwrap();
         click(window, &chip, cx);

@@ -518,8 +518,8 @@ impl Render for PollCard {
             write_ins: store.my_write_ins(self.poll).iter().copied().collect(),
             removals: false,
         };
+        let choices = polls::choices(&poll, |writer| store.silenced(writer));
         drop(store);
-        let choices = polls::choices(&poll);
         reader.removals = choices
             .iter()
             .any(|choice| reader.may_remove(&poll, choice));

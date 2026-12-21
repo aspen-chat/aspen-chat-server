@@ -603,9 +603,11 @@ impl Conversation {
         self.hearing.changed(topics);
         let mut regroup = false;
         let mut foot = false;
-        // A block made or lifted collapses or opens its person's messages.
-        if topics.contains(&Topic::Blocks) {
+        // A block made or lifted, here or on another deployment, collapses or opens its person's
+        // messages, and hides or shows what other rows quote of them.
+        if topics.contains(&Topic::Silenced) {
             self.reshape();
+            self.remeasure_quoting();
             regroup = true;
         }
         for topic in topics {
@@ -896,15 +898,16 @@ impl Conversation {
     }
 
     /// Finds the runs of messages by people the reader blocked afresh, opening the one a link
-    /// led into, and lays out again the rows whose shape that changed. Blocks made here alone
-    /// collapse messages (`useBlockedUsers`); one made elsewhere silences its person in calls.
+    /// led into, and lays out again the rows whose shape that changed. A block made on any
+    /// deployment the account uses collapses its person's messages on all of them, where the
+    /// TypeScript client's collapses them on its own alone (`useBlockedUsers`).
     fn reshape(&mut self) {
         self.runs = {
             let store = self.sync.store();
             Runs::of(&self.ids, |id| {
                 store
                     .message(*id)
-                    .is_some_and(|message| store.blocked(message.author))
+                    .is_some_and(|message| store.silenced(message.author))
             })
         };
         // Nothing to judge by while the messages are read again (`refresh`).
@@ -1128,6 +1131,19 @@ impl Conversation {
             })
             .map(|(at, _)| at)
             .collect()
+    }
+
+    /// Lays out again the rows that quote another person: the messages answering or linking to one,
+    /// and the polls, whose answers voters write in.
+    fn remeasure_quoting(&self) {
+        let store = self.sync.store();
+        for (at, id) in self.ids.iter().enumerate() {
+            if store.message(*id).is_some_and(|row| {
+                row.reply_to.is_some() || row.poll.is_some() || !row.linked_messages.is_empty()
+            }) {
+                self.list.remeasure_items(at..at + 1);
+            }
+        }
     }
 
     /// The rows with a link whose chip is named by a record of `topics` (`route::link_topics`),

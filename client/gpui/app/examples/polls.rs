@@ -375,7 +375,7 @@ fn vote(
     directory: &Path,
 ) {
     let held = poll(owner, made);
-    let first = choice_name(&held, 0).unwrap();
+    let first = choice_name(&held, 0, |_| false).unwrap();
     click_label(cx, window, &tr::poll::vote(&first));
     settle(cx, window, |window| {
         shows(window, &tr::poll::unvote(&first))
@@ -534,7 +534,7 @@ fn close(
     // their own write-in, is the only one left and wins.
     assert_eq!(total_votes(&held), 1);
     assert!(matches!(outcome(&held), Outcome::Winner { count: 1, .. }));
-    println!("the announcement: {}", outcome_text(&held));
+    println!("the announcement: {}", outcome_text(&held, |_| false));
     settle(cx, window, |window| shows(window, &tr::poll::show_poll()));
     linger(cx, window, Duration::from_millis(300));
     save(cx, window, directory, "closed");
