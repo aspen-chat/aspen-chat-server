@@ -893,12 +893,30 @@ to the same sorting, the same video players, and the same text files.
 thread with the `image` crate (formats GPUI's own images take; animation up to a bound, then the
 first frame), fits them within 4096 pixels a side, and keeps at most 1024 of them or 64 MiB, the
 least recently drawn given up first and its textures with it. A picture that fails is asked for
-again after 30 seconds. Rows waiting on a picture are laid out again when it arrives
-(`media::Waits`), so a picture of unknown size takes its own room once it is here; the list holds
-the view by the row at its top, so a text card whose lines replace its skeleton moves nothing above
-it. While the ID wizard is on, every file offers to copy its id (`attachments::controls`): beside a
-file's chip, in a text card's head, and over a picture, a poster, or a covered card's cover, where
-it stays usable without revealing what the cover hides.
+again after 30 seconds.
+
+On the desktops and Android, what storage answers as never changing is also kept on the device
+(`io::kept_media::KeptMedia`, in the data directory's `media`), so a face, an icon, an emoji, or a
+preview drawn in an earlier run is read from there rather than fetched again. An answer is kept only
+when its own `Cache-Control` says `immutable` and not `no-store` (read whole by
+`net::cache_control::kept_forever`), as storage says of every file, since an address there names one
+file for good; it is kept whole and complete, at most 16 MiB of it. Each is a file named by its
+address's SHA-256, its address and headers on its first line, which is checked as it is read;
+together at most 256 MiB and 20,000 files, the least recently read removed first. A file is written
+whole beside its place and moved into it, and what a write cut short left is removed as the
+directory is first listed. One file serves every account shown it, as its address is the same for
+each; whenever an account signs out, however its session ended, every file kept goes
+(`Media::forget_kept`), so nothing an account was shown stays on the device, and the accounts still
+signed in fetch theirs again. In the web build the browser's own cache keeps what storage marks
+immutable, and the app adds nothing to it; a page cannot empty that cache, so a sign-out there
+leaves those files in it. iOS keeps none yet.
+
+Rows waiting on a picture are laid out again when it arrives (`media::Waits`), so a picture of
+unknown size takes its own room once it is here; the list holds the view by the row at its top, so a
+text card whose lines replace its skeleton moves nothing above it. While the ID wizard is on, every
+file offers to copy its id (`attachments::controls`): beside a file's chip, in a text card's head,
+and over a picture, a poster, or a covered card's cover, where it stays usable without revealing
+what the cover hides.
 
 The gallery (`app::gallery`, `ImageGallery.tsx`) fits each picture to its stage and never draws it
 larger than the file it shows, one of the file's pixels to a logical pixel, as a browser draws an

@@ -8,6 +8,7 @@
 //! and hands each answer back, and the web build sends them with the browser's `fetch`.
 
 mod auth;
+pub mod cache_control;
 mod client;
 mod clock;
 mod device;
@@ -160,6 +161,9 @@ pub struct MediaRead {
     pub status: u16,
     /// The `Content-Type` it was served as.
     pub content_type: Option<String>,
+    /// The `Cache-Control` it was served with, which says whether it may be kept
+    /// ([`cache_control::kept_forever`]).
+    pub cache_control: Option<String>,
     pub body: Vec<u8>,
     /// Whether `body` is the whole of it: false when the read stopped at its limit or because
     /// what had come was enough.

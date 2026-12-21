@@ -545,6 +545,11 @@ impl Root {
                     latest = next;
                 }
                 let followed = root.update_in(cx, |root, window, cx| {
+                    // Signed out, however it ended: nothing the account was shown stays on the
+                    // device.
+                    if latest.is_none() {
+                        crate::media::Media::forget_kept(cx);
+                    }
                     root.follow_session(&account, latest, window, cx);
                     cx.notify();
                 });
