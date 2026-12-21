@@ -107,6 +107,8 @@ pub struct Slider {
     accessibility_label: Option<SharedString>,
     /// Aspen fork: see [`Slider::accessibility_value_text`].
     accessibility_value_text: Option<SharedString>,
+    /// Aspen fork: see [`Slider::accessibility_description`].
+    accessibility_description: Option<SharedString>,
     reverse: bool,
     tab_stop: bool,
     tab_index: isize,
@@ -122,6 +124,7 @@ impl Slider {
             disabled: false,
             accessibility_label: None,
             accessibility_value_text: None, // Aspen fork
+            accessibility_description: None, // Aspen fork
             reverse: false,
             tab_stop: true,
             tab_index: 0,
@@ -156,6 +159,13 @@ impl Slider {
     /// the wrong thing (gpui-base's `Slider::accessibility_value_text`).
     pub fn accessibility_value_text(mut self, text: impl Into<SharedString>) -> Self {
         self.accessibility_value_text = Some(text.into());
+        self
+    }
+
+    /// Aspen fork: what assistive technology says after the name and value (gpui-base's
+    /// `Slider::accessibility_description`).
+    pub fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.accessibility_description = Some(description.into());
         self
     }
 
@@ -342,6 +352,9 @@ impl RenderOnce for Slider {
             // Aspen fork.
             .when_some(self.accessibility_value_text, |this, text| {
                 this.accessibility_value_text(text)
+            })
+            .when_some(self.accessibility_description, |this, description| {
+                this.accessibility_description(description)
             })
             .flex()
             .flex_1()

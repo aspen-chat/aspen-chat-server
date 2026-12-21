@@ -1,20 +1,24 @@
-//! The caller's settings (`SettingsDialog.tsx`), in the TypeScript client's order of what this
-//! client has: their account, the accounts this install holds, audio and video (on the builds
-//! with calls), notifications, the desktop app's (where its shell offers them,
-//! `background::settings_section`), the language shown, appearance, messages, privacy, the people
-//! they blocked, the other servers they use, and developer mode, with About Aspen and Sign out at
-//! the foot. Each setting is kept where the TypeScript client keeps it: on this install (the
-//! palette, the colour scheme, the contrast, the language until the account's is read, whether
+//! The caller's settings (`SettingsDialog.tsx`), one section at a time, chosen from the list in
+//! [`sections`], with About Aspen and Sign out at the foot. The TypeScript client draws the same
+//! settings all at once. Each setting is kept where the TypeScript client keeps it: on this install
+//! (the palette, the colour scheme, the contrast, the language until the account's is read, whether
 //! several accounts are held, the desktop app's in `background.json`), on this device as a device
 //! preference, or with the account as an account preference, which every device of theirs follows
 //! (`preferences.md`).
+//!
+//! A control's hint is one sentence, drawn beneath it and said with it as its description
+//! (`manage::drawn_hint`), and a sample of how something looks is drawn for the eye alone.
+
+mod sections;
+
+pub use sections::Section;
 
 use crate::avatar::{AvatarSize, avatar};
-use crate::dialogs::{self, Enter, InLargeDialog as _, LargeDialog as _};
+use crate::dialogs::{self, Enter, LargeDialog as _};
 use crate::failure::failure_text;
 use crate::home::AccountSummary;
 use crate::icons::Icon;
-use crate::manage::hint;
+use crate::manage::{drawn_hint, hint};
 use crate::message_text::{self, MessageText};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::root::AccountsHandle;
@@ -52,6 +56,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde::Serialize;
 use std::rc::Rc;
+use strum::VariantArray as _;
 
 pub fn open(
     sync: &Sync,
@@ -65,14 +70,29 @@ pub fn open(
     #[cfg(calls)]
     let audio = AudioSettings::new(sync, calls, cx);
     crate::settings_search::Reveal::install(cx);
+    let section = sections::opens_at(cx);
     let settings = cx.new(|cx| {
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr::setting_search::placeholder()));
         let searching = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
+        let other_servers = cx.new(|cx| crate::servers::OtherServers::new(deployments.clone(), cx));
+        let leaving = cx.observe_in(
+            &other_servers,
+            window,
+            |settings: &mut Settings, _, window, cx| settings.keep_offered(window, cx),
+        );
         Settings {
+            section,
+            opened: false,
+            beside: false,
+            tabs: Section::VARIANTS
+                .iter()
+                .map(|_| cx.focus_handle())
+                .collect(),
+            panel: cx.focus_handle(),
             sync: sync.clone(),
             io: io.clone(),
-            other_servers: cx.new(|cx| crate::servers::OtherServers::new(deployments.clone(), cx)),
+            other_servers,
             bot_offers: cx
                 .new(|cx| crate::bots::offers::BotOffers::new(sync.clone(), io.clone(), cx)),
             accounts: accounts.clone(),
@@ -86,8 +106,8 @@ pub fn open(
             email_policy: None,
             sliders: Sliders::new(window, cx),
             fonts: fonts_section(cx),
-            planes: Default::default(),
             _searching: searching,
+            _leaving: leaving,
         }
     });
     // Read each time Settings opens, since the deployment's administrators may change it. One
@@ -107,17 +127,19 @@ pub fn open(
         })
         .detach()
     });
+    let opens_at = settings.read(cx).focus_of(section).clone();
     dialogs::open(window, cx, Enter::Nothing, move |dialog, window, _| {
-        // Wide enough for its sections to stand in three columns, as the TypeScript client's
-        // `columnPlanesModalClass` is, within the window.
         dialog
-            .w(window.rem_size() * 72.)
+            .w(window.rem_size() * 58.)
             .title(tr::settings::title())
             .large_around({
                 let settings = settings.clone();
                 move || settings.clone().into_any_element()
             })
     });
+    // The list rather than the search over it, which a dialog would open at: its keys show each
+    // section, and Tab goes on into the one shown.
+    window.focus(&opens_at, cx);
 }
 
 /// The Fonts section, where this build keeps a font library and the app has said where.
@@ -152,6 +174,16 @@ pub fn install(storage: Rc<dyn Storage>, cx: &mut App) {
 }
 
 pub struct Settings {
+    /// The section shown, or last shown while one pane shows the list.
+    section: Section,
+    /// On one pane, a section stands in the list's place.
+    opened: bool,
+    /// The list and the section stood side by side when Settings was last drawn.
+    beside: bool,
+    /// The focus of each section's tab, by its place in `Section`.
+    tabs: Vec<FocusHandle>,
+    /// The focus of the section shown, which is no Tab stop.
+    panel: FocusHandle,
     sync: Sync,
     io: Io,
     other_servers: Entity<crate::servers::OtherServers>,
@@ -167,7 +199,8 @@ pub struct Settings {
     audio: AudioSettings,
     /// The settings search's field (`settings_search`).
     search: Entity<InputState>,
-    /// The sections' scroller, which a setting the search picked is scrolled to the middle of.
+    /// The scroller of the section shown, which a setting the search picked is scrolled to the
+    /// middle of.
     scroll: ScrollHandle,
     surface: Surface,
     /// What the deployment does with email, read as Settings opens; `None` until it answers.
@@ -177,9 +210,8 @@ pub struct Settings {
     sliders: Sliders,
     /// The Fonts section, where this build keeps a font library (`fonts::library`).
     fonts: Option<AnyView>,
-    /// The sections, in two or three columns where Settings is wide enough.
-    planes: crate::plane_columns::PlaneColumns,
     _searching: Subscription,
+    _leaving: Subscription,
 }
 
 struct Sliders {
@@ -323,31 +355,19 @@ fn spelling_entry(cx: &App) -> Option<AnyElement> {
     }
 }
 
-/// A section of Settings: a heading over what it holds.
-pub(crate) fn section(id: &'static str, heading: String, cx: &App) -> Stateful<Div> {
-    let tokens = cx.tokens();
-    v_flex()
-        .id(id)
-        .role(Role::Group)
-        .aria_label(heading.clone())
-        .gap_2()
-        .p_3()
-        .rounded_lg()
-        .bg(tokens.surface_raised)
-        .child(
-            spoken::heading(SharedString::from(format!("{id}-heading")), 3, heading)
-                .text_lg()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(tokens.ink_muted),
-        )
+/// What a section of Settings holds, beneath the heading its panel draws.
+pub(crate) fn column(id: &'static str) -> Stateful<Div> {
+    v_flex().id(id).gap_4()
 }
 
-/// Choices offered as radio buttons under a label, which names their group, anchored as
-/// `setting` for the settings search.
+/// Choices offered as radio buttons under a label, which names their group, over a hint, which
+/// describes it, anchored as `setting` for the settings search.
+#[expect(clippy::too_many_arguments, reason = "each is a part of one control")]
 fn radio_choices(
     id: &'static str,
     setting: Setting,
     label: String,
+    detail: Option<String>,
     options: Vec<String>,
     selected: Option<usize>,
     on_choose: impl Fn(usize, &mut Window, &mut App) + 'static,
@@ -362,22 +382,21 @@ fn radio_choices(
                 .child(label.clone()),
         )
         .child(
-            div()
-                .id(SharedString::from(format!("{id}-group")))
-                .role(Role::RadioGroup)
-                .aria_label(label)
-                .child(
-                    RadioGroup::horizontal(id)
-                        .children(
-                            options
-                                .into_iter()
-                                .enumerate()
-                                .map(|(at, option)| Radio::new((id, at)).label(option)),
-                        )
-                        .selected_index(selected)
-                        .on_click(move |at, window, cx| on_choose(*at, window, cx)),
-                ),
-        );
+            RadioGroup::horizontal(id)
+                .accessibility_label(label)
+                .when_some(detail.clone(), |group, detail| {
+                    group.accessibility_description(detail)
+                })
+                .children(
+                    options
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, option)| Radio::new((id, at)).label(option)),
+                )
+                .selected_index(selected)
+                .on_click(move |at, window, cx| on_choose(*at, window, cx)),
+        )
+        .children(detail.map(|detail| drawn_hint(id, detail, cx)));
     anchor(setting, choices, cx)
 }
 
@@ -413,7 +432,8 @@ fn ask_to_notify(keep: impl FnOnce(bool, &mut App) + 'static, cx: &mut App) {
     keep(false, cx);
 }
 
-/// A checkbox with a hint beneath it (`ChoiceCheckbox`), which takes no press while `disabled`.
+/// A checkbox with a hint beneath it (`ChoiceCheckbox`), which is its description, and which takes
+/// no press while `disabled`.
 pub(crate) fn choice(
     id: &'static str,
     label: String,
@@ -430,9 +450,10 @@ pub(crate) fn choice(
                 .label(label)
                 .checked(checked)
                 .disabled(disabled)
+                .aria_description(detail.clone())
                 .on_click(move |checked, window, cx| on_change(*checked, window, cx)),
         )
-        .child(hint(detail, cx).pl(px(24.)))
+        .child(drawn_hint(id, detail, cx).pl(px(24.)))
 }
 
 /// How large the whole window is drawn (`ZoomSlider.tsx`), stepping through the zoom's steps as
@@ -446,7 +467,7 @@ fn zoom_choice(slider: &StepSlider, window: &mut Window, cx: &mut App) -> AnyEle
         } else {
             tr::settings::zoom_in_browser()
         };
-        return hint(instead, cx).into_any_element();
+        return stop("settings-zoom-instead", instead, None);
     }
     let percent = |factor: f32| i18n::percent((factor * 100.).round() as u32);
     let current = crate::zoom::nearest_step(window.zoom());
@@ -456,6 +477,7 @@ fn zoom_choice(slider: &StepSlider, window: &mut Window, cx: &mut App) -> AnyEle
     } else {
         "Ctrl"
     };
+    let keys = tr::settings::hints::zoom_keys(key);
     slider
         .element(
             "settings-zoom",
@@ -464,10 +486,23 @@ fn zoom_choice(slider: &StepSlider, window: &mut Window, cx: &mut App) -> AnyEle
             Value::said(percent(
                 crate::zoom::STEPS[shown.min(crate::zoom::STEPS.len() - 1)],
             )),
+            keys.clone(),
             window,
             cx,
         )
-        .child(hint(tr::settings::zoom_keys_hint(key), cx))
+        .child(drawn_hint("settings-zoom", keys, cx))
+        .into_any_element()
+}
+
+/// Words that are all a place in Settings holds, over the `hint` that describes them: a Tab stop,
+/// since someone who moves by Tab would otherwise pass them unheard.
+fn stop(id: &'static str, words: String, hint: Option<String>) -> AnyElement {
+    spoken::said(id, words)
+        .when_some(hint, |words, hint| words.aria_description(hint))
+        .text_sm()
+        .rounded_sm()
+        .test_support()
+        .tab_index(0)
         .into_any_element()
 }
 
@@ -614,27 +649,94 @@ impl Settings {
         crate::email::offered(self.email_policy.as_ref(), self.sync.store().me())
     }
 
-    /// Takes the reader to what the search picked: empties the field, which brings the sections
-    /// back, and reveals the setting among them, or in the dialog it lives in, opened over them.
-    fn go(&mut self, pick: Pick<()>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Takes the reader to what the search picked: empties the field, which brings the list back,
+    /// shows the setting's section, and reveals the setting there, or in the dialog it lives in,
+    /// opened over its section, whose tab closing the dialog goes back to.
+    fn go(&mut self, pick: Pick<Section>, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
-        match pick.dialog {
-            None => crate::settings_search::Reveal::go(
+        if let Some(section) = pick.tab {
+            self.show(section, cx);
+        }
+        let Some(dialog) = pick.dialog else {
+            crate::settings_search::Reveal::go(
                 pick.setting,
                 self.scroll.clone(),
                 &self.surface,
                 window,
                 cx,
-            ),
-            Some(SettingDialog::Security) => {
+            );
+            return;
+        };
+        window.focus(self.place_in(self.section, window), cx);
+        match dialog {
+            SettingDialog::Security => {
                 let (sync, io, accounts) = (&self.sync, &self.io, &self.accounts);
                 crate::security::open(sync, io, accounts, Some(pick.setting), window, cx)
             }
-            Some(SettingDialog::Email) => {
+            SettingDialog::Email => {
                 crate::email::open(&self.sync, &self.io, Some(pick.setting), window, cx)
             }
         }
+    }
+
+    /// What `section` holds.
+    fn draw(&self, section: Section, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match section {
+            Section::Account => anchor(Setting::UserAccount, self.account(cx), cx),
+            Section::Accounts => anchor(Setting::UserAccounts, self.accounts(cx), cx),
+            Section::Notifications => {
+                anchor(Setting::UserNotifications, self.notifications(cx), cx)
+            }
+            Section::Accessibility => self.accessibility(cx),
+            #[cfg(calls)]
+            Section::Audio => anchor(Setting::UserAudio, self.audio(cx), cx),
+            #[cfg(not(calls))]
+            Section::Audio => Empty.into_any_element(),
+            Section::Appearance => anchor(Setting::UserAppearance, self.appearance(window, cx), cx),
+            Section::Messages => self.messages(cx),
+            Section::Language => self.language(cx),
+            Section::Privacy => self.privacy(cx),
+            Section::Blocked => anchor(Setting::UserBlocked, self.blocked(cx), cx),
+            Section::Fonts => anchor(Setting::UserFonts, div().children(self.fonts.clone()), cx),
+            Section::Desktop => anchor(
+                Setting::UserDesktop,
+                div().children(crate::background::settings_section(cx)),
+                cx,
+            ),
+            Section::OtherServers => anchor(
+                Setting::UserOtherServers,
+                column("settings-servers").child(self.other_servers.clone()),
+                cx,
+            ),
+            Section::Developer => self.developer(cx),
+        }
+    }
+
+    fn messages(&self, cx: &mut Context<Self>) -> AnyElement {
+        column("settings-messages")
+            .child(self.account_toggle(
+                "settings-emoticons",
+                Setting::UserMessagesEmoticons,
+                &EMOTICON_EMOJI,
+                tr::settings::emoticon_emoji(),
+                tr::settings::hints::emoticon_emoji(),
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn privacy(&self, cx: &mut Context<Self>) -> AnyElement {
+        column("settings-privacy")
+            .child(self.account_toggle(
+                "settings-typing-notices",
+                Setting::UserPrivacyTyping,
+                &TYPING_NOTICES,
+                tr::settings::typing_notices(),
+                tr::settings::hints::typing_notices(),
+                cx,
+            ))
+            .into_any_element()
     }
 
     fn account(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -644,7 +746,7 @@ impl Settings {
             (self.sync.clone(), self.io.clone(), self.accounts.clone());
         let (email_sync, email_io) = (self.sync.clone(), self.io.clone());
         let email = self.email_offered();
-        section("settings-account", tr::settings::account(), cx)
+        column("settings-account")
             .children(me.map(|me| {
                 let name = shown_name(&me).to_owned();
                 h_flex()
@@ -718,7 +820,7 @@ impl Settings {
             _devices,
         } = &self.audio;
         let capabilities = crate::calls::CAPABILITIES;
-        section("settings-audio", tr::settings::audio(), cx)
+        column("settings-audio")
             .when(capabilities.audio_device_choice, |section| {
                 section
                     .children(notice(Kind::Microphone, calls, cx))
@@ -788,7 +890,7 @@ impl Settings {
         };
         let view = cx.entity().downgrade();
         let sounds_view = view.clone();
-        section("settings-notifications", tr::notifications::settings(), cx)
+        column("settings-notifications")
             .when(OFFERED, |section| {
                 section.child(anchor(
                     Setting::UserNotificationsSystem,
@@ -856,7 +958,7 @@ impl Settings {
             .unwrap_or_else(|| choice.clone());
         let view = cx.entity().downgrade();
         let beta = i18n::shown().language == "es";
-        section("settings-language", tr::settings::language(), cx)
+        column("settings-language")
             .child(
                 div()
                     .text_sm()
@@ -867,9 +969,10 @@ impl Settings {
                 h_flex().child(
                     Button::new("settings-language-choice")
                         .outline()
-                        .label(shown)
+                        .label(shown.clone())
                         .icon(KitIcon::new(Icon::CaretDown).xsmall())
-                        .accessibility_label(tr::settings::language_label())
+                        .accessibility_label(format!("{}, {shown}", tr::settings::language_label()))
+                        .accessibility_description(tr::settings::hints::language())
                         .named_menu(tr::settings::language_label(), move |menu, _, _| {
                             options.iter().fold(menu, |menu, (tag, name)| {
                                 let (view, tag) = (view.clone(), tag.clone());
@@ -891,7 +994,11 @@ impl Settings {
                         }),
                 ),
             )
-            .child(hint(tr::settings::language_hint(), cx))
+            .child(drawn_hint(
+                "settings-language-choice",
+                tr::settings::hints::language(),
+                cx,
+            ))
             .when(beta, |section| section.child(beta_hint(cx)))
             .children(spelling_entry(cx))
             .into_any_element()
@@ -931,7 +1038,11 @@ impl Settings {
                 .outline()
                 .label(palette_name(choices.palette))
                 .icon(KitIcon::new(Icon::CaretDown).xsmall())
-                .accessibility_label(tr::palette_label())
+                .accessibility_label(format!(
+                    "{}, {}",
+                    tr::palette_label(),
+                    palette_name(choices.palette)
+                ))
                 .named_menu(tr::palette_label(), move |menu, _, _| {
                     Palette::ALL.into_iter().fold(menu, |menu, palette| {
                         let view = view.clone();
@@ -969,7 +1080,7 @@ impl Settings {
             tr::settings::message_spacing_wide(),
             tr::settings::message_spacing_wider(),
         ];
-        section("settings-appearance", tr::settings::appearance(), cx)
+        column("settings-appearance")
             .child(anchor(
                 Setting::UserAppearancePalette,
                 v_flex()
@@ -987,6 +1098,7 @@ impl Settings {
                 "settings-scheme",
                 Setting::UserAppearanceTheme,
                 tr::theme_mode_label(),
+                None,
                 vec![
                     tr::theme_modes::system(),
                     tr::theme_modes::light(),
@@ -1004,6 +1116,7 @@ impl Settings {
                 "settings-contrast",
                 Setting::UserAppearanceContrast,
                 tr::contrast_label(),
+                Some(tr::settings::hints::contrast()),
                 vec![
                     tr::contrast_modes::system(),
                     tr::contrast_modes::standard(),
@@ -1019,7 +1132,6 @@ impl Settings {
                 },
                 cx,
             ))
-            .child(hint(tr::contrast_hint(), cx))
             .child(anchor(
                 Setting::UserAppearanceZoom,
                 zoom_choice(&sliders.zoom, window, cx),
@@ -1034,17 +1146,24 @@ impl Settings {
                         tr::settings::message_text_size(),
                         size_at as f32,
                         Value::said(tr::settings::message_text_size_value(size_shown)),
+                        tr::settings::hints::message_text_size(),
                         window,
                         cx,
                     )
                     .child(
                         text.scaled(
                             div()
+                                .id("settings-text-size-sample")
+                                .aria_hidden(true)
                                 .text_sm()
                                 .child(tr::settings::message_text_size_sample()),
                         ),
                     )
-                    .child(hint(tr::settings::message_text_size_hint(), cx)),
+                    .child(drawn_hint(
+                        "settings-text-size",
+                        tr::settings::hints::message_text_size(),
+                        cx,
+                    )),
                 cx,
             ))
             .child(anchor(
@@ -1056,19 +1175,26 @@ impl Settings {
                         tr::settings::message_spacing(),
                         spacing_at as f32,
                         Value::said(spacing_names[spacing_shown].clone()),
+                        tr::settings::hints::message_spacing(),
                         window,
                         cx,
                     )
                     .child(
                         text.scaled(
                             v_flex()
+                                .id("settings-spacing-sample")
+                                .aria_hidden(true)
                                 .text_sm()
                                 .gap(text.paragraph_gap(message_text::BODY))
                                 .child(tr::settings::message_spacing_sample())
                                 .child(tr::settings::message_spacing_sample_paragraph()),
                         ),
                     )
-                    .child(hint(tr::settings::message_spacing_hint(), cx)),
+                    .child(drawn_hint(
+                        "settings-spacing",
+                        tr::settings::hints::message_spacing(),
+                        cx,
+                    )),
                 cx,
             ))
             .child(anchor(
@@ -1083,17 +1209,22 @@ impl Settings {
                         // TypeScript client's is.
                         Value::said(motion_words(speed_shown))
                             .read_out(i18n::percent((speed_shown * 100.).round() as u32)),
+                        tr::settings::hints::motion(),
                         window,
                         cx,
                     )
-                    .child(hint(tr::settings::motion_hint(), cx)),
+                    .child(drawn_hint(
+                        "settings-motion",
+                        tr::settings::hints::motion(),
+                        cx,
+                    )),
                 cx,
             ))
             .child(toggle(
                 "settings-name-colors",
                 Setting::UserAppearanceNameColors,
                 tr::settings::name_colors(),
-                tr::settings::name_colors_hint(),
+                tr::settings::hints::name_colors(),
                 name_colors,
                 move |checked, _, cx| {
                     let _ = colors_view.update(cx, |settings: &mut Settings, cx| {
@@ -1108,7 +1239,7 @@ impl Settings {
                     "settings-title-bar",
                     Setting::UserAppearanceTitleBar,
                     tr::settings::title_bar(),
-                    tr::settings::title_bar_hint(),
+                    tr::settings::hints::title_bar(),
                     crate::title_bar::chosen(&*storage),
                     move |checked, window, _| {
                         crate::title_bar::choose(checked, &*storage, window);
@@ -1151,12 +1282,12 @@ impl Settings {
     fn accessibility(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = self.sync.preferences().device(&ANNOUNCE_MESSAGES);
         let view = cx.entity().downgrade();
-        section("settings-accessibility", tr::settings::accessibility(), cx)
+        column("settings-accessibility")
             .child(toggle(
                 "settings-announce-messages",
                 Setting::UserAccessibilityAnnounce,
                 tr::settings::announce_messages(),
-                tr::settings::announce_messages_hint(),
+                tr::settings::hints::announce_messages(),
                 on,
                 move |checked, _, cx| {
                     let _ = view.update(cx, |settings: &mut Settings, cx| {
@@ -1175,16 +1306,11 @@ impl Settings {
         let entries = self.accounts.entries(cx);
         let others = entries.len().saturating_sub(1);
         let view = cx.entity().downgrade();
-        let hint = if cfg!(target_arch = "wasm32") {
-            tr::accounts::use_several_hint_web()
-        } else {
-            tr::accounts::use_several_hint()
-        };
         let several = toggle(
             "settings-use-several",
             Setting::UserAccountsUseSeveral,
             tr::accounts::use_several(),
-            hint,
+            tr::settings::hints::use_several(),
             enabled,
             move |on, window, cx| {
                 let _ = view.update(cx, |settings, cx| {
@@ -1203,7 +1329,7 @@ impl Settings {
             })
             .collect();
         let tokens = cx.tokens();
-        section("settings-accounts", tr::accounts::heading(), cx)
+        column("settings-accounts")
             .child(several)
             .when(self.confirming_off, |section| {
                 section.child(
@@ -1394,10 +1520,13 @@ impl Settings {
     fn blocked(&self, cx: &mut Context<Self>) -> AnyElement {
         let count = self.sync.store().blocked_users().len();
         let sync = self.sync.clone();
-        section("settings-blocked", tr::blocking::blocked_users(), cx)
-            .child(hint(tr::blocking::blocked_users_hint(), cx))
+        column("settings-blocked")
             .when(count == 0, |section| {
-                section.child(hint(tr::blocking::none_blocked(), cx))
+                section.child(stop(
+                    "settings-none-blocked",
+                    tr::blocking::none_blocked(),
+                    Some(tr::blocking::blocked_users_hint()),
+                ))
             })
             .when(count > 0, |section| {
                 section.child(
@@ -1406,10 +1535,16 @@ impl Settings {
                             .outline()
                             .icon(Icon::Prohibit)
                             .label(tr::blocking::show_blocked(count))
+                            .accessibility_description(tr::blocking::blocked_users_hint())
                             .on_click(move |_, window, cx| open_blocked(&sync, window, cx)),
                     ),
                 )
             })
+            .child(drawn_hint(
+                "settings-blocked",
+                tr::blocking::blocked_users_hint(),
+                cx,
+            ))
             .into_any_element()
     }
 }
@@ -1426,6 +1561,11 @@ impl Settings {
             preferences.account(&ID_WIZARD),
         );
         let (mode_view, wizard_view) = (cx.entity().downgrade(), cx.entity().downgrade());
+        // While developer mode is off, why it can't be used is what matters of it.
+        let wizard_hint = match on {
+            true => tr::bots::id_wizard_hint(),
+            false => tr::bots::developer_mode_required(),
+        };
         let wizard_toggle = v_flex()
             .gap_1()
             .child(
@@ -1433,6 +1573,7 @@ impl Settings {
                     .label(tr::bots::id_wizard())
                     .checked(wizard)
                     .disabled(!on)
+                    .aria_description(wizard_hint)
                     .on_click(move |checked, window, cx| {
                         let checked = *checked;
                         let _ = wizard_view.update(cx, |settings: &mut Settings, cx| {
@@ -1440,11 +1581,18 @@ impl Settings {
                         });
                     }),
             )
-            .child(hint(tr::bots::id_wizard_hint(), cx).pl(px(24.)))
+            .child(drawn_hint("settings-id-wizard", tr::bots::id_wizard_hint(), cx).pl(px(24.)))
             .when(!on, |toggle| {
-                toggle.child(hint(tr::bots::developer_mode_required(), cx).pl(px(24.)))
+                toggle.child(
+                    drawn_hint(
+                        "settings-id-wizard-off",
+                        tr::bots::developer_mode_required(),
+                        cx,
+                    )
+                    .pl(px(24.)),
+                )
             });
-        section("settings-developer", tr::bots::developer_mode(), cx)
+        column("settings-developer")
             .child(toggle(
                 "settings-developer-mode",
                 Setting::UserDeveloperMode,
@@ -1479,11 +1627,18 @@ impl Settings {
                         .icon(Icon::Robot)
                         .label(tr::bots::manage())
                         .disabled(!on)
+                        .when(!on, |button| {
+                            button.accessibility_description(tr::bots::developer_mode_required())
+                        })
                         .on_click(move |_, window, cx| crate::bots::open(&sync, &io, window, cx)),
                 ),
             )
             .when(!on, |button| {
-                button.child(hint(tr::bots::developer_mode_required(), cx))
+                button.child(drawn_hint(
+                    "settings-bots",
+                    tr::bots::developer_mode_required(),
+                    cx,
+                ))
             })
     }
 }
@@ -1525,128 +1680,25 @@ impl Render for Settings {
                 cx,
             )
         });
-        let account = self.account(cx);
-        let accounts = self.accounts(cx);
-        #[cfg(calls)]
-        let audio = Some(self.audio(cx));
-        #[cfg(not(calls))]
-        let audio: Option<AnyElement> = None;
-        let notifications = self.notifications(cx);
-        let desktop = crate::background::settings_section(cx);
-        let language = self.language(cx);
-        let appearance = self.appearance(window, cx);
-        let messages =
-            section("settings-emoticons", tr::settings::messages(), cx).child(self.account_toggle(
-                "settings-emoticons",
-                Setting::UserMessagesEmoticons,
-                &EMOTICON_EMOJI,
-                tr::settings::emoticon_emoji(),
-                tr::settings::emoticon_emoji_hint(),
-                cx,
-            ));
-        let privacy = section("settings-typing-notices", tr::settings::privacy(), cx).child(
-            self.account_toggle(
-                "settings-typing-notices",
-                Setting::UserPrivacyTyping,
-                &TYPING_NOTICES,
-                tr::settings::typing_notices(),
-                tr::settings::typing_notices_hint(),
-                cx,
-            ),
-        );
-        let accessibility = self.accessibility(cx);
-        let blocked = self.blocked(cx);
-        let other_servers = self.other_servers.read(cx).any().then(|| {
-            section("settings-servers", tr::deployments::other_servers(), cx)
-                .child(self.other_servers.clone())
-        });
-        let developer = self.developer(cx);
         let sync = self.sync.clone();
-        // The sections scroll and the foot stays in view, within the window's height less the
-        // dialog's margins and title.
-        let room = (window.viewport_size().height - px(260.)).max(px(240.));
-        v_flex()
-            .fills_large()
-            .gap_3()
-            .child(crate::settings_search::field(&self.search))
+        let foot = h_flex()
+            .gap_2()
+            .justify_between()
             .child(
-                v_flex()
-                    .id("settings")
-                    .role(Role::ScrollView)
-                    .gap_3()
-                    .scrolls_in_large(room)
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .map(|sections| match found {
-                        Some(found) => sections.child(found),
-                        None => {
-                            let planes = [
-                                Some(anchor(Setting::UserAccount, account, cx).into_any_element()),
-                                Some(
-                                    anchor(Setting::UserAccounts, accounts, cx).into_any_element(),
-                                ),
-                                audio.map(|audio| {
-                                    anchor(Setting::UserAudio, audio, cx).into_any_element()
-                                }),
-                                Some(
-                                    anchor(Setting::UserNotifications, notifications, cx)
-                                        .into_any_element(),
-                                ),
-                                desktop.map(|desktop| {
-                                    anchor(Setting::UserDesktop, desktop, cx).into_any_element()
-                                }),
-                                Some(
-                                    anchor(Setting::UserLanguage, language, cx).into_any_element(),
-                                ),
-                                Some(
-                                    anchor(Setting::UserAppearance, appearance, cx)
-                                        .into_any_element(),
-                                ),
-                                Some(messages.into_any_element()),
-                                Some(accessibility.into_any_element()),
-                                self.fonts.clone().map(|fonts| {
-                                    anchor(Setting::UserFonts, fonts, cx).into_any_element()
-                                }),
-                                Some(privacy.into_any_element()),
-                                Some(anchor(Setting::UserBlocked, blocked, cx).into_any_element()),
-                                other_servers.map(|servers| {
-                                    anchor(Setting::UserOtherServers, servers, cx)
-                                        .into_any_element()
-                                }),
-                                Some(developer.into_any_element()),
-                            ];
-                            sections.child(self.planes.draw(
-                                "settings-planes",
-                                planes.into_iter().flatten().collect(),
-                                window,
-                            ))
-                        }
-                    })
-                    .test_support(),
+                Button::new("settings-about")
+                    .ghost()
+                    .icon(Icon::Info)
+                    .label(tr::about::heading())
+                    .on_click(move |_, window, cx| crate::about::open(&sync, window, cx)),
             )
             .child(
-                h_flex()
-                    .gap_2()
-                    .justify_between()
-                    .child(
-                        Button::new("settings-about")
-                            .ghost()
-                            .icon(Icon::Info)
-                            .label(tr::about::heading())
-                            .on_click(move |_, window, cx| crate::about::open(&sync, window, cx)),
-                    )
-                    .child(
-                        Button::new("sign-out")
-                            .danger()
-                            .icon(Icon::SignOut)
-                            .label(tr::sign_out())
-                            .on_click(
-                                cx.listener(|settings, _, window, cx| {
-                                    settings.sign_out(window, cx)
-                                }),
-                            ),
-                    ),
-            )
+                Button::new("sign-out")
+                    .danger()
+                    .icon(Icon::SignOut)
+                    .label(tr::sign_out())
+                    .on_click(cx.listener(|settings, _, window, cx| settings.sign_out(window, cx))),
+            );
+        self.lay_out(found, foot.into_any_element(), window, cx)
     }
 }
 

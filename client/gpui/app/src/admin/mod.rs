@@ -44,9 +44,9 @@ use aspen_client_core::store::Topic;
 use aspen_client_core::sync::Sync;
 use aspen_client_io::Io;
 use aspen_wire::deployment::DeploymentPermission;
-use gpui_kit::base::{LayoutDirection, LogicalStyledExt as _};
+use gpui_kit::base::LayoutDirection;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{Icon as KitIcon, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashSet;
@@ -351,31 +351,11 @@ impl Dashboard {
                     .when_some(waiting.clone(), |link, waiting| {
                         link.aria_description(waiting)
                     })
-                    .flex_row_dir(cx)
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py(px(6.))
-                    .rounded_md()
-                    .text_sm()
-                    .cursor_pointer()
-                    .map(|link| {
-                        if current {
-                            link.bg(tokens.surface_raised)
-                                .text_color(tokens.accent)
-                                .font_weight(FontWeight::MEDIUM)
-                                .shadow_sm()
-                        } else {
-                            link.text_color(tokens.ink_muted)
-                                .hover(|link| link.bg(tokens.surface_hover).text_color(tokens.ink))
-                        }
-                    })
-                    .focus_visible(|link| link.border_1().border_color(tokens.accent))
                     .on_click(cx.listener(move |dashboard, _: &ClickEvent, _, cx| {
                         dashboard.choose(tab, cx)
                     }))
-                    .on_key_down(
-                        cx.listener(move |dashboard, event: &KeyDownEvent, window, cx| {
+                    .on_key_down(cx.listener(
+                        move |dashboard, event: &KeyDownEvent, window, cx| {
                             let key = event.keystroke.key.as_str();
                             let at = order.iter().position(|each| *each == tab).unwrap_or(0);
                             let next = match key {
@@ -396,9 +376,10 @@ impl Dashboard {
                                 window.focus(&dashboard.focus_of(*next), cx);
                                 cx.stop_propagation();
                             }
-                        }),
-                    )
-                    .child(KitIcon::new(tab_icon(tab)).size(px(18.)).flex_none())
+                        },
+                    ));
+                let link = crate::rail::row(link, current, cx)
+                    .child(crate::rail::icon(tab_icon(tab)))
                     .map(|link| match above {
                         true => link
                             .flex_none()

@@ -799,7 +799,12 @@ rm Cargo.lock
   client does; upstream reads the setting into `reduce_motion` alone, which stops every animation. A
   `Slider` says its value to assistive technology in words where the number would mislead
   (`Slider::accessibility_value_text`, AccessKit's value), as a slider over uneven steps must;
-  upstream gives only the number, which reads out the position. A press on a focusable `Slider`'s
+  upstream gives only the number, which reads out the position, and it takes a description, said
+  after them (`Slider::accessibility_description`). A `Tabs` list whose panels show at once can
+  select as the keys move (`Tabs::activates_on_focus`, the ARIA tabs pattern's automatic
+  activation), a letter moves to the next tab whose name begins with it, and a tab can be given the
+  focus it holds (`Tab::focus_handle`), so the application can move focus to it; upstream's list
+  only moves focus, by the arrows, Home, and End. A press on a focusable `Slider`'s
   thumb focuses it, as one on its track does and as either focuses a browser's range input, so its
   keys move it next; upstream's thumb keeps the press from the slider, which stays unfocused. An
   element marked with `text_selection_scope` keeps its own accessibility node, role, and name (the
@@ -857,7 +862,7 @@ a menu arriving and leaving, and a popover leaving, in the app:
 cd client/gpui/forks/gpui-base
 cp ../../Cargo.lock .   # not ignored: remove it afterwards
 cargo test --features test-support --lib -- input:: popover:: motion:: reduce_motion:: slider:: arrival:: tooltip:: a11y_disabled:: \
-  shield::
+  shield:: tabs::
 rm Cargo.lock
 ```
 
@@ -1216,8 +1221,12 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
     captured, before a tooltip or text selection inside the trigger can take it as it bubbles. 1.0.0
     opens every context menu on a long press away from text a press may select, which on a touch
     screen is the application's to answer, and after whatever inside it took the press.
-  - `Slider::accessibility_value_text` passes through to gpui-base's (above), and a test holds that
-    a press on its thumb focuses it (gpui-base's change above).
+  - `Slider::accessibility_value_text` and `Slider::accessibility_description` pass through to
+    gpui-base's (above), and a test holds that a press on its thumb focuses it (gpui-base's change
+    above).
+  - A `RadioGroup` is named and described to assistive technology itself
+    (`RadioGroup::accessibility_label`, `RadioGroup::accessibility_description`), rather than by a
+    second group drawn around it.
   - A `Skeleton` stands still wherever motion is reduced: where `App::reduce_motion` is set, and
     where the system asks for less motion (gpui-base's `SystemReducedMotion`, above) though the
     application keeps the flag for its own setting, as the web client's skeletons stop under

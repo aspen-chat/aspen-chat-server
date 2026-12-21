@@ -6,9 +6,9 @@
 use super::library::{self, Chosen, LibraryError, Refusal, Refused};
 use super::{FontRole, font_for};
 use crate::icons::Icon;
-use crate::manage::hint;
+use crate::manage::drawn_hint;
 use crate::named_menu::NamedDropdownMenu as _;
-use crate::settings::section;
+use crate::settings::column;
 use crate::spoken::said;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::font_file::FontFileProblem;
@@ -295,8 +295,7 @@ impl Render for FontsSection {
             .into_iter()
             .chain(self.refused.iter().map(refusal_text))
             .collect();
-        section("settings-fonts", tr::fonts::heading(), cx)
-            .child(hint(tr::fonts::hint(), cx).text_xs())
+        column("settings-fonts")
             .children(selects)
             .child(yours)
             .child(
@@ -305,12 +304,18 @@ impl Render for FontsSection {
                         .outline()
                         .icon(Icon::Plus)
                         .label(tr::fonts::add())
+                        .accessibility_description(tr::settings::hints::fonts())
                         .on_click(move |_, _, cx| {
                             let _ =
                                 view.update(cx, |section: &mut FontsSection, cx| section.pick(cx));
                         }),
                 ),
             )
+            .child(drawn_hint(
+                "settings-font-add",
+                tr::settings::hints::fonts(),
+                cx,
+            ))
             .when(!problems.is_empty(), |section| {
                 section.child(
                     v_flex()

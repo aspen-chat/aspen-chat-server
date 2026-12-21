@@ -135,9 +135,9 @@ pub(crate) fn select(
             h_flex().child(
                 Button::new(SharedString::from(format!("settings-{id}")))
                     .outline()
-                    .label(shown)
+                    .label(shown.clone())
                     .icon(KitIcon::new(Icon::CaretDown).xsmall())
-                    .accessibility_label(label.clone())
+                    .accessibility_label(format!("{label}, {shown}"))
                     .named_menu(label, items),
             ),
         )

@@ -3,6 +3,7 @@
 //! thing. Only what this client draws is listed; each entry is anchored once where it is drawn.
 
 use super::{Availability, Entry, SettingDialog, allowed_if, offered_if};
+use crate::settings::Section;
 use aspen_client_core::admin::tab_label;
 use aspen_client_core::admin::{AdminTab, allowed_tabs};
 use aspen_client_core::community_settings::{CommunityTab, community_tabs_for};
@@ -322,7 +323,7 @@ fn audio() -> Vec<String> {
 }
 
 fn developer() -> Vec<String> {
-    vec![tr::bots::developer_mode()]
+    vec![tr::settings::developer()]
 }
 
 fn notifications() -> Vec<String> {
@@ -398,44 +399,55 @@ fn with_spelling(context: &UserContext) -> super::Availability {
 }
 
 /// A part of Email, which picking it opens.
-const fn in_email(id: Setting, label: fn() -> String) -> Entry<UserContext, ()> {
+const fn in_email(id: Setting, label: fn() -> String) -> Entry<UserContext, Section> {
     Entry {
         dialog: Some(SettingDialog::Email),
         availability: Some(with_email),
-        ..user(id, label, email)
+        ..user(Section::Account, id, label, email)
     }
 }
 
 /// A section of Sign-in and security, which picking it opens.
-const fn in_security(id: Setting, label: fn() -> String) -> Entry<UserContext, ()> {
+const fn in_security(id: Setting, label: fn() -> String) -> Entry<UserContext, Section> {
     Entry {
         dialog: Some(SettingDialog::Security),
-        ..user(id, label, security)
+        ..user(Section::Account, id, label, security)
     }
 }
 
-/// A user setting with no tab, hint, or tags.
+/// A user setting of `section`, with no hint or tags.
 const fn user(
+    section: Section,
     id: Setting,
     label: fn() -> String,
     place: fn() -> Vec<String>,
-) -> Entry<UserContext, ()> {
+) -> Entry<UserContext, Section> {
     Entry {
         id,
         label,
         hint: None,
         place,
         tags: None,
-        tab: None,
+        tab: Some(section),
         dialog: None,
         availability: None,
     }
 }
 
 /// Everything Settings (`settings.rs`) holds that its search finds, in its order.
-pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
-    user(Setting::UserAccount, tr::settings::account, nowhere),
-    user(Setting::UserSecurity, tr::security::open, account),
+pub static USER_SETTINGS: &[Entry<UserContext, Section>] = &[
+    user(
+        Section::Account,
+        Setting::UserAccount,
+        tr::settings::account,
+        nowhere,
+    ),
+    user(
+        Section::Account,
+        Setting::UserSecurity,
+        tr::security::open,
+        account,
+    ),
     Entry {
         availability: Some(at_home),
         ..in_security(
@@ -479,7 +491,12 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     },
     Entry {
         availability: Some(with_email),
-        ..user(Setting::UserEmail, tr::email::open, account)
+        ..user(
+            Section::Account,
+            Setting::UserEmail,
+            tr::email::open,
+            account,
+        )
     },
     in_email(Setting::UserEmailAddress, tr::email::address_heading),
     Entry {
@@ -490,65 +507,23 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         hint: Some(tr::email::digest_hint),
         ..in_email(Setting::UserEmailDigest, tr::email::digest)
     },
-    user(Setting::UserAccounts, tr::accounts::heading, nowhere),
+    user(
+        Section::Accounts,
+        Setting::UserAccounts,
+        tr::accounts::heading,
+        nowhere,
+    ),
     Entry {
-        hint: Some(tr::accounts::use_several_hint),
+        hint: Some(tr::settings::hints::use_several),
         ..user(
+            Section::Accounts,
             Setting::UserAccountsUseSeveral,
             tr::accounts::use_several,
             || vec![tr::accounts::heading()],
         )
     },
-    Entry {
-        availability: Some(with_notification_speaker),
-        ..user(Setting::UserAudio, tr::settings::audio, nowhere)
-    },
-    Entry {
-        availability: Some(with_audio_device_choice),
-        ..user(
-            Setting::UserAudioMicrophone,
-            tr::settings::microphone,
-            audio,
-        )
-    },
-    Entry {
-        availability: Some(with_input_volume),
-        ..user(
-            Setting::UserAudioInputVolume,
-            tr::voice::input_volume,
-            audio,
-        )
-    },
-    Entry {
-        availability: Some(with_audio_device_choice),
-        ..user(Setting::UserAudioSpeaker, tr::settings::speaker, audio)
-    },
-    Entry {
-        availability: Some(with_calls),
-        ..user(
-            Setting::UserAudioOutputVolume,
-            tr::voice::output_volume,
-            audio,
-        )
-    },
-    Entry {
-        availability: Some(with_notification_speaker),
-        ..user(
-            Setting::UserAudioNotificationOutput,
-            tr::settings::notification_output,
-            audio,
-        )
-    },
-    Entry {
-        availability: Some(with_video),
-        ..user(Setting::UserAudioCamera, tr::settings::camera, audio)
-    },
-    Entry {
-        hint: Some(tr::openh264::search_hint),
-        availability: Some(with_h264),
-        ..user(Setting::UserAudioH264, tr::openh264::heading, audio)
-    },
     user(
+        Section::Notifications,
         Setting::UserNotifications,
         tr::notifications::settings,
         nowhere,
@@ -557,6 +532,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         hint: Some(tr::notifications::desktop_hint),
         availability: Some(with_system_notifications),
         ..user(
+            Section::Notifications,
             Setting::UserNotificationsSystem,
             tr::notifications::desktop,
             notifications,
@@ -568,6 +544,7 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         // this client is woken by it, so it is listed, as on a computer, as not available.
         availability: Some(|_| super::Availability::Unavailable),
         ..user(
+            Section::Notifications,
             Setting::UserNotificationsPush,
             tr::notifications::push,
             notifications,
@@ -576,23 +553,243 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     Entry {
         hint: Some(tr::notifications::sounds_hint),
         ..user(
+            Section::Notifications,
             Setting::UserNotificationsSounds,
             tr::notifications::sounds,
             notifications,
         )
     },
     Entry {
+        hint: Some(tr::settings::hints::announce_messages),
+        ..user(
+            Section::Accessibility,
+            Setting::UserAccessibilityAnnounce,
+            tr::settings::announce_messages,
+            || vec![tr::settings::accessibility()],
+        )
+    },
+    Entry {
+        availability: Some(with_notification_speaker),
+        ..user(
+            Section::Audio,
+            Setting::UserAudio,
+            tr::settings::audio,
+            nowhere,
+        )
+    },
+    Entry {
+        availability: Some(with_audio_device_choice),
+        ..user(
+            Section::Audio,
+            Setting::UserAudioMicrophone,
+            tr::settings::microphone,
+            audio,
+        )
+    },
+    Entry {
+        availability: Some(with_input_volume),
+        ..user(
+            Section::Audio,
+            Setting::UserAudioInputVolume,
+            tr::voice::input_volume,
+            audio,
+        )
+    },
+    Entry {
+        availability: Some(with_audio_device_choice),
+        ..user(
+            Section::Audio,
+            Setting::UserAudioSpeaker,
+            tr::settings::speaker,
+            audio,
+        )
+    },
+    Entry {
+        availability: Some(with_calls),
+        ..user(
+            Section::Audio,
+            Setting::UserAudioOutputVolume,
+            tr::voice::output_volume,
+            audio,
+        )
+    },
+    Entry {
+        availability: Some(with_notification_speaker),
+        ..user(
+            Section::Audio,
+            Setting::UserAudioNotificationOutput,
+            tr::settings::notification_output,
+            audio,
+        )
+    },
+    Entry {
+        availability: Some(with_video),
+        ..user(
+            Section::Audio,
+            Setting::UserAudioCamera,
+            tr::settings::camera,
+            audio,
+        )
+    },
+    Entry {
+        hint: Some(tr::openh264::search_hint),
+        availability: Some(with_h264),
+        ..user(
+            Section::Audio,
+            Setting::UserAudioH264,
+            tr::openh264::heading,
+            audio,
+        )
+    },
+    user(
+        Section::Appearance,
+        Setting::UserAppearance,
+        tr::settings::appearance,
+        nowhere,
+    ),
+    user(
+        Section::Appearance,
+        Setting::UserAppearanceTheme,
+        tr::theme_mode_label,
+        appearance,
+    ),
+    user(
+        Section::Appearance,
+        Setting::UserAppearancePalette,
+        tr::palette_label,
+        appearance,
+    ),
+    Entry {
+        hint: Some(tr::settings::hints::contrast),
+        ..user(
+            Section::Appearance,
+            Setting::UserAppearanceContrast,
+            tr::contrast_label,
+            appearance,
+        )
+    },
+    user(
+        Section::Appearance,
+        Setting::UserAppearanceZoom,
+        tr::settings::zoom,
+        appearance,
+    ),
+    Entry {
+        hint: Some(tr::settings::hints::message_text_size),
+        ..user(
+            Section::Appearance,
+            Setting::UserAppearanceMessageTextSize,
+            tr::settings::message_text_size,
+            appearance,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::hints::message_spacing),
+        ..user(
+            Section::Appearance,
+            Setting::UserAppearanceMessageSpacing,
+            tr::settings::message_spacing,
+            appearance,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::hints::motion),
+        ..user(
+            Section::Appearance,
+            Setting::UserAppearanceMotionSpeed,
+            tr::settings::motion_speed,
+            appearance,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::hints::name_colors),
+        ..user(
+            Section::Appearance,
+            Setting::UserAppearanceNameColors,
+            tr::settings::name_colors,
+            appearance,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::hints::title_bar),
+        availability: Some(with_title_bar),
+        ..user(
+            Section::Appearance,
+            Setting::UserAppearanceTitleBar,
+            tr::settings::title_bar,
+            appearance,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::hints::emoticon_emoji),
+        ..user(
+            Section::Messages,
+            Setting::UserMessagesEmoticons,
+            tr::settings::emoticon_emoji,
+            || vec![tr::settings::messages()],
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::hints::language),
+        ..user(
+            Section::Language,
+            Setting::UserLanguage,
+            tr::settings::language_label,
+            || vec![tr::settings::language()],
+        )
+    },
+    Entry {
+        hint: Some(tr::spelling::search_hint),
+        availability: Some(with_spelling),
+        ..user(
+            Section::Language,
+            Setting::UserLanguageSpelling,
+            tr::spelling::heading,
+            || vec![tr::settings::language()],
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::hints::typing_notices),
+        ..user(
+            Section::Privacy,
+            Setting::UserPrivacyTyping,
+            tr::settings::typing_notices,
+            || vec![tr::settings::privacy()],
+        )
+    },
+    Entry {
+        hint: Some(tr::blocking::blocked_users_hint),
+        ..user(
+            Section::Blocked,
+            Setting::UserBlocked,
+            tr::blocking::blocked_users,
+            nowhere,
+        )
+    },
+    Entry {
+        hint: Some(tr::settings::hints::fonts),
+        availability: Some(with_fonts),
+        ..user(
+            Section::Fonts,
+            Setting::UserFonts,
+            tr::fonts::heading,
+            nowhere,
+        )
+    },
+    Entry {
         availability: Some(with_desktop),
         ..user(
+            Section::Desktop,
             Setting::UserDesktop,
             tr::desktop_background::settings,
             nowhere,
         )
     },
     Entry {
-        hint: Some(tr::desktop_background::hide_on_close_hint),
+        hint: Some(tr::settings::hints::hide_on_close),
         availability: Some(with_hide_on_close),
         ..user(
+            Section::Desktop,
             Setting::UserDesktopHideOnClose,
             tr::desktop_background::hide_on_close,
             desktop,
@@ -602,121 +799,16 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
         hint: Some(tr::desktop_background::open_at_login_hint),
         availability: Some(with_open_at_login),
         ..user(
+            Section::Desktop,
             Setting::UserDesktopOpenAtLogin,
             tr::desktop_background::open_at_login,
             desktop,
         )
     },
     Entry {
-        hint: Some(tr::settings::language_hint),
-        ..user(Setting::UserLanguage, tr::settings::language_label, || {
-            vec![tr::settings::language()]
-        })
-    },
-    Entry {
-        hint: Some(tr::spelling::search_hint),
-        availability: Some(with_spelling),
-        ..user(Setting::UserLanguageSpelling, tr::spelling::heading, || {
-            vec![tr::settings::language()]
-        })
-    },
-    user(Setting::UserAppearance, tr::settings::appearance, nowhere),
-    user(
-        Setting::UserAppearanceTheme,
-        tr::theme_mode_label,
-        appearance,
-    ),
-    user(
-        Setting::UserAppearancePalette,
-        tr::palette_label,
-        appearance,
-    ),
-    Entry {
-        hint: Some(tr::contrast_hint),
-        ..user(
-            Setting::UserAppearanceContrast,
-            tr::contrast_label,
-            appearance,
-        )
-    },
-    user(Setting::UserAppearanceZoom, tr::settings::zoom, appearance),
-    Entry {
-        hint: Some(tr::settings::message_text_size_hint),
-        ..user(
-            Setting::UserAppearanceMessageTextSize,
-            tr::settings::message_text_size,
-            appearance,
-        )
-    },
-    Entry {
-        hint: Some(tr::settings::message_spacing_hint),
-        ..user(
-            Setting::UserAppearanceMessageSpacing,
-            tr::settings::message_spacing,
-            appearance,
-        )
-    },
-    Entry {
-        hint: Some(tr::settings::motion_hint),
-        ..user(
-            Setting::UserAppearanceMotionSpeed,
-            tr::settings::motion_speed,
-            appearance,
-        )
-    },
-    Entry {
-        hint: Some(tr::settings::name_colors_hint),
-        ..user(
-            Setting::UserAppearanceNameColors,
-            tr::settings::name_colors,
-            appearance,
-        )
-    },
-    Entry {
-        hint: Some(tr::settings::title_bar_hint),
-        availability: Some(with_title_bar),
-        ..user(
-            Setting::UserAppearanceTitleBar,
-            tr::settings::title_bar,
-            appearance,
-        )
-    },
-    Entry {
-        hint: Some(tr::settings::emoticon_emoji_hint),
-        ..user(
-            Setting::UserMessagesEmoticons,
-            tr::settings::emoticon_emoji,
-            || vec![tr::settings::messages()],
-        )
-    },
-    Entry {
-        hint: Some(tr::settings::announce_messages_hint),
-        ..user(
-            Setting::UserAccessibilityAnnounce,
-            tr::settings::announce_messages,
-            || vec![tr::settings::accessibility()],
-        )
-    },
-    Entry {
-        hint: Some(tr::fonts::hint),
-        availability: Some(with_fonts),
-        ..user(Setting::UserFonts, tr::fonts::heading, nowhere)
-    },
-    Entry {
-        hint: Some(tr::settings::typing_notices_hint),
-        ..user(
-            Setting::UserPrivacyTyping,
-            tr::settings::typing_notices,
-            || vec![tr::settings::privacy()],
-        )
-    },
-    Entry {
-        hint: Some(tr::blocking::blocked_users_hint),
-        ..user(Setting::UserBlocked, tr::blocking::blocked_users, nowhere)
-    },
-    Entry {
         availability: Some(|context| offered_if(context.other_servers)),
         ..user(
+            Section::OtherServers,
             Setting::UserOtherServers,
             tr::deployments::other_servers,
             nowhere,
@@ -725,21 +817,46 @@ pub static USER_SETTINGS: &[Entry<UserContext, ()>] = &[
     Entry {
         hint: Some(tr::bots::developer_mode_hint),
         ..user(
+            Section::Developer,
             Setting::UserDeveloperMode,
             tr::bots::developer_mode,
-            nowhere,
+            developer,
         )
     },
     Entry {
         hint: Some(tr::bots::id_wizard_hint),
         ..user(
+            Section::Developer,
             Setting::UserDeveloperIdWizard,
             tr::bots::id_wizard,
             developer,
         )
     },
-    user(Setting::UserDeveloperBots, tr::bots::manage, developer),
+    user(
+        Section::Developer,
+        Setting::UserDeveloperBots,
+        tr::bots::manage,
+        developer,
+    ),
 ];
+
+/// What `setting` is called, and its hint, as they are said together.
+pub(super) fn said_as(setting: Setting) -> String {
+    fn named<Context, Tab>(entries: &[Entry<Context, Tab>], setting: Setting) -> Option<String> {
+        let entry = entries.iter().find(|entry| entry.id == setting)?;
+        let hint = entry.hint.map(|hint| hint());
+        Some(
+            std::iter::once((entry.label)())
+                .chain(hint)
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
+    }
+    named(USER_SETTINGS, setting)
+        .or_else(|| named(COMMUNITY_SETTINGS, setting))
+        .or_else(|| named(ADMIN_SETTINGS, setting))
+        .unwrap_or_default()
+}
 
 /// What decides which of a community's settings the reader may use.
 pub struct CommunityContext {

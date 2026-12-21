@@ -307,6 +307,10 @@ pub struct RadioGroup {
     layout: Axis,
     selected_index: Option<usize>,
     disabled: bool,
+    /// Aspen fork: see [`RadioGroup::accessibility_label`].
+    accessibility_label: Option<SharedString>,
+    /// Aspen fork: see [`RadioGroup::accessibility_description`].
+    accessibility_description: Option<SharedString>,
     on_click: Option<Rc<dyn Fn(&usize, &mut Window, &mut App) + 'static>>,
 }
 
@@ -320,6 +324,8 @@ impl RadioGroup {
             layout: Axis::Vertical,
             selected_index: None,
             disabled: false,
+            accessibility_label: None,       // Aspen fork
+            accessibility_description: None, // Aspen fork
             radios: vec![],
         }
     }
@@ -353,6 +359,19 @@ impl RadioGroup {
     /// the previous handler instead of calling both.
     pub fn on_change(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    /// Aspen fork: name the group for assistive technology, which says the name as focus enters
+    /// it, so it needs no labelled group around it.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// Aspen fork: what assistive technology says of the group after its name.
+    pub fn accessibility_description(mut self, description: impl Into<SharedString>) -> Self {
+        self.accessibility_description = Some(description.into());
         self
     }
 
@@ -422,6 +441,13 @@ impl RenderOnce for RadioGroup {
         group
             .gap_3()
             .refine_style(&self.style)
+            // Aspen fork.
+            .when_some(self.accessibility_label, |this, label| {
+                this.aria_label(label)
+            })
+            .when_some(self.accessibility_description, |this, description| {
+                this.aria_description(description)
+            })
             .children(self.radios.into_iter().enumerate().map(|(ix, mut radio)| {
                 let checked = selected_ix == Some(ix);
 

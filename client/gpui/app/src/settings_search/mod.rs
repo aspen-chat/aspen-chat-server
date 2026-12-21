@@ -440,6 +440,9 @@ impl Reveal {
                     window.focus_next(cx);
                     if !focus.contains_focused(window, cx) {
                         window.focus(&focus, cx);
+                        // The anchor is nothing to assistive technology, so what the reader was
+                        // taken to, which holds no control they can use, is said instead.
+                        crate::announce::announce(index::said_as(at.1), cx);
                     }
                     window.refresh();
                 });

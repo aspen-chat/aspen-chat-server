@@ -126,6 +126,16 @@ pub trait InLargeDialog: Styled + Sized {
             self.max_h(at_most)
         }
     }
+
+    /// What holds a scroller beside something that stays, and so is as tall whatever the scroller
+    /// holds: the rest of a screen the dialog fills, and `height` in any other.
+    fn stands_in_large(self, height: impl Into<Length> + Clone) -> Self {
+        if touch_only() {
+            self.fills_large()
+        } else {
+            self.h(height)
+        }
+    }
 }
 
 impl<E: Styled> InLargeDialog for E {}
