@@ -359,13 +359,16 @@ fn direct_messages(
     // going where the reader is.
     let shows_card = tr::profile::show(&pal.name);
     let row = |window: &Window| {
-        window.find_all_by_role(Role::Link).into_iter().find(|row| {
-            row.label()
-                .is_some_and(|label| label.starts_with(&shows_card))
-        })
+        let mut links = window.find_all_by_role(Role::Link).into_iter();
+        links.find(|row| row.description() == Some(&shows_card))
     };
     cx.update_window(window, |_, window, _| {
         let row = row(window).expect("the DM's row offers the other person's card");
+        assert_eq!(
+            row.label(),
+            Some(pal.name.as_str()),
+            "it is named like the others"
+        );
         assert_eq!(row.selected(), Some(true));
     })
     .unwrap();
