@@ -1658,8 +1658,15 @@ client does there ([Layout and touch](layout.md#touch)).
   which Escape declines but which a gesture made by accident would decline too: the call rings on.
   (The TypeScript app goes back beneath either, and the codes go with the page that holds them.)
 
-  With nothing open it is the platform's. `app/src/back.rs` and `conversation/tests/touch.rs` send the
-  gesture to each, alone and over one another.
+  With nothing open it goes back through the places the reader came by, those the browser's Back
+  returns to in the web build (The web build's page address, below), bringing back the account that
+  was in front there. The app keeps them itself (`page_address::History`, the latest 100), as no
+  browser does, and forgets an account's as it signs out. `Root` claims the gesture for that beneath
+  everything else, and only where there is somewhere to go back to: at the first place, on the
+  sign-in screens, and before them it is the platform's, and Android leaves the app, as it does its
+  own apps. (The TypeScript app stays, doing nothing.) `app/src/back.rs` and
+  `conversation/tests/touch.rs` send the gesture to each thing open, alone and over one another, and
+  the `back` example sends it from place to place.
 
 - **A finger held on a message** (`app/src/hold.rs`, `Conversation::open_actions`) opens its actions
   in such a sheet (`message_actions::sheet`): the quick reactions and Add a reaction, read as the
@@ -3459,8 +3466,9 @@ cargo-ndk, at the NDK version it names, and then the APK with the Gradle project
   keyboard. The bars' icons follow the app's scheme rather than the system's
   (`android/src/system_bars.rs`, which calls `MainActivity.setLightSystemBars`).
 - **Back.** The back key, the navigation bar's button, and the predictive back gesture reach GPUI as
-  its back gesture, with the gesture's progress; what is open over the page claims it (On a touch
-  screen), and when nothing does, Android's own back applies and the app goes to the background.
+  its back gesture, with the gesture's progress; what is open over the page claims it, and beneath
+  that the place come from (On a touch screen), and when nothing does, Android's own back applies
+  and the app goes to the background.
 - **Accessibility.** GPUI's AccessKit tree is given to Android's accessibility services through
   `accesskit_android`, on the activity's surface view.
 - **Suspending.** The surface is dropped when the app goes to the background and made again when it

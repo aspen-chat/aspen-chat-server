@@ -291,8 +291,22 @@ impl Root {
         self.note_accounts(cx);
     }
 
-    /// Tells the message boxes whether to say which account they post as, and redraws.
-    pub(super) fn note_accounts(&self, cx: &mut Context<Self>) {
+    /// Follows the accounts held, and which are signed in: tells the message boxes whether to say
+    /// which account they post as, and redraws.
+    pub(super) fn note_accounts(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let signed_in: Vec<&str> = std::iter::once((&self.front, Some(&self.screen)))
+                .chain(
+                    self.behind
+                        .iter()
+                        .map(|(held, screen)| (held, screen.as_ref())),
+                )
+                .filter(|(_, screen)| screen.is_some_and(|screen| client_of(screen).is_some()))
+                .map(|(held, _)| held.id.as_str())
+                .collect();
+            self.history.keep(|account| signed_in.contains(&account));
+        }
         let held = self
             .registry
             .as_ref()
@@ -305,7 +319,7 @@ impl Root {
     }
 
     /// Brings the account held as `id` to the front: its home, or the screens that sign in.
-    fn switch_to(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn switch_to(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.front.id == id {
             return;
         }

@@ -551,9 +551,9 @@ impl Home {
         self.settled.take()
     }
 
-    /// Opens the route the browser's Back or Forward led to: whatever the app settles on from
-    /// there takes that entry's place. An address of no route of the app says so.
-    #[cfg(target_family = "wasm")]
+    /// Opens the route the browser's Back or Forward, or the platform's back, led to: whatever the
+    /// app settles on from there takes that entry's place. An address of no route of the app says
+    /// so.
     pub(crate) fn come_back(
         &mut self,
         route: Option<&PageRoute>,
