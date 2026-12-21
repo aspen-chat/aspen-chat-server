@@ -72,6 +72,8 @@ pub struct Seeded {
     pub community: CommunityId,
     /// The text channel holding the conversation.
     pub channel: ChannelId,
+    /// Its second text channel, `random`, where nothing is posted.
+    pub other: ChannelId,
     /// The conversation's last message.
     pub newest: MessageId,
 }
@@ -86,10 +88,11 @@ pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded
     let community = shared_community(&owner, &other);
     let channel = default_channel(&community);
     let community = community.id;
-    block_on(owner.call(operations::create_channel(&request(json!({
+    let random = block_on(owner.call(operations::create_channel(&request(json!({
         "community": community, "name": "random", "sortIndex": 1, "ty": "text",
     })))))
-    .expect("making a second channel");
+    .expect("making a second channel")
+    .id;
     let lines = [
         "Markdown: **strong**, *emphasis*, ~~struck~~, `inline code`, a link to \
          <https://example.com/release>, and a spoiler: ||the build is green||.",
@@ -137,6 +140,7 @@ pub fn seed_community(io: &Io, origin: &str, owner: &str, other: &str) -> Seeded
     Seeded {
         community,
         channel,
+        other: random,
         newest,
     }
 }

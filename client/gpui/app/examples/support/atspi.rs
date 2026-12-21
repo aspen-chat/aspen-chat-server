@@ -162,6 +162,44 @@ impl Auditor {
         assert_eq!(answer["reached"], true, "reaching the {role} at {at}");
     }
 
+    /// Has the auditor hold every node on screen, as a screen reader holds what it has spoken of,
+    /// for [`Auditor::held`] to look at after the app has changed. An audit ends it.
+    pub fn hold(&mut self) {
+        let answer = self.ask(json!({ "cmd": "hold" }));
+        assert!(answer["held"].as_u64().unwrap() > 10, "held: {answer}");
+    }
+
+    /// Checks nothing in the tree is defunct to a reader that has held it since [`Auditor::hold`],
+    /// keeping a violation under `step` for what is: a screen reader says nothing of it, however
+    /// it is reached.
+    pub fn held(&mut self, step: &str) {
+        let answer = self.ask(json!({ "cmd": "held" }));
+        let dead = answer["defunct"].as_array().unwrap();
+        println!(
+            "held after {step}: {} nodes; defunct: {}",
+            answer["held"], answer["defunct"]
+        );
+        if let Some(first) = dead.first() {
+            self.violations.push(format!(
+                "{step}: defunct: {} nodes on screen are dead to a screen reader, among them {}",
+                dead.len(),
+                first.as_str().unwrap()
+            ));
+        }
+    }
+
+    /// The node focus is on, as AT-SPI gives it.
+    pub fn focused(&mut self) -> Option<Value> {
+        fn within(node: &Value) -> Option<&Value> {
+            let children = node["children"].as_array().unwrap();
+            children.iter().find_map(within).or_else(|| {
+                let states = node["states"].as_array().unwrap();
+                states.contains(&json!("focused")).then_some(node)
+            })
+        }
+        within(&self.dump()).cloned()
+    }
+
     /// Sets the contrast the stand-in desktop portal asks for, telling whoever listens.
     pub fn ask_contrast(&mut self, high: bool) {
         self.ask(json!({ "cmd": "contrast", "value": u32::from(high) }));
