@@ -8,9 +8,9 @@
 //! tag amid Arabic are drawn in their colours, and nothing else is, their elements lie where they
 //! do, and the custom emoji between them is drawn there: a line's glyphs lie in the order they are
 //! seen, not in the order of its text. Last, what a hidden spoiler hides ([`concealed`]) is not
-//! seen, however much around it is selected, nor copied, nor named by a tooltip. The deployment
-//! must allow registration without an invite. A development build only, since the address is plain
-//! HTTP at this machine.
+//! seen, however much around it is selected, nor copied, nor named by a tooltip, and a custom emoji
+//! shown again is copied as its name. The deployment must allow registration without an invite. A
+//! development build only, since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -53,7 +53,7 @@ fn main() {
         &member_name,
         &seeded.channel,
         &format!(
-            "مرحبا <{RIGHT_TO_LEFT_LINK}> و <:{}> و <@{}>",
+            "مرحبا <{RIGHT_TO_LEFT_LINK}> <:{}> <@{}>",
             emoji.0, owner_id.0
         ),
     );
@@ -210,16 +210,7 @@ fn concealed(
             // A press beside the text selects nothing, and ends what was selected.
             let beside = point(row.right() - px(8.), last.center().y);
             let (from, to) = ends.unwrap_or((beside, beside));
-            cx.update_window(window, |_, window, cx| {
-                window.pointer_down(from, MouseButton::Left, cx);
-                window.render_frame(cx);
-                window.pointer_move(to, Some(MouseButton::Left), cx);
-                window.render_frame(cx);
-                window.pointer_up(to, MouseButton::Left, cx);
-                // Off the message, whose look changes under the pointer.
-                window.pointer_move(point(px(4.), px(4.)), None, cx);
-            })
-            .unwrap();
+            drag(cx, window, from, to);
             settle(cx, window, |_| true);
             save(
                 cx,
@@ -258,12 +249,7 @@ fn concealed(
             if ends.is_none() {
                 continue;
             }
-            cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("nothing".into())));
-            press(cx, window, "ctrl-c");
-            let copied = cx
-                .update(|cx| cx.read_from_clipboard())
-                .and_then(|copied| copied.text())
-                .expect("the text copied");
+            let copied = copy(cx, window);
             let mut lines: Vec<_> = (0..count).map(line).collect();
             if selected == "within" {
                 lines[0] = "ends.".to_owned();
@@ -297,7 +283,7 @@ fn concealed(
         }
     }
     assert!(told.is_empty(), "what a hidden spoiler hides: {told:#?}");
-    // Revealed, the custom emoji is named to the pointer, as any is.
+    // Revealed, the custom emoji is named to the pointer, and copied as its name, as any is.
     let emoji = &blocks[2];
     cx.update_window(window, |_, window, cx| {
         click_at(window, emoji.center(), cx);
@@ -305,7 +291,40 @@ fn concealed(
     .unwrap();
     assert!(told_there(emoji, cx), "no tooltip names a revealed emoji");
     save(cx, window, directory, "spoilers-revealed");
+    let (from, to) = (
+        point(whole.0.x, emoji.center().y),
+        point(emoji.right() + px(44.), emoji.center().y),
+    );
+    drag(cx, window, from, to);
+    assert_eq!(copy(cx, window), "Line 2 :magenta: ends.");
     println!("{count} spoilers show, copy, and tell nothing of what they hide");
+}
+
+/// Selects from `from` to `to`, leaving the pointer off the message, whose look changes under it.
+fn drag(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    from: Point<Pixels>,
+    to: Point<Pixels>,
+) {
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.render_frame(cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.render_frame(cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+        window.pointer_move(point(px(4.), px(4.)), None, cx);
+    })
+    .unwrap();
+}
+
+/// What Ctrl+C copies of the selection.
+fn copy(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> String {
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("nothing".into())));
+    press(cx, window, "ctrl-c");
+    cx.update(|cx| cx.read_from_clipboard())
+        .and_then(|copied| copied.text())
+        .expect("the text copied")
 }
 
 /// Short enough that its line does not wrap.
@@ -319,9 +338,9 @@ fn magenta() -> Vec<u8> {
     bytes.into_inner()
 }
 
-/// Fails unless the link and the tag of `person` in `message`, a line of Arabic, are drawn in
-/// their own colours where they lie, and the text around them in neither, and the custom emoji
-/// between them is drawn there.
+/// Fails unless the link and the tag of `person` in `message`, a line that reads right to left with
+/// no Arabic between them, stand in the order they were written, each in its own colours where it
+/// lies, and the text around them in neither, with the custom emoji between them drawn there.
 fn colored(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,

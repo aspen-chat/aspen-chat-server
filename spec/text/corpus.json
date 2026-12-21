@@ -164,6 +164,24 @@
       "features": []
     },
     {
+      "id": "bidi-isolated-names",
+      "text": "مرحبا https://a.example/b \u2067@Kate\u2069 \u2067@Sam\u2069 — أهلا",
+      "what": "Names in a right-to-left paragraph, each held apart by isolates, after a link with none and before Arabic: each stands left of what was written before it, not joined with the link and the next name as one left-to-right piece.",
+      "features": []
+    },
+    {
+      "id": "bidi-isolated-names-between-latin",
+      "text": "مرحبا https://a.example/b \u2067@Kate\u2069 \u2067@Sam\u2069 — hello",
+      "what": "The same with a Latin word after the names: between two left-to-right words of a right-to-left paragraph the names follow those words' order, each still reading right to left within itself.",
+      "features": []
+    },
+    {
+      "id": "bidi-isolated-names-in-latin",
+      "text": "hello \u2066@أحمد\u2069 \u2066@محمد\u2069 and \u2066@Kate\u2069",
+      "what": "Arabic names in a left-to-right paragraph, each held apart by isolates, which stand in the order they were written.",
+      "features": []
+    },
+    {
       "id": "devanagari-conjuncts",
       "text": "हिन्दी क्षत्रिय स्त्री कृष्ण धर्म प्रार्थना द्वारा",
       "what": "Devanagari conjuncts (क्ष, त्र, स्त्र, द्व), the reph (र्म), the pre-base vowel sign of हि, and \u0943.",

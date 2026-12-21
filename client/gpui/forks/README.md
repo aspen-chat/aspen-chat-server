@@ -814,6 +814,10 @@ rm Cargo.lock
     a page leaves out what is `user-select: none`: a copy goes without it, and
     `TextSelectionRun::selected` gives a participant the rest to draw selected. The client leaves
     out what a hidden spoiler hides. Upstream selects the whole of a run.
+  - `TextSelectionRun::copying_as` copies some of a run's text as other text, as a page copies a
+    picture as its `alt`, and `TextSelectionRun::copied` is what a copy of part of the run gives.
+    The client copies a custom emoji as its name, and as nothing the marks that hold a name's
+    direction apart from its line's. Upstream copies the run's own text.
 
   And in what a disabled control tells assistive technology: `A11yDisabledExt::a11y_disabled` takes
   back every action but focus (`src/a11y_disabled.rs`), since a control that only keeps a press from

@@ -17,6 +17,7 @@ pub struct SelectableLine {
     layout: TextLayout,
     child: AnyElement,
     left_out: Rc<[Range<usize>]>,
+    copied_as: Rc<[(Range<usize>, SharedString)]>,
 }
 
 impl SelectableLine {
@@ -34,6 +35,7 @@ impl SelectableLine {
             layout,
             child: child.into_any_element(),
             left_out: Rc::default(),
+            copied_as: Rc::default(),
         }
     }
 
@@ -44,10 +46,17 @@ impl SelectableLine {
         self
     }
 
+    /// Copies each of `ranges` of the text, in order and apart, as the text beside it.
+    pub fn copying_as(mut self, ranges: Vec<(Range<usize>, SharedString)>) -> Self {
+        self.copied_as = ranges.into();
+        self
+    }
+
     /// The line as the window's selection takes part in it, drawn within `bounds`.
     fn run(&self, bounds: Bounds<Pixels>) -> TextSelectionRun {
         TextSelectionRun::new(self.text.clone(), self.layout.clone(), bounds)
             .leaving_out(self.left_out.clone())
+            .copying_as(self.copied_as.clone())
     }
 }
 
@@ -92,12 +101,7 @@ impl Element for SelectableLine {
             },
         );
         // What the line gives a copy made before it is painted with the selection it is in.
-        let whole: String = self
-            .run(Bounds::default())
-            .selected(0..self.text.len())
-            .into_iter()
-            .map(|range| &self.text[range])
-            .collect();
+        let whole = self.run(Bounds::default()).copied(0..self.text.len());
         handle.set_fallback_copy_text(whole, cx);
         (self.child.request_layout(window, cx), handle)
     }
