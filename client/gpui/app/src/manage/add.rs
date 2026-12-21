@@ -12,7 +12,7 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::joining::invites::InviteManager;
 use crate::layout::IconButton as _;
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::spoken;
 use aspen_client_core::community_settings::{Preset, explain, preset_overrides};
 use aspen_client_core::i18n::tr;
@@ -227,17 +227,15 @@ impl CreateChannel {
                 });
             }
         };
-        let menu = Button::new("create-channel-category")
-            .outline()
-            .label(shown)
-            .icon(Icon::CaretDown.sized(14.))
-            .accessibility_label(tr::category_label())
-            .named_menu(tr::category_label(), move |menu, _, _| {
+        let menu = dropdown("create-channel-category", tr::category_label(), shown).named_menu(
+            tr::category_label(),
+            move |menu, _, _| {
                 let menu = menu.item(PopupMenuItem::new(tr::no_category()).on_click(choose(None)));
                 categories.iter().fold(menu, |menu, (id, name)| {
                     menu.item(PopupMenuItem::new(name.clone()).on_click(choose(Some(*id))))
                 })
-            });
+            },
+        );
         Some(labelled(tr::category_label().into(), menu))
     }
 }

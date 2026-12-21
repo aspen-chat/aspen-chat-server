@@ -16,7 +16,7 @@ use super::live::Calls;
 use crate::dialogs::{self, Enter};
 use crate::icons::Icon;
 use crate::manage::{failed, hint, labelled};
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::spoken::said;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::call_files::{
@@ -720,25 +720,25 @@ impl Render for OfferForm {
         };
         let validity = {
             let form = form.clone();
-            Button::new("offer-validity")
-                .outline()
-                .label(validity_name(self.validity))
-                .icon(Icon::CaretDown.sized(14.))
-                .accessibility_label(tr::files::valid_for())
-                .named_menu(tr::files::valid_for(), move |menu, _, _| {
-                    VALIDITY_CHOICES.iter().fold(menu, |menu, seconds| {
-                        let (form, seconds) = (form.clone(), *seconds);
-                        menu.item(
-                            gpui_kit::component::menu::PopupMenuItem::new(validity_name(seconds))
-                                .on_click(move |_, _, cx| {
-                                    let _ = form.update(cx, |form, cx| {
-                                        form.validity = seconds;
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                    })
+            dropdown(
+                "offer-validity",
+                tr::files::valid_for(),
+                validity_name(self.validity),
+            )
+            .named_menu(tr::files::valid_for(), move |menu, _, _| {
+                VALIDITY_CHOICES.iter().fold(menu, |menu, seconds| {
+                    let (form, seconds) = (form.clone(), *seconds);
+                    menu.item(
+                        gpui_kit::component::menu::PopupMenuItem::new(validity_name(seconds))
+                            .on_click(move |_, _, cx| {
+                                let _ = form.update(cx, |form, cx| {
+                                    form.validity = seconds;
+                                    cx.notify();
+                                });
+                            }),
+                    )
                 })
+            })
         };
         let pick = |how: How| {
             let form = form.clone();

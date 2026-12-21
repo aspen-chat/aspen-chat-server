@@ -13,7 +13,7 @@ use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use crate::manage::{Send, failed, open_confirm_then};
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::qr::invite_qr;
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::{RegistrationInvite, RegistrationInviteRequest};
@@ -320,31 +320,28 @@ impl Invites {
             v_flex()
                 .gap_1()
                 .child(label(tr::qr::dual_community()))
-                .child(
-                    h_flex().child(
-                        Button::new("invite-community")
-                            .outline()
-                            .label(chosen)
-                            .icon(Icon::CaretDown.sized(14.))
-                            .named_menu(tr::qr::dual_community(), move |menu, _, _| {
-                                let choices = std::iter::once((None, tr::qr::dual_no_community()))
-                                    .chain(
-                                        communities
-                                            .iter()
-                                            .map(|(id, name)| (Some(*id), name.clone())),
-                                    );
-                                choices.fold(menu, |menu, (id, name)| {
-                                    let view = view.clone();
-                                    menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
-                                        let _ = view.update(cx, |view, cx| {
-                                            view.community = id;
-                                            cx.notify();
-                                        });
-                                    }))
-                                })
-                            }),
+                .child(h_flex().child(
+                    dropdown("invite-community", tr::qr::dual_community(), chosen).named_menu(
+                        tr::qr::dual_community(),
+                        move |menu, _, _| {
+                            let choices = std::iter::once((None, tr::qr::dual_no_community()))
+                                .chain(
+                                    communities
+                                        .iter()
+                                        .map(|(id, name)| (Some(*id), name.clone())),
+                                );
+                            choices.fold(menu, |menu, (id, name)| {
+                                let view = view.clone();
+                                menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                                    let _ = view.update(cx, |view, cx| {
+                                        view.community = id;
+                                        cx.notify();
+                                    });
+                                }))
+                            })
+                        },
                     ),
-                )
+                ))
         });
         v_flex()
             .id("invite-create-form")

@@ -9,7 +9,7 @@ use crate::copy_id::{self, CopyIdButton, IdThing};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::labelled;
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::admin::{ColumnSort, OffsetPage, PAGE_SIZES, SEARCH_DELAY_MS, SortState};
 use aspen_client_core::i18n::{figures, tr};
@@ -243,12 +243,10 @@ impl<R: 'static> Directory<R> {
         let label = tr::admin::rows_per_page();
         let current = self.size;
         let directory = cx.entity().downgrade();
-        let button = Button::new(SharedString::from(format!("{}-page-size", self.shape.id)))
-            .outline()
+        let id = SharedString::from(format!("{}-page-size", self.shape.id));
+        let button = dropdown(id, label.clone(), figures::count(current))
             .small()
-            .label(figures::count(current))
-            .icon(Icon::CaretDown.sized(14.))
-            .accessibility_label(label.clone())
+            .w_20()
             .named_menu(label.clone(), move |menu, _, _| {
                 PAGE_SIZES.iter().fold(menu, |menu, size| {
                     let (directory, size) = (directory.clone(), *size);
