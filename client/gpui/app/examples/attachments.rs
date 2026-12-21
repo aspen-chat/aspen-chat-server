@@ -1,8 +1,9 @@
 //! Drives what a message shows besides its text headlessly against a running deployment and saves
 //! each state as a PNG: pictures with and without the server's smaller copies, more than fit
-//! inline, a spoiler, text and code files, other files, an SVG, a video, custom emoji in text and
-//! in reactions, link previews, and a video card played in the desktop's browser view, full
-//! screen among it.
+//! inline, the gallery (left by a click on nothing in particular, and drawing a picture no larger
+//! than its file), a spoiler, text and code files, other files, an SVG, a video, custom emoji in
+//! text and in reactions, link previews, and a video card played in the desktop's browser view,
+//! full screen among it.
 //! `cargo build -p aspen-browser && cargo run -p aspen_gpui --example attachments --
 //! http://127.0.0.1:18820 <directory>`; the helper is `ASPEN_BROWSER`, or the one cargo built
 //! beside this example's directory.
@@ -38,7 +39,9 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click, click_label, find_with_role, linger, save, settle, shows_box};
+use support::drive::{
+    click, click_box, click_label, find_with_role, linger, save, settle, shows_box, within,
+};
 use support::{picture, upload};
 
 /// The page and the video whose previews the deployment fetches.
@@ -115,6 +118,8 @@ fn main() {
     shows(&mut cx, window, &tr::view_all_images(5));
     linger(&mut cx, window, Duration::from_secs(2));
     save(&mut cx, window, &directory, "more-pictures");
+    // Focus is in the message box as the gallery opens, and goes back there as it closes.
+    click_box(&mut cx, window, "general");
     click_label(&mut cx, window, &tr::view_all_images(5));
     shows(&mut cx, window, &tr::gallery::label());
     linger(&mut cx, window, Duration::from_secs(1));
@@ -125,6 +130,98 @@ fn main() {
         .unwrap();
     current(&mut cx, window, "Image: photo-4.png");
     save(&mut cx, window, &directory, "gallery-next");
+    cx.update_window(window, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    gone(&mut cx, window, &tr::gallery::label());
+    let after_escape = focused(&mut cx, window);
+    assert!(
+        after_escape.iter().any(|path| path.contains("message-box")),
+        "focus went to {after_escape:?}, not back to the message box, as the gallery closed"
+    );
+    // A click on nothing in particular leaves as Escape does, focus going back to the same place:
+    // beside the picture, and in the row of thumbnails beside them. One on the picture, or on a
+    // thumbnail, does not.
+    let beside_picture: fn(&Window) -> Point<Pixels> = |window| {
+        let picture = find_with_role(window, "Image: photo-4.png", Role::Image).bounds();
+        point(picture.left() - px(24.), picture.center().y)
+    };
+    let beside_thumbnails: fn(&Window) -> Point<Pixels> = |window| {
+        let first = window
+            .find_all_by_label("Image: photo-0.png")
+            .into_iter()
+            .find(|element| within(element, "gallery-thumbnail"))
+            .expect("the first thumbnail")
+            .bounds();
+        point(first.left() - px(24.), first.center().y)
+    };
+    for (beside, at) in [
+        ("the picture", beside_picture),
+        ("the thumbnails", beside_thumbnails),
+    ] {
+        click_box(&mut cx, window, "general");
+        click_label(&mut cx, window, &tr::view_all_images(5));
+        current(&mut cx, window, "Image: photo-3.png");
+        linger(&mut cx, window, Duration::from_millis(500));
+        cx.update_window(window, |_, window, cx| {
+            let picture = find_with_role(window, "Image: photo-3.png", Role::Image);
+            click(window, &picture, cx);
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            let thumbnail = window
+                .find_all_by_label("Image: photo-4.png")
+                .into_iter()
+                .find(|element| within(element, "gallery-thumbnail"))
+                .expect("the last thumbnail");
+            click(window, &thumbnail, cx);
+        })
+        .unwrap();
+        current(&mut cx, window, "Image: photo-4.png");
+        cx.update_window(window, |_, window, cx| {
+            let place = at(window);
+            click_at(window, place, cx);
+        })
+        .unwrap();
+        gone(&mut cx, window, &tr::gallery::label());
+        assert_eq!(
+            focused(&mut cx, window),
+            after_escape,
+            "a click beside {beside} left focus elsewhere than Escape"
+        );
+    }
+
+    // A picture whose message says it is larger than its file is drawn no larger than the
+    // file, one of its pixels to a logical pixel, in the gallery.
+    let overstated = upload(
+        &me,
+        &io,
+        picture(320, 240, ImageFormat::Png, [90, 60, 200]),
+        "overstated.png",
+        "image/png",
+        json!({ "width": 1280, "height": 960 }),
+    );
+    wait_for_previews(&me, &[overstated]);
+    post(&me, channel, "Said to be larger", &[overstated]);
+    shows(&mut cx, window, "Image: overstated.png");
+    cx.update_window(window, |_, window, cx| {
+        let inline = find_with_role(window, "Image: overstated.png", Role::Button);
+        click(window, &inline, cx);
+    })
+    .unwrap();
+    shows(&mut cx, window, &tr::gallery::label());
+    until(
+        &mut cx,
+        window,
+        "the overstated picture at its own size",
+        |window| {
+            window
+                .find_all_by_label("Image: overstated.png")
+                .iter()
+                .filter(|element| element.role() == Some(Role::Image))
+                .any(|element| element.bounds().size == size(px(320.), px(240.)))
+        },
+    );
+    save(&mut cx, window, &directory, "gallery-own-size");
     cx.update_window(window, |_, window, cx| window.press("escape", cx))
         .unwrap();
     gone(&mut cx, window, &tr::gallery::label());
@@ -496,6 +593,26 @@ fn post(me: &Client, channel: ChannelId, content: &str, attachments: &[Attachmen
 
 /// Where the screens go, and the screen of a drive that is stuck.
 static SCREENS: OnceLock<PathBuf> = OnceLock::new();
+
+/// The paths of what has focus.
+fn focused(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Vec<String> {
+    cx.update_window(window, |_, window, _| {
+        window
+            .elements()
+            .into_iter()
+            .filter(|element| element.try_focused().ok().flatten() == Some(true))
+            .map(|element| format!("{:?}", element.path()))
+            .collect()
+    })
+    .unwrap()
+}
+
+/// Clicks at `position`.
+fn click_at(window: &mut Window, position: Point<Pixels>, cx: &mut App) {
+    window.pointer_move(position, None, cx);
+    window.pointer_down(position, MouseButton::Left, cx);
+    window.pointer_up(position, MouseButton::Left, cx);
+}
 
 /// Runs the app until something labelled `label` is drawn.
 fn shows(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {

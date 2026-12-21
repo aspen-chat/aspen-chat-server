@@ -792,6 +792,15 @@ it. While the ID wizard is on, every file offers to copy its id (`attachments::c
 file's chip, in a text card's head, and over a picture, a poster, or a covered card's cover, where
 it stays usable without revealing what the cover hides.
 
+The gallery (`app::gallery`, `ImageGallery.tsx`) fits each picture to its stage and never draws it
+larger than the file it shows, one of the file's pixels to a logical pixel, as a browser draws an
+`img`: once the file is decoded its own size decides, whatever its message says, and until then the
+message's size keeps its room, whichever copy stands in. Its neighbours, the swipe between them, and
+a spoiler's cover take the same room; a zoom keeps its own limits. A click pressed and let go on
+nothing in particular, neither the picture, a control, nor a thumbnail, closes it as Escape does,
+focus going back where it was; the row of thumbnails takes the pointer only where a thumbnail is.
+`--example attachments` checks both.
+
 What differs from the TypeScript client:
 
 - **Blur.** GPUI has no blur, so a spoilered picture or poster is covered by a picture of itself
