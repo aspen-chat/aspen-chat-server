@@ -298,6 +298,10 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     shows: that it is selected or a button pressed, within its bounds, and that it has the
     keyboard's focus, around them. Blurred shadows are not drawn. `Window::painted_shadows` gives a
     test the shadows drawn. 0.3.0 knows nothing of forced colours.
+  - An emoji in a run of no colour is not drawn (`paint_line` in `src/text_system/line.rs`), as the
+    run's other glyphs are not seen, so a hidden spoiler hides its emoji too;
+    `Window::painted_pictures` gives a test the emoji and pictures drawn. Upstream draws an emoji in
+    its own colours whatever its run's is.
   - A control answers a finger around it, however small it is drawn (`src/window/touch_area.rs`):
     where `Window::set_touch_area` gives a size, an element with a click listener, or marked
     `touch_control`, is pressed anywhere in a square that large about its middle, the nearer of two
@@ -779,7 +783,11 @@ rm Cargo.lock
     graphemes the drag never crossed;
   - `TextSelectionRegistration::in_paint_order` and `TextSelectionHandle::projected_copy_text` are
     public, so a participant of the client's own is ordered by where it is painted and redraws when
-    what it adds to a copy changes, as the crate's own `SelectableText` does.
+    what it adds to a copy changes, as the crate's own `SelectableText` does;
+  - `TextSelectionRun::leaving_out` leaves some of a run's text out of every selection across it, as
+    a page leaves out what is `user-select: none`: a copy goes without it, and
+    `TextSelectionRun::selected` gives a participant the rest to draw selected. The client leaves
+    out what a hidden spoiler hides. Upstream selects the whole of a run.
 
   And in what a disabled control tells assistive technology: `A11yDisabledExt::a11y_disabled` takes
   back every action but focus (`src/a11y_disabled.rs`), since a control that only keeps a press from

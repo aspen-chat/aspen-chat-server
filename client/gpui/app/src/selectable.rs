@@ -6,6 +6,8 @@
 use crate::theme::{ActiveTokens as _, Selection, selection};
 use gpui_kit::base::{TextSelectionHandle, TextSelectionRegistration, TextSelectionRun};
 use gpui_kit::*;
+use std::ops::Range;
+use std::rc::Rc;
 
 /// A laid-out line of text, drawn by `child` (its `StyledText`, or what wraps one), that takes
 /// part in the window's selection.
@@ -14,6 +16,7 @@ pub struct SelectableLine {
     text: SharedString,
     layout: TextLayout,
     child: AnyElement,
+    left_out: Rc<[Range<usize>]>,
 }
 
 impl SelectableLine {
@@ -30,7 +33,21 @@ impl SelectableLine {
             text: text.into(),
             layout,
             child: child.into_any_element(),
+            left_out: Rc::default(),
         }
+    }
+
+    /// Leaves `ranges` of the text, in order and apart, out of the selection, however much around
+    /// them it takes: they are not drawn selected, and a copy goes without them.
+    pub fn leaving_out(mut self, ranges: Vec<Range<usize>>) -> Self {
+        self.left_out = ranges.into();
+        self
+    }
+
+    /// The line as the window's selection takes part in it, drawn within `bounds`.
+    fn run(&self, bounds: Bounds<Pixels>) -> TextSelectionRun {
+        TextSelectionRun::new(self.text.clone(), self.layout.clone(), bounds)
+            .leaving_out(self.left_out.clone())
     }
 }
 
@@ -74,7 +91,14 @@ impl Element for SelectableLine {
                 (kept.handle.clone(), kept)
             },
         );
-        handle.set_fallback_copy_text(self.text.clone(), cx);
+        // What the line gives a copy made before it is painted with the selection it is in.
+        let whole: String = self
+            .run(Bounds::default())
+            .selected(0..self.text.len())
+            .into_iter()
+            .map(|range| &self.text[range])
+            .collect();
+        handle.set_fallback_copy_text(whole, cx);
         (self.child.request_layout(window, cx), handle)
     }
 
@@ -109,21 +133,20 @@ impl Element for SelectableLine {
         cx: &mut App,
     ) {
         let copied = handle.projected_copy_text(cx);
-        let projection = handle.update_runs(
-            &[TextSelectionRun::new(
-                self.text.clone(),
-                self.layout.clone(),
-                bounds,
-            )],
-            cx,
-        );
+        let run = self.run(bounds);
+        let projection = handle.update_runs(std::slice::from_ref(&run), cx);
         if copied != handle.projected_copy_text(cx) {
             window.refresh();
         }
         // The text draws its selection itself, over its runs' backgrounds (code, a tag) and
         // beneath its glyphs, which it draws in the selection's ink.
         let Selection { ground, ink } = selection(cx.tokens());
-        let ranges: Vec<_> = projection.ranges().iter().flatten().cloned().collect();
+        let ranges: Vec<_> = projection
+            .ranges()
+            .iter()
+            .flatten()
+            .flat_map(|range| run.selected(range.clone()))
+            .collect();
         self.layout
             .set_selected((!ranges.is_empty()).then(|| SelectedText {
                 ranges,

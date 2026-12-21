@@ -3978,6 +3978,13 @@ impl Window {
         self.rendered_frame.scene.shadows.clone()
     }
 
+    /// Aspen fork: the emoji and pictures in the most recently rendered frame's scene, which are
+    /// drawn in their own colours, as [`Self::painted_quads`] gives its quads.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_pictures(&self) -> Vec<PolychromeSprite> {
+        self.rendered_frame.scene.polychrome_sprites.clone()
+    }
+
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
         self.platform_window.resize(size);

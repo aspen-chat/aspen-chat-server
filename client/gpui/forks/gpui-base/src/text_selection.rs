@@ -388,6 +388,8 @@ pub struct TextSelectionRun {
     bounds: Bounds<Pixels>,
     /// The boundary a triple-click drag snaps to in this run.
     triple_click: TripleClickSelection,
+    /// Aspen fork: what of `text` no selection takes ([`Self::leaving_out`]).
+    left_out: Rc<[Range<usize>]>,
 }
 
 #[derive(Clone, Copy)]
@@ -406,7 +408,31 @@ impl TextSelectionRun {
             layout,
             bounds,
             triple_click: TripleClickSelection::LogicalLine,
+            left_out: Rc::default(),
         }
+    }
+
+    /// Aspen fork: leaves `ranges` of the text out of every selection across it, as a page
+    /// leaves out what is `user-select: none`: a copy goes without them, and
+    /// [`Self::selected`] says what is left to draw selected. They are in order, apart, and on
+    /// character boundaries.
+    pub fn leaving_out(mut self, ranges: Rc<[Range<usize>]>) -> Self {
+        self.left_out = ranges;
+        self
+    }
+
+    /// Aspen fork: what a selection from `range.start` to `range.end` takes of the text: the
+    /// whole of it but for what is left out ([`Self::leaving_out`]), in order.
+    pub fn selected(&self, range: Range<usize>) -> Vec<Range<usize>> {
+        let mut selected = Vec::with_capacity(self.left_out.len() + 1);
+        let mut from = range.start;
+        for left_out in self.left_out.iter() {
+            selected.push(from..left_out.start.min(range.end));
+            from = from.max(left_out.end);
+        }
+        selected.push(from..range.end);
+        selected.retain(|range| !range.is_empty());
+        selected
     }
 
     /// Sets the run's logical order within the participant.
@@ -1290,11 +1316,13 @@ impl SelectableTextState {
                 state.as_ref().map(|range| {
                     debug_assert!(run.text.is_char_boundary(range.start));
                     debug_assert!(run.text.is_char_boundary(range.end));
-                    (
-                        run.document_order,
-                        index,
-                        run.text[range.clone()].to_string(),
-                    )
+                    // Aspen fork: without what the run leaves out.
+                    let text: String = run
+                        .selected(range.clone())
+                        .into_iter()
+                        .map(|range| &run.text[range])
+                        .collect();
+                    (run.document_order, index, text)
                 })
             })
             .collect::<Vec<_>>();
@@ -2377,10 +2405,17 @@ impl WindowSelectionState {
                     .upgrade()
                     .is_some_and(|participant| {
                         let participant = participant.read(cx);
-                        project_ranges(participant.snapshot, &participant.runs.borrow())
+                        // Aspen fork: what a run leaves out is not selected.
+                        let runs = participant.runs.borrow();
+                        project_ranges(participant.snapshot, &runs)
                             .ranges()
                             .iter()
-                            .any(|range| range.as_ref().is_some_and(|range| !range.is_empty()))
+                            .zip(runs.iter())
+                            .any(|(range, run)| {
+                                range
+                                    .as_ref()
+                                    .is_some_and(|range| !run.selected(range.clone()).is_empty())
+                            })
                     })
             })
     }

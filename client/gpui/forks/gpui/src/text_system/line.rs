@@ -948,7 +948,10 @@ fn paint_line(
                 let content_mask = window.content_mask();
                 if max_glyph_bounds.intersects(&content_mask.bounds) {
                     let vertical_offset = point(px(0.0), glyph.position.y);
-                    if glyph.is_emoji {
+                    if glyph.is_emoji && color.is_transparent() {
+                        // Aspen fork: text in no colour is not seen, its emoji with it, which
+                        // are drawn in their own colours in a run of any other.
+                    } else if glyph.is_emoji {
                         window.paint_emoji(
                             glyph_origin + baseline_offset + vertical_offset,
                             run.font_id,
