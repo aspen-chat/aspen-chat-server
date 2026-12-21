@@ -54,6 +54,7 @@ use crate::media_store::{PresignedUpload, Promotion, Served};
 use crate::t;
 use crate::{AttachmentId, ChannelId, EventScope, Loadable, MessageId, UserId, publish_event};
 use aspen_schema::{attachment, message, message_attachment};
+use aspen_wire::message_enum;
 use aspen_wire::message_enum::server_event::ServerEvent;
 use chrono::{DateTime, Utc};
 use diesel::{
@@ -327,6 +328,57 @@ impl Loadable for Attachment {
     fn id(&self) -> &Self::Id {
         &self.id
     }
+}
+
+impl Attachment {
+    /// Its wire record, at the URLs everyone who may read it is given: a review reads evidence at
+    /// URLs of its own (`api::attachment::attachment_for_review`).
+    pub fn record(self, state: &GlobalServerContext) -> message_enum::Attachment {
+        let download_url = state.media_store.public_url(&self.storage_key);
+        let preview = preview::of(state, &self);
+        let inline = shown_inline(&self.mime_type);
+        message_enum::Attachment {
+            id: self.id,
+            file_name: self.file_name,
+            mime_type: self.mime_type,
+            download_url,
+            width: self.width.and_then(|w| u32::try_from(w).ok()),
+            height: self.height.and_then(|h| u32::try_from(h).ok()),
+            inline,
+            description: self.description,
+            preview,
+            spoiler: self.spoiler,
+        }
+    }
+}
+
+/// The wire records of a message's files, `ids` in its order, read on `conn` inside the
+/// transaction that posts it, for its `create` event (`message::publish_created`). Posting holds
+/// each row locked once it has checked it, so every one is there; were one not, the post is
+/// refused as that check refuses it.
+pub(crate) async fn records_of(
+    state: &GlobalServerContext,
+    conn: &mut AsyncPgConnection,
+    ids: &[AttachmentId],
+) -> crate::Result<Vec<message_enum::Attachment>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut rows: std::collections::HashMap<AttachmentId, Attachment> = attachment::table
+        .select(Attachment::as_select())
+        .filter(attachment::id.eq_any(ids))
+        .load(conn)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    ids.iter()
+        .map(|id| {
+            rows.remove(id)
+                .map(|row| row.record(state))
+                .ok_or_else(|| crate::Error::Validation(t!("attachmentNotReady")))
+        })
+        .collect()
 }
 
 /// Loads the confirmed attachments among `ids`, in no particular order. Reservations that were

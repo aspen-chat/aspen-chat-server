@@ -25,7 +25,7 @@ use crate::{CommunityId, EventScope, MaybeLoaded, MessageId, UserId, publish_eve
 use aspen_schema::{community, message};
 pub use aspen_wire::message::CommunityGrowth;
 use aspen_wire::message::MessageKind;
-use aspen_wire::message_enum::server_event::{CommunityEvent, MessageEvent, ServerEvent};
+use aspen_wire::message_enum::server_event::{CommunityEvent, ServerEvent};
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
@@ -232,17 +232,7 @@ async fn announce(
         .execute(conn)
         .await?;
     crate::mention::record(conn, row.id, channel, &row.mentions).await?;
-    publish_event(
-        state,
-        conn,
-        EventScope::Channel(channel),
-        &ServerEvent::Message(MessageEvent::Create(crate::message::record(
-            &row,
-            Vec::new(),
-            Vec::new(),
-        ))),
-    )
-    .await?;
+    crate::message::publish_created_without_files(state, conn, &row).await?;
     Ok(())
 }
 

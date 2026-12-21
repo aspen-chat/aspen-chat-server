@@ -4039,6 +4039,120 @@ def marking_unread(world: World, check: Checks) -> None:
     world.stream.gather(0.8)
 
 
+def events_carry_what_they_show(world: World, check: Checks) -> None:
+    say("a message's create carries its files, and a read's channelRead the tags it leaves, as fresh reads give them")
+    stack, owner, member = world.stack, world.owner["token"], world.member
+    place = world.channel("carried")
+    bystander = world.recruit("bystander")
+    watching = stack.events(bystander["token"])
+    world.stream.gather(0.5)
+
+    def reserve(data: bytes, name: str, mime: str) -> dict:
+        return stack.api("POST", "/attachments", {"fileName": name, "mimeType": mime, "byteSize": len(data)}, owner)
+
+    def upload(handle: dict, data: bytes) -> None:
+        put = urllib.request.Request(handle["uploadUrl"], data=data, method="PUT",
+                                     headers={"content-type": handle["contentType"]})
+        urllib.request.urlopen(put, timeout=15).close()
+
+    def named(events: list[dict], file: str) -> list[dict]:
+        return [e for e in events if file in json.dumps(e)]
+
+    # Taken back before it is sent: nobody else ever hears of it.
+    withdrawn = reserve(b"never mind", "draft.txt", "text/plain")
+    upload(withdrawn, b"never mind")
+    stack.api("POST", f"/attachments/{withdrawn['id']}/confirm", token=owner)
+    stack.api("DELETE", f"/attachments/{withdrawn['id']}", token=owner)
+    # Offered in a message held while it uploads, which is then cancelled.
+    offered = reserve(b"second thoughts", "offered.txt", "text/plain")
+    status, text = stack.request("POST", f"/channels/{place}/messages",
+                                 {"content": "on second thought", "attachments": [offered["id"]], "mayHold": True},
+                                 owner)
+    held = json.loads(text) if status == 202 else {}
+    check("a message naming a file still uploading is held", status == 202, (status, text[:300]))
+    stack.api("DELETE", f"/users/@me/held-messages/{held.get('id')}", token=owner)
+    heard = world.stream.gather(1.0) + watching.gather(0.2)
+    check("a file taken back, or offered in a message taken back, reaches no one else",
+          not named(heard, withdrawn["id"]) and not named(heard, offered["id"]),
+          [e["serverEvent"] for e in heard])
+
+    # A file uploading as the message is sent, and a picture whose preview it waits for: posted
+    # later, as a held message is.
+    notes = reserve(b"meeting notes", "notes.txt", "text/plain")
+    photo = upload_picture(world, owner, picture())
+    status, text = stack.request("POST", f"/channels/{place}/messages",
+                                 {"content": "carried files", "attachments": [notes["id"], photo], "mayHold": True},
+                                 owner)
+    check("a message whose files are not ready is held", status == 202, (status, text[:300]))
+    early = world.stream.gather(0.5)
+    check("and nobody else hears of its files while it is",
+          not named(early, notes["id"]) and not named(early, photo), [e["serverEvent"] for e in early])
+    upload(notes, b"meeting notes")
+    stack.api("POST", f"/attachments/{notes['id']}/confirm", token=owner)
+    got: list[dict] = []
+    soon(lambda: bool(got.extend(world.stream.gather(0.2)) or of(got, "message", type="create",
+                                                                  content="carried files")), 30)
+    created = of(got, "message", type="create", content="carried files")
+    check("once posted, its create reaches the member", len(created) == 1, [e["serverEvent"] for e in got])
+    if created:
+        event = created[0]
+        fresh = stack.api("GET", f"/messages/{event['id']}?include=attachments", token=member["token"])
+        files = {f["id"]: f for f in fresh["included"]["attachments"]}
+        carried = event.get("included", {}).get("attachments", [])
+        check("carrying its files' records, in its order, as a fresh read gives them, field by field",
+              [f["id"] for f in carried] == fresh["data"]["attachments"] == [notes["id"], photo]
+              and carried == [files[f] for f in fresh["data"]["attachments"]],
+              {"carried": carried, "fresh": fresh})
+        check("the picture's preview among them", "preview" in (carried[1:] or [{}])[0], carried)
+        plain = world.post(place, "no files")
+        bare = of(world.stream.gather(1.0), "message", type="create", id=plain)
+        check("and a message with none carries none",
+              len(bare) == 1 and bare[0].get("included") == {"attachments": []}, bare)
+
+    hidden = world.channel("carried-hidden", overrides=[{"role": world.everyone, "allow": [], "deny": ["viewChannel"]}])
+    secret = upload_picture(world, owner, picture(64, 48))
+    stack.request("POST", f"/channels/{hidden}/messages", {"content": "not for you", "attachments": [secret],
+                                                          "mayHold": True}, owner)
+    check("the owner's message there is posted once its preview is made",
+          soon(lambda: bool(stack.api("GET", f"/channels/{hidden}/messages?limit=5", token=owner)["data"]), 30))
+    heard = world.stream.gather(1.0) + watching.gather(0.2)
+    check("a file sent where a member may not view reaches them in no event",
+          not named(heard, secret), [e["serverEvent"] for e in heard])
+
+    say("  the tags a read leaves")
+    tagging = [world.post(place, f"<@{member['id']}> look {n}") for n in range(3)]
+    world.stream.gather(0.5)
+
+    def fresh_state() -> dict:
+        return stack.api("GET", f"/channels/{place}/read-states/@me", token=member["token"])
+
+    def announced(got: list[dict]) -> list[dict]:
+        return of(got, "channelRead", channel=place)
+
+    stack.api("PUT", f"/channels/{place}/read-states/@me", {"lastRead": tagging[0]}, member["token"])
+    read = announced(world.stream.gather(1.0))
+    state = fresh_state()
+    check("reading partway announces the tags left past the position, as a fresh read counts them",
+          [(e["lastRead"], e.get("mentions")) for e in read] == [(tagging[0], 2)] and state["mentions"] == 2,
+          (read, state))
+    stack.api("PUT", "/users/@me/read-states", {"positions": [{"channel": place, "lastRead": tagging[1]}]},
+              member["token"])
+    read = announced(world.stream.gather(1.0))
+    state = fresh_state()
+    check("as does reading several at once",
+          [(e["lastRead"], e.get("mentions")) for e in read] == [(tagging[1], 1)] and state["mentions"] == 1,
+          (read, state))
+    own = stack.api("POST", f"/channels/{place}/messages", {"content": "caught up", "attachments": []},
+                    member["token"])["id"]
+    read = announced(world.stream.gather(1.0))
+    state = fresh_state()
+    check("and posting, which reads to the poster's own message",
+          [(e["lastRead"], e.get("mentions")) for e in read] == [(own, 0)] and state["mentions"] == 0,
+          (read, state))
+    check("which the poster alone hears", not announced(watching.gather(0.3)))
+    watching.close()
+
+
 def emoji_deletions(world: World, check: Checks) -> None:
     say("a deleted custom emoji is gone at once, and its reactions by a job soon after")
     stack, member = world.stack, world.member
@@ -5009,7 +5123,7 @@ SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_an
              nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, deployment_ban_sign_ins, bot_transfers, moderator_ranks, ban_deletions, standing_bans, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
              group_dm_moderators, plugins, profile_annotations, calendar_channels, blackjack_tables, plugin_removal, email, invite_previews,
              deleted_communities, previews, icons, uploads, saved_messages, thread_follows, activity_feed, activity_views,
-             marking_unread, join_messages, identity_providers, sent_files, invite_codes, usernames, large_communities,
+             marking_unread, events_carry_what_they_show, join_messages, identity_providers, sent_files, invite_codes, usernames, large_communities,
              pins_of_deleted_messages, own_votes_elsewhere, new_channel_overrides, bot_deletion_reaches_everyone,
              profiles_reach_dm_partners, bot_profiles_reach_communities, scheduled_messages, speculative_sends]
 

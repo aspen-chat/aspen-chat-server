@@ -108,7 +108,7 @@ fn store() -> (RecordStore, Rc<Cell<i64>>) {
 }
 
 fn created(message: Message) -> ServerEvent {
-    ServerEvent::Message(MessageEvent::Create(message))
+    ServerEvent::Message(MessageEvent::Create(message.into()))
 }
 
 fn mid(n: usize) -> MessageId {

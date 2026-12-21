@@ -118,6 +118,13 @@ update request's and an `Update` event's fields stay optional, since absent ther
   record and requests: for a record no client holds through the stream (`ReportCategory`,
   `NewsletterPost`, the dashboard's). It refuses `server_authoritative = "mutable"` and
   `permanent = "server_mutable"`, which say an update event carries what the server changes.
+- `#[message_gen(create_included = "MessageIncluded")]` — The `Create` event carries, beside the
+  record's own fields, an `included` object of the named type: the related records a reader needs to
+  show the new record, keyed as a REST read's `included` keys them, so a client shows it without a
+  read of its own, which the event can outrun (it is published before the transaction commits). The
+  event's payload is `aspen_wire::Created<Record, Included>`, which derefs to the record; its schema
+  is named `{Record}Created`. `Message` names `MessageIncluded`, its files. It refuses `no_events`
+  and `custom_event`, which have no `Create` event.
 
 Every request takes fields it does not know, since clients newer than the deployment send them; a
 client checks a capability before sending what an older deployment may not know (The REST API in

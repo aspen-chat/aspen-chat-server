@@ -204,7 +204,9 @@ impl RecordStore {
             ServerEvent::ThreadFollowChanged { thread, following } => {
                 self.set_following(thread, following)
             }
-            ServerEvent::ChannelRead { channel, last_read } => {
+            ServerEvent::ChannelRead {
+                channel, last_read, ..
+            } => {
                 let thread = self.thread_reads.contains_key(&channel)
                     || self
                         .channels
@@ -471,7 +473,8 @@ impl RecordStore {
         };
         self.touch_record(Touched::Message(id));
         match event {
-            MessageEvent::Create(message) => {
+            MessageEvent::Create(created) => {
+                let message = created.record;
                 if !self.messages.contains_key(&id) {
                     self.note_arrival(id);
                 }

@@ -11,7 +11,7 @@ use crate::{ChannelId, EventScope, UserId, VoiceSessionId, publish_event};
 use crate::{MaybeLoaded, MessageId};
 use aspen_schema::{channel, dm_recipient, message, user, voice_ring, voice_session};
 use aspen_wire::message_enum;
-use aspen_wire::message_enum::server_event::{MessageEvent, ServerEvent, VoiceRingEvent};
+use aspen_wire::message_enum::server_event::{ServerEvent, VoiceRingEvent};
 use chrono::{DateTime, Duration, Utc};
 use diesel::{ExpressionMethods, Insertable, QueryDsl, Queryable, Selectable, SelectableHelper};
 use diesel_async::scoped_futures::ScopedFutureExt;
@@ -234,17 +234,7 @@ pub(super) async fn record_call(
         .values(&row)
         .execute(conn)
         .await?;
-    publish_event(
-        state,
-        conn,
-        EventScope::Channel(session.channel),
-        &ServerEvent::Message(MessageEvent::Create(crate::message::record(
-            &row,
-            Vec::new(),
-            Vec::new(),
-        ))),
-    )
-    .await?;
+    crate::message::publish_created_without_files(state, conn, &row).await?;
     Ok(())
 }
 

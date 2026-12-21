@@ -32,7 +32,7 @@ use crate::{
 use aspen_schema::{message, poll, poll_option, poll_vote};
 use aspen_wire::message_enum;
 use aspen_wire::message_enum::request::PollCreateRequest;
-use aspen_wire::message_enum::server_event::{MessageEvent, PollEvent, ServerEvent};
+use aspen_wire::message_enum::server_event::{PollEvent, ServerEvent};
 use aspen_wire::poll::{
     OwnWriteIn, PollOption as PollOptionRecord, PollOptionResult, PollVote as PollVoteRecord,
     PollWriteIn,
@@ -279,13 +279,8 @@ pub async fn create_poll(
                 &ServerEvent::Poll(PollEvent::Create(poll_record.clone())),
             )
             .await?;
-            publish_event(
-                state,
-                conn.as_mut(),
-                EventScope::Channel(*message_row.channel.id()),
-                &ServerEvent::Message(MessageEvent::Create(message_record.clone())),
-            )
-            .await?;
+            crate::message::publish_created_without_files(state, conn.as_mut(), &message_row)
+                .await?;
             crate::read_state::advance(state, conn.as_mut(), creator, channel, message_row.id)
                 .await?;
             if crate::thread::record_if_reply(state, conn.as_mut(), channel, now).await? {
@@ -1308,13 +1303,7 @@ async fn close_one(
         .execute(conn)
         .await?;
     publish_results(state, conn, row, WriteIns::Unchanged).await?;
-    publish_event(
-        state,
-        conn,
-        EventScope::Channel(*announcement.channel.id()),
-        &ServerEvent::Message(MessageEvent::Create(message_record(&announcement))),
-    )
-    .await?;
+    crate::message::publish_created_without_files(state, conn, &announcement).await?;
     crate::thread::record_if_reply(
         state,
         conn,
