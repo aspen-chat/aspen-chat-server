@@ -214,6 +214,14 @@ export class App {
     );
   }
 
+  /** Waits until the dropdown named `name` says that `value`, or what it matches, is chosen. */
+  chosen(name, value) {
+    return this.until(async () => {
+      const said = (await this.read())?.all(name, "Button")[0]?.aria.description;
+      return value instanceof RegExp ? value.test(said ?? "") : said === value;
+    }, `${value} to be chosen of ${name}`);
+  }
+
   /** Waits until nothing is named `name`. */
   gone(name, role) {
     return this.until(

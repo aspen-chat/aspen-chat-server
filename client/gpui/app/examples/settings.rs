@@ -332,7 +332,8 @@ fn in_view(drive: &mut Drive, drawn: &str) {
     assert!(scrolled > 0, "{drawn}: nothing had to scroll");
 }
 
-/// Every description in Settings is one sentence, and what is drawn of it is not said again.
+/// Every hint in Settings is one sentence of its control's description, and what is drawn of it is
+/// not said again. A dropdown's description is the choice made, and then its hint if it has one.
 fn hints(drive: &mut Drive) {
     let mut described = 0;
     for section in drive.listed() {
@@ -342,13 +343,19 @@ fn hints(drive: &mut Drive) {
                 .elements()
                 .into_iter()
                 .filter(|element| within(element, "settings"))
-                .filter_map(|element| Some((id_of(&element), element.description()?.to_owned())))
+                .filter_map(|element| {
+                    let (id, described) = (id_of(&element), element.description()?);
+                    let hint = match id.as_str() {
+                        "settings-language-choice" => described.split_once(". ")?.1,
+                        _ => described,
+                    };
+                    hint.ends_with('.').then(|| (id, hint.to_owned()))
+                })
                 .collect();
             for (id, hint) in &hints {
                 // A sentence ends once; a full stop inside a word (a version) ends none.
-                let ends = hint.matches(". ").count() + usize::from(hint.ends_with('.'));
                 assert!(
-                    ends <= 1,
+                    !hint.contains(". "),
                     "{section:?}: {id}'s description runs on: {hint:?}"
                 );
                 assert!(
@@ -639,10 +646,18 @@ fn mirrored(drive: &mut Drive) {
     show_section(&mut drive.cx, drive.window, Section::Language);
     drive.read(|window| {
         let language = window.find("settings-language-choice");
-        let label = language.label().unwrap_or_default();
+        assert_eq!(
+            language.label(),
+            Some(tr::settings::language_label().as_str())
+        );
+        // What is chosen, and then the hint, are said after its name.
+        let hint = tr::settings::hints::language();
+        let described = language.description().unwrap_or_default();
         assert!(
-            label.starts_with(&format!("{}, ", tr::settings::language_label())),
-            "the language chosen is not said: {label}"
+            described
+                .strip_suffix(&format!(". {hint}"))
+                .is_some_and(|shown| !shown.is_empty()),
+            "the language chosen is not said: {described}"
         );
     });
     click_id(drive, "settings-language-choice");

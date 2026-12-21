@@ -2,13 +2,11 @@
 //! devices listed, and the one chosen while it is not connected, so the choice is not lost. What
 //! lists the devices and keeps the choice is its caller's (`calls::devices`).
 
-use crate::icons::Icon;
-use crate::named_menu::NamedDropdownMenu as _;
+use crate::manage::labelled;
+use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use aspen_client_core::i18n::tr;
 use aspen_client_core::preferences::{DeviceChoice, NotificationChoice};
-use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 /// A device as the system or the browser lists it, by the id it is chosen by. Its name is empty
@@ -110,7 +108,7 @@ pub(crate) fn with_choices(
 }
 
 /// Settings' choice of a kind of device, `id` telling it from the others: its label over a
-/// button naming the one of `offered` chosen, whose menu `items` fills.
+/// dropdown showing the one of `offered` chosen, whose menu `items` fills.
 pub(crate) fn select(
     id: &str,
     label: String,
@@ -123,23 +121,14 @@ pub(crate) fn select(
         .map_or_else(tr::settings::system_default, |offered| {
             offered.label.clone()
         });
-    v_flex()
-        .gap_1()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .child(label.clone()),
+    labelled(
+        label.clone().into(),
+        dropdown(
+            SharedString::from(format!("settings-{id}")),
+            label.clone(),
+            shown,
         )
-        .child(
-            h_flex().child(
-                Button::new(SharedString::from(format!("settings-{id}")))
-                    .outline()
-                    .label(shown.clone())
-                    .icon(Icon::CaretDown.sized(14.))
-                    .accessibility_label(format!("{label}, {shown}"))
-                    .named_menu(label, items),
-            ),
-        )
-        .into_any_element()
+        .named_menu(label, items),
+    )
+    .into_any_element()
 }

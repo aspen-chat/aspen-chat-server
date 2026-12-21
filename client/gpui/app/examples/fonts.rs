@@ -47,7 +47,7 @@ mod drive {
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
     use support::admin::{SCREENS, press_role, settle, shows};
-    use support::drive::{WINDOW, answer_yes, click, open_at, reveal_in_settings, save};
+    use support::drive::{WINDOW, answer_yes, chosen, click, open_at, reveal_in_settings, save};
 
     const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fonts");
 
@@ -125,9 +125,9 @@ mod drive {
             FontRole::Text => tr::fonts::text(),
             FontRole::Code => tr::fonts::code(),
         };
-        let select = format!("{label}, {now}");
-        reveal_in_settings(cx, window, Section::Fonts, &select);
-        press_role(cx, window, &select, Role::Button);
+        reveal_in_settings(cx, window, Section::Fonts, &label);
+        chosen(cx, window, &label, now);
+        press_role(cx, window, &label, Role::Button);
         settle(cx, window, "the family in the menu", |window| {
             window
                 .find_all_by_role(Role::MenuItem)
@@ -150,7 +150,7 @@ mod drive {
             click(window, &item, cx);
         })
         .unwrap();
-        shows(cx, window, &format!("{label}, {family}"));
+        chosen(cx, window, &label, family);
         let alias = cx
             .update(|cx| fonts::library::alias_of(family, cx))
             .expect("the family registered");
@@ -286,10 +286,11 @@ mod drive {
         let remove = tr::fonts::remove_family("Intel One Mono");
         reveal_in_settings(&mut cx, window, Section::Fonts, &remove);
         press_role(&mut cx, window, &remove, Role::Button);
-        shows(
+        chosen(
             &mut cx,
             window,
-            &format!("{}, {}", tr::fonts::text(), tr::fonts::text_default()),
+            &tr::fonts::text(),
+            &tr::fonts::text_default(),
         );
         cx.update(|cx| {
             assert_eq!(fonts::chosen(FontRole::Text, cx), None);

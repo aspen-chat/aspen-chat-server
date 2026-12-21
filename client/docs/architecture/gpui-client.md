@@ -3330,9 +3330,10 @@ by construction where it can:
   section, both ways, in a short window and in one zoomed for larger text.
 - **A hint describes its control**, one sentence said after its name and state (`aria_description`),
   and what is drawn of it is left out of the tree (`manage::drawn_hint`), so it is heard once. A
-  sample of how text will look is left out too. A control whose menu chooses a value is named by
-  both ("Language, English"). Words that are all a place holds, as that nobody is blocked, are a Tab
-  stop (`settings::stop`), or someone moving by Tab would pass them unheard.
+  sample of how text will look is left out too. A control whose menu chooses a value
+  (`named_menu::dropdown`) is named by what is chosen there and described by the choice made, before
+  its hint if it has one ("Language", "English"). Words that are all a place holds, as that nobody
+  is blocked, are a Tab stop (`settings::stop`), or someone moving by Tab would pass them unheard.
 - **A refused field is corrected in place**: every form that shows why a submission was refused
   clears it when its field is edited (`InputEvent::Change`), as the web client's invalid fields do.
 - **Announcements.** `announce::announcer`, drawn once by `Root`, is the one polite live region:
