@@ -97,10 +97,6 @@ export default async function auditing({ name, operator, open, signed_in }) {
   await escape(app, "Type a code instead");
   await app.section("Developer");
   await developer_mode(true);
-  await app.until(
-    async () => (await app.find("Your bots", "Button")).aria.disabled !== true,
-    "Your bots to be offered",
-  );
   await app.press("Your bots", "Button");
   await app.find("Make bot", "Button");
   await audit(app, "bots");

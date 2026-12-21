@@ -141,6 +141,7 @@ export class Finger {
 
   /** Taps the middle of what is named `name`. */
   async press(name, role) {
+    await this.app.able(name, role);
     await this.tap(await this.resting(name, role));
   }
 }

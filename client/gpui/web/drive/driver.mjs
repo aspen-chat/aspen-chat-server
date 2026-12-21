@@ -202,6 +202,18 @@ export class App {
     );
   }
 
+  /** Waits for what is named `name` to be there and not disabled, and returns it: a control whose
+   *  setting the deployment has yet to answer ignores a press. */
+  able(name, role) {
+    return this.until(
+      async () => {
+        const node = (await this.read())?.all(name, role)[0];
+        return node?.aria.disabled === true ? undefined : node;
+      },
+      `${role ?? "something"} named ${name} that can be pressed`,
+    );
+  }
+
   /** Waits until nothing is named `name`. */
   gone(name, role) {
     return this.until(
@@ -212,8 +224,8 @@ export class App {
 
   /** Presses the middle of what is named `name`, the pointer moved onto it first. */
   async click(name, role, options) {
-    await this.find(name, role);
-    const { x, y } = (await this.find(name, role)).middle;
+    await this.able(name, role);
+    const { x, y } = (await this.able(name, role)).middle;
     await this.page.mouse.move(x, y);
     await this.page.mouse.click(x, y, options);
     this.last = { name, role, x, y, at: Date.now() };
@@ -253,7 +265,7 @@ export class App {
    * (`accesskit_dom`), wherever it is: scrolled out of view, or under something.
    */
   async press(name, role) {
-    const { id } = await this.find(name, role);
+    const { id } = await this.able(name, role);
     await this.page.evaluate((id) => document.getElementById(`node-${id}`).click(), id);
   }
 
