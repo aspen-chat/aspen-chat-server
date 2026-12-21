@@ -188,6 +188,10 @@ cef::wrap_app! {
                 Some(&CefString::from("autoplay-policy")),
                 Some(&CefString::from("no-user-gesture-required")),
             );
+            // The checks play real pages, which must not be heard on the machine they run on.
+            if std::env::var_os("ASPEN_BROWSER_MUTED").is_some() {
+                command_line.append_switch(Some(&CefString::from("mute-audio")));
+            }
         }
     }
 }
