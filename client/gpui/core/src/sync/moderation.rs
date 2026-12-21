@@ -432,7 +432,9 @@ impl Sync {
     /// Reads `warning` again with the message it is about (`warned`) when the store lacks that
     /// one, once at a time: a warning that came by event names it by id alone. When the read
     /// succeeds without it, or the warning is gone, it is marked missing, which a view shows
-    /// as unavailable; any other failure passes, and the next view that needs it asks again.
+    /// as unavailable; any other failure passes, and the next view that needs it asks again. The
+    /// warning is read again while the store holds it and the deployment finds none: the event
+    /// that brought it may come before its commit ([`Sync::read_announced`]).
     pub fn ensure_warned(&self, warning: MessageId, warned: MessageId) {
         {
             let store = self.store();
@@ -450,7 +452,12 @@ impl Sync {
             let query = GetMessageQuery {
                 include: Some(vec![MessageInclude::Authors, MessageInclude::Warnings]),
             };
-            let read = sync.0.client.call(ops::get_message(&warning, &query)).await;
+            let read = sync
+                .read_announced(
+                    |store| store.message(warning).is_some(),
+                    async || sync.0.client.call(ops::get_message(&warning, &query)).await,
+                )
+                .await;
             sync.0.state.borrow_mut().warned_loads.remove(&warning);
             if !sync.current(generation) {
                 return;

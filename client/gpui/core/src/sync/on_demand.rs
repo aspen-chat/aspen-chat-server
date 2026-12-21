@@ -119,15 +119,18 @@ impl Sync {
     /// `spec/push.md`): its text with its tags and emoji as names and each spoiler as a word for
     /// one, or what a message with no text records, in the reader's language. `None` from a
     /// deployment of a version that writes none. Read for a notification that will be shown
-    /// alone, since each is a request of the user's on that deployment.
+    /// alone, since each is a request of the user's on that deployment. The message's own event
+    /// asks for it, before the message may be committed, so it is read again while the store
+    /// holds the message ([`Sync::read_announced`]).
     pub async fn notification_text(&self, message: MessageId) -> Result<Option<String>, Error> {
         let query = GetMessageQuery {
             include: Some(vec![MessageInclude::NotificationTexts]),
         };
         let read = self
-            .0
-            .client
-            .call(ops::get_message(&message, &query))
+            .read_announced(
+                |store| store.message(message).is_some(),
+                async || self.0.client.call(ops::get_message(&message, &query)).await,
+            )
             .await?;
         Ok(read
             .included
@@ -144,7 +147,9 @@ impl Sync {
     /// message that arrived by event or was edited, whose links no read has brought
     /// (`AspenSync.loadLinks`). A link the read does not answer, or every link of a message gone
     /// or not the caller's to read, is marked missing, which a view shows as unavailable; any
-    /// other failure passes, and the next view that needs the links asks again.
+    /// other failure passes, and the next view that needs the links asks again. The message is
+    /// read again while the store holds it and the deployment finds none: the event that brought
+    /// it may come before its commit ([`Sync::read_announced`]).
     pub fn ensure_links(&self, message: MessageId) {
         let wanted: Vec<MessageId> = {
             let store = self.store();
@@ -176,7 +181,12 @@ impl Sync {
                     MessageInclude::Attachments,
                 ]),
             };
-            let read = sync.0.client.call(ops::get_message(&message, &query)).await;
+            let read = sync
+                .read_announced(
+                    |store| store.message(message).is_some(),
+                    async || sync.0.client.call(ops::get_message(&message, &query)).await,
+                )
+                .await;
             sync.0.state.borrow_mut().link_loads.remove(&message);
             if !sync.current(generation) {
                 return;
@@ -211,7 +221,9 @@ impl Sync {
     /// Fetches an attachment's record the store lacks, once: a message that arrives by event
     /// names its files by id alone. One the deployment says is not there is marked missing,
     /// which a view shows as unavailable; any other failure passes, and the next view that
-    /// needs the record asks again.
+    /// needs the record asks again. Whoever is not its uploader may read it only once a message
+    /// holding it is committed, so it is read again while a message the store holds names it
+    /// ([`Sync::read_announced`]).
     pub fn ensure_attachment(&self, attachment: AttachmentId) {
         {
             let store = self.store();
@@ -234,7 +246,12 @@ impl Sync {
         let sync = self.clone();
         self.spawn(async move {
             let since = sync.0.runtime.now_ms();
-            let read = sync.0.client.call(ops::get_attachment(&attachment)).await;
+            let read = sync
+                .read_announced(
+                    |store| store.names_attachment(attachment),
+                    async || sync.0.client.call(ops::get_attachment(&attachment)).await,
+                )
+                .await;
             sync.0
                 .state
                 .borrow_mut()

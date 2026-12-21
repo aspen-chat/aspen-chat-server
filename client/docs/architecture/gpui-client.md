@@ -301,6 +301,39 @@ member of it (`Sync::read_access`), preferences older than the write announced, 
 running though its event said it ended (`Sync::bulk_ban_committed`), which the users directory waits
 for before it reads its rows again. `core/src/sync/tests/committed.rs` holds these.
 
+A read of a record that an event has just named answers `notFound` until the event's transaction
+commits. `Sync::read_announced` makes such a read again on a doubling schedule
+(`UNCOMMITTED_READ_BASE`, at most `UNCOMMITTED_READ_CAP` apart, `UNCOMMITTED_READ_ATTEMPTS` in all,
+about five seconds) for as long as the store still holds what the event announced, and only then
+marks it missing. One helper and one set of constants serve every such read:
+
+- a channel's window of messages (`Sync::read_window`, for `load_latest` and `load_around`), while
+  the store holds the channel: a DM opened as it is announced, and a group DM announced to someone
+  added to it, history included;
+- a file (`Sync::ensure_attachment`), while a message the store holds names it, since a file is read
+  by anyone but its uploader only once its message is committed;
+- a message's link previews (`Sync::ensure_links`) and the text of its notification
+  (`Sync::notification_text`), while the store holds the message;
+- a warning's details (`Sync::ensure_warned`), while the store holds the warning's message.
+
+A mark set after the retries is cleared as any other is: by the record arriving, by
+`forget_refusals` when the caller's access may have grown, and with the store as the account signs
+out. It is never cleared on a timer, which keeps a record that really is gone from being asked for
+at every frame.
+
+A thread is the one record whose first read needs no request: a thread whose record says its
+`replyCount` is 0 holds nothing to read. The store gives such a thread an empty window at the latest
+(`RecordStore::hold_unreplied_thread`) as its Channel Create is applied, and as it is opened with no
+window held (`Sync::load_latest`), so the panel draws the starter and its empty note at once and the
+first reply's own Create fills it, as it fills any window at the latest. A window given on the
+announcement goes first in the store's order (`WindowRecency::Unshown`), so threads nobody opens are
+the first let go and never push out one the reader used; a window opened goes last. The panel reads
+the thread only when the store holds no window at the latest for it (`Conversation::thread`). A
+replayed announcement comes with every reply told since, which the replay applies over the empty
+window; a bootstrap lets every window go with the thread's record, and the panel reads the record
+again before its replies (`Conversation::read_again_if_let_go`). A thread whose count is above 0 is
+read, through `read_announced`.
+
 An event may also update a record the store does not hold while a read is bringing it: a community
 made on another device is read after the event of the caller's membership, and the update naming its
 default channel may arrive before the answer. The store keeps the updates of a user, community,
