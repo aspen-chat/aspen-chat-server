@@ -41,9 +41,7 @@ use aspen_wire::permissions::Permissions;
 use aspen_wire::{CommunityId, CustomEmojiId, MessageId, UserId};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Disableable as _, Selectable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
@@ -356,8 +354,9 @@ enum QuickSize {
     Finger,
 }
 
-/// How wide a button for a finger is.
+/// How wide a button for a finger is, and one for a pointer.
 const FINGER: Pixels = px(48.);
+const POINTED: Pixels = px(32.);
 
 /// The quick reactions to `message`, the reader's most used emoji where it is topped up with
 /// the defaults, each a toggle of their reaction; until the reader's most used are read, the room
@@ -378,7 +377,7 @@ fn quick_buttons(
     let Some(frequent) = frequent else {
         let row = waiting::loading("quick-reactions-loading").flex_row();
         let (row, room) = match size {
-            QuickSize::Pointer => (row.gap_0p5(), px(28.)),
+            QuickSize::Pointer => (row.gap_0p5(), POINTED),
             QuickSize::Finger => (
                 row.flex_row_dir(cx).flex_1().justify_between().gap_2(),
                 FINGER,
@@ -412,19 +411,17 @@ fn quick_buttons(
             let (shown, spoken) = emoji_key(&emoji, community, &store, sync, cx);
             let sync = sync.clone();
             let id = ("quick-reaction", at);
-            let button = match size {
-                QuickSize::Pointer => Button::new(id)
-                    .ghost()
-                    .small()
-                    .selected(reacted)
-                    .child(shown),
-                // A button sets the size of what it holds.
-                QuickSize::Finger => finger_button(id, cx)
-                    .toggled(reacted)
-                    .when(reacted, |button| button.border_color(cx.tokens().ink_faint))
-                    .child(div().text_size(rems(CHIP_EMOJI)).child(shown)),
+            // Half again as large as the text beside it would be (`EmojiKey`'s `1.5em`): the
+            // sheet's, or a menu's small text.
+            let (across, emoji_size) = match size {
+                QuickSize::Pointer => (POINTED, 0.75 * CHIP_EMOJI),
+                QuickSize::Finger => (FINGER, CHIP_EMOJI),
             };
-            button
+            round_button(id, across, cx)
+                .toggled(reacted)
+                .when(reacted, |button| button.border_color(cx.tokens().ink_faint))
+                // A button sets the size of what it holds.
+                .child(div().text_size(rems(emoji_size)).child(shown))
                 .accessibility_label(if reacted {
                     tr::you_reacted_with(&spoken)
                 } else {
@@ -457,7 +454,11 @@ pub fn quick_row(
         .role(Role::Group)
         .aria_label(tr::quick_reactions())
         .items_center()
+        .justify_between()
         .gap_0p5()
+        .px_1()
+        .pt_0p5()
+        .pb_1p5()
         .children(quick_buttons(
             message,
             community,
@@ -466,9 +467,7 @@ pub fn quick_row(
             cx,
         ))
         .child(
-            Button::new("quick-add-reaction")
-                .ghost()
-                .small()
+            round_button("quick-add-reaction", POINTED, cx)
                 .icon(Icon::Smiley.sized(18.))
                 .accessibility_label(tr::add_reaction())
                 .tooltip(tr::add_reaction())
@@ -513,7 +512,7 @@ pub fn finger_quick_row(
             cx,
         ))
         .child(
-            finger_button("quick-add-reaction", cx)
+            round_button("quick-add-reaction", FINGER, cx)
                 .icon(Icon::Smiley.sized(ACTION_ICON))
                 .accessibility_label(tr::add_reaction())
                 .on_click(move |_, window, cx| {
@@ -524,12 +523,12 @@ pub fn finger_quick_row(
         .into_any_element()
 }
 
-/// A round button of a finger's size, for the quick reactions of a sheet.
-fn finger_button(id: impl Into<ElementId>, cx: &App) -> Button {
+/// A round button `across` wide, for the quick reactions of a menu or a sheet.
+fn round_button(id: impl Into<ElementId>, across: Pixels, cx: &App) -> Button {
     Button::new(id)
         .ghost()
         .flex_none()
-        .size(FINGER)
+        .size(across)
         .p_0()
         .rounded(px(999.))
         .border_1()

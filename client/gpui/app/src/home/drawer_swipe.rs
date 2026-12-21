@@ -5,7 +5,7 @@
 //! that scrolls sideways and has room left to, is theirs; a second finger breaks the swipe off.
 
 use super::Home;
-use super::members::{drawer_width, large_window};
+use super::members::drawer_width;
 use crate::layout::toward_end;
 use aspen_client_core::touch;
 use gpui_kit::component::WindowExt as _;
@@ -74,7 +74,7 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if large_window(window) || self.channel.is_none() || self.members_drawer.is_some() {
+        if self.members_beside(window) || self.channel.is_none() || self.members_drawer.is_some() {
             return;
         }
         if let Some(community) = self.member_community()

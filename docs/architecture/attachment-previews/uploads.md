@@ -28,6 +28,23 @@ An upload that failed, or whose URL expired before it began, is given another UR
 attachment by `POST /attachments/{attachment}/renew`
 ([Sending a file again](sent-before-uploaded.md#sending-a-file-again)).
 
+## How readers get its record
+
+The wire record (`Attachment`) is made by one function, `app::attachment::Attachment::record`, for
+every route that gives it:
+
+- `GET /attachments/{attachment}`, and every read that sideloads a message's files under
+  `included.attachments`;
+- the `create` event of the message that sends it, which carries its files' records under
+  `included.attachments` beside the message (`MessageIncluded`, through `message_gen`'s
+  `create_included`). `app::message::publish_created` reads them in the posting's transaction, so a
+  reader shows the files without reading them, which a read sent on the event could do before the
+  post commits and find nothing.
+
+Nothing about an upload is published while it is only uploaded, or offered in a message still held:
+its record goes out only with the message that sends it, in that message's transaction, to those who
+may view its channel. A file taken back before the message is posted is never seen by anyone else.
+
 ## Stored type
 
 The `Content-Type` the URL is signed for is:

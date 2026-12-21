@@ -55,6 +55,12 @@ enum MessageEnumSource {
         #[message_gen(default = "create", with = "on")]
         shown: bool,
     },
+    #[message_gen(no_commands, create_included = "PostIncluded")]
+    Post {
+        #[message_gen(id)]
+        id: u32,
+        things: Vec<u32>,
+    },
     #[message_gen(custom_event)]
     Happened { what: String },
     #[message_gen(custom_event)]
@@ -69,6 +75,12 @@ use request::{ThingCreateRequest, ThingUpdateRequest};
 
 fn on() -> bool {
     true
+}
+
+/// What a `Post`'s create event carries beside it.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct PostIncluded {
+    things: Vec<String>,
 }
 use server_event::{ServerEvent, ThingEvent};
 
@@ -187,6 +199,60 @@ fn no_commands_makes_events_without_requests() {
             .iter()
             .any(|n| n.starts_with("Watched") && n.ends_with("Request"))
     );
+}
+
+#[test]
+fn create_included_carries_records_beside_the_record() {
+    let event = ServerEvent::Post(server_event::PostEvent::Create(aspen_wire::Created {
+        record: Post {
+            id: 1,
+            things: vec![2],
+        },
+        included: PostIncluded {
+            things: vec!["two".into()],
+        },
+    }));
+    let value = serde_json::to_value(&event).unwrap();
+    assert_eq!(
+        value,
+        json!({
+            "serverEvent": "post",
+            "type": "create",
+            "id": 1,
+            "things": [2],
+            "included": { "things": ["two"] },
+        })
+    );
+    let ServerEvent::Post(server_event::PostEvent::Create(created)) =
+        serde_json::from_value(value).unwrap()
+    else {
+        panic!("not a post's create event");
+    };
+    assert_eq!(created.id, 1, "the payload derefs to the record");
+    assert_eq!(created.included.things, ["two"]);
+}
+
+#[test]
+fn create_included_is_empty_from_a_deployment_without_it() {
+    let event: ServerEvent = serde_json::from_value(json!({
+        "serverEvent": "post",
+        "type": "create",
+        "id": 1,
+        "things": [2],
+    }))
+    .unwrap();
+    let ServerEvent::Post(server_event::PostEvent::Create(created)) = event else {
+        panic!("not a post's create event");
+    };
+    assert!(created.included.things.is_empty());
+    let schema = serde_json::to_value(schemars::schema_for!(ServerEvent)).unwrap();
+    let created = &schema["$defs"]["PostCreated"]["allOf"];
+    assert_eq!(
+        created[0]["$ref"],
+        json!("#/$defs/Post"),
+        "the payload's schema is named for its record, which keeps its own"
+    );
+    assert!(created[1]["properties"]["included"].is_object());
 }
 
 #[test]

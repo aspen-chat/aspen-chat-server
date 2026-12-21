@@ -47,6 +47,9 @@ pub struct Pane {
     grabbed: Option<(Pixels, f32)>,
     /// The width while the edge is dragged, kept once the drag ends.
     dragging: Option<f32>,
+    /// The width the pane gives way to where the channel beside it is short of its room
+    /// ([`super::room`]), worked out on each draw and never kept.
+    given: Option<f32>,
 }
 
 impl Pane {
@@ -57,16 +60,50 @@ impl Pane {
             focus: cx.focus_handle().tab_stop(true),
             grabbed: None,
             dragging: None,
+            given: None,
         }
     }
 
-    /// The width the pane is drawn at, in pixels.
+    /// The width asked of the pane, in pixels: as dragged during a drag, or as kept.
     pub fn width(&self, sync: &Sync) -> f32 {
-        self.sizing.clamp(self.dragging.unwrap_or_else(|| {
-            self.sizing
-                .kept(&sync.preferences())
-                .unwrap_or(self.sizing.fallback)
-        }))
+        self.dragging
+            .map(|width| self.sizing.clamp(width))
+            .unwrap_or_else(|| self.kept_width(sync))
+    }
+
+    /// The width the pane is drawn at: as asked, or less where it gives way.
+    pub fn drawn_width(&self, sync: &Sync) -> f32 {
+        self.given.unwrap_or_else(|| self.width(sync))
+    }
+
+    /// The width asked of the pane and its narrowest, for it to give way from.
+    pub fn asked(&self, sync: &Sync) -> super::room::Asked {
+        super::room::Asked {
+            width: self.width(sync),
+            min: self.sizing.min,
+        }
+    }
+
+    /// Draws the pane at `given` rather than as asked, or as asked for `None`.
+    pub fn give_way(&mut self, given: Option<f32>) {
+        self.given = given;
+    }
+
+    /// The width kept for the pane, or its default, whatever a drag under way makes of it: what
+    /// the panes share the window by ([`super::room`]).
+    pub fn kept_width(&self, sync: &Sync) -> f32 {
+        self.sizing
+            .kept(&sync.preferences())
+            .unwrap_or_else(|| self.fallback())
+    }
+
+    /// The default width: wider under a coarse pointer, whose larger targets may need more room
+    /// (`ResizablePane`'s `coarseFallback`).
+    fn fallback(&self) -> f32 {
+        match crate::layout::touch_only() {
+            true => self.sizing.coarse_fallback,
+            false => self.sizing.fallback,
+        }
     }
 
     fn keep(&mut self, width: f32, sync: &Sync) {
@@ -79,7 +116,8 @@ impl Pane {
         (self.edge == Edge::End) != LayoutDirection::global(cx).is_rtl()
     }
 
-    /// Follows the pointer, now at `at`, during a drag of the edge; whether the width changed.
+    /// Follows the pointer, now at `at`, during a drag of the edge, from the width the pane was drawn
+    /// at when it was pressed; whether the width changed.
     pub fn dragged(&mut self, at: Pixels, cx: &App) -> bool {
         let Some((from, width)) = self.grabbed else {
             return false;
@@ -96,11 +134,12 @@ impl Pane {
         changed
     }
 
-    /// Keeps the width the drag ended at.
+    /// Keeps the width the drag ended at, as drawn: a pane dragged wider than its room allows
+    /// stops where the channel would be short of it, and keeps the width it stopped at.
     pub fn dropped(&mut self, sync: &Sync) {
         self.grabbed = None;
         if let Some(width) = self.dragging.take() {
-            self.keep(width, sync);
+            self.keep(self.given.unwrap_or(width), sync);
         }
     }
 
@@ -112,13 +151,13 @@ impl Pane {
         }
         let step = if modifiers.shift { BIG_STEP } else { STEP };
         let rightward = self.rightward_widens(cx);
-        let width = self.width(sync);
+        let width = self.drawn_width(sync);
         let next = match (keystroke.key.as_str(), rightward) {
             ("right", true) | ("left", false) => width + step,
             ("left", true) | ("right", false) => width - step,
             ("home", _) => self.sizing.min,
             ("end", _) => self.sizing.max,
-            ("enter", _) => self.sizing.fallback,
+            ("enter", _) => self.fallback(),
             _ => return false,
         };
         self.keep(next, sync);
@@ -136,11 +175,11 @@ impl Pane {
         window: &Window,
         cx: &mut Context<V>,
     ) -> AnyElement {
-        let width = self.width(sync);
+        let width = self.drawn_width(sync);
         let tokens = cx.tokens();
         let lit = self.dragging.is_some() || self.focus.is_focused(window);
         let lighter = Hsla::from(tokens.accent).opacity(0.6);
-        let (on_key, on_down) = (this.clone(), this);
+        let (on_key, on_down, on_up, on_up_out) = (this.clone(), this.clone(), this.clone(), this);
         let (key_sync, down_sync) = (sync.clone(), sync.clone());
         let edge = self.edge;
         div()
@@ -177,12 +216,22 @@ impl Pane {
                     let pane = on_down(view);
                     if event.click_count == 2 {
                         pane.grabbed = None;
-                        pane.keep(pane.sizing.fallback, &down_sync);
+                        pane.keep(pane.fallback(), &down_sync);
                         cx.notify();
                     } else {
-                        pane.grabbed = Some((event.position.x, pane.width(&down_sync)));
+                        pane.grabbed = Some((event.position.x, pane.drawn_width(&down_sync)));
                     }
                 }),
+            )
+            // Let go of without a drag, the edge is no longer held, so the next drag of another
+            // pane's edge does not move this one too.
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |view, _: &MouseUpEvent, _, _| on_up(view).grabbed = None),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(move |view, _: &MouseUpEvent, _, _| on_up_out(view).grabbed = None),
             )
             .on_drag(EdgeDrag, |_, _, _, cx| cx.new(|_| NoPreview))
             .child(

@@ -125,6 +125,56 @@ pub fn record(
     }
 }
 
+/// Publishes `message`'s `create` event to its channel, with the records of its files beside it
+/// (`MessageIncluded`), read on `conn` inside the transaction that posts it: a reader shows them
+/// from the event, which is published before the commit a read of its own would need. Every
+/// message's `create` is made by [`created`], which this and [`publish_created_without_files`]
+/// alone call (`every_message_create_is_made_by_created` holds it).
+pub(crate) async fn publish_created(
+    state: &GlobalServerContext,
+    conn: &mut AsyncPgConnection,
+    message: message_enum::Message,
+) -> crate::Result<()> {
+    let attachments = crate::attachment::records_of(state, conn, &message.attachments).await?;
+    let channel = message.channel_id;
+    publish_event(
+        state,
+        conn,
+        EventScope::Channel(channel),
+        &created(message, attachments),
+    )
+    .await
+}
+
+/// As [`publish_created`], for a message the server writes, which no one can give files: a
+/// call's record, a join, a poll and its closing, a thread reply's echo, a community's growth.
+/// Its record is made here from `row` with none, so it needs no media store to make their URLs,
+/// and an operator command or a test's bus publishes it too.
+pub(crate) async fn publish_created_without_files(
+    state: &impl crate::events::Publishing,
+    conn: &mut AsyncPgConnection,
+    row: &Message,
+) -> crate::Result<()> {
+    publish_event(
+        state,
+        conn,
+        EventScope::Channel(*row.channel.id()),
+        &created(record(row, Vec::new(), Vec::new()), Vec::new()),
+    )
+    .await
+}
+
+/// A message's `create` event, carrying `attachments`, the records of the files it names.
+fn created(
+    message: message_enum::Message,
+    attachments: Vec<message_enum::Attachment>,
+) -> ServerEvent {
+    ServerEvent::Message(MessageEvent::Create(aspen_wire::Created {
+        record: message,
+        included: message_enum::MessageIncluded { attachments },
+    }))
+}
+
 /// A message together with the child-table relations its wire record carries: attachment ids
 /// and link previews.
 pub struct MessageWithRelations {
@@ -890,15 +940,10 @@ async fn post(
                 crate::attachment::mark_sent(conn.as_mut(), &attachments).await?;
                 // The new message goes out with no link previews; the fetcher spawned below
                 // publishes an `Update` with them once it has settled (see `app::link_preview`).
-                publish_event(
+                publish_created(
                     state,
                     conn.as_mut(),
-                    EventScope::Channel(channel_id),
-                    &ServerEvent::Message(MessageEvent::Create(record(
-                        &message,
-                        attachments,
-                        Vec::new(),
-                    ))),
+                    record(&message, attachments, Vec::new()),
                 )
                 .await?;
                 // The bot alone hears of the command, with its arguments checked and typed.
@@ -2160,5 +2205,118 @@ mod attachment_order_tests {
         .await
         .unwrap();
         assert_eq!(attachments_of(&mut conn, first).await.unwrap(), [c, a]);
+    }
+}
+
+#[cfg(test)]
+mod create_event_tests {
+    use super::*;
+    use crate::{ChannelId, UserId};
+
+    /// NATS refuses a message over its `max_payload`, 1 MiB unless a deployment's NATS sets
+    /// another, which none of `deploy/` does.
+    const NATS_DEFAULT_MAX_PAYLOAD: usize = 1 << 20;
+
+    /// A message's `create` at every limit (the longest text, the most files, each with the
+    /// longest name and description, every character one JSON writes as six bytes, and long
+    /// URLs) fits one NATS message, with room left for the headers and the fields left empty here.
+    #[test]
+    fn a_create_at_every_limit_fits_one_nats_message() {
+        let limits = aspen_wire::limits::LIMITS;
+        let escaped = |chars: u32| "\u{1}".repeat(chars as usize);
+        let url = format!("https://{}/a", "u".repeat(500));
+        let attachments: Vec<message_enum::Attachment> = (0..limits.message_attachments)
+            .map(|_| message_enum::Attachment {
+                id: AttachmentId::new(),
+                file_name: escaped(limits.attachment_file_name_chars),
+                mime_type: "t".repeat(limits.attachment_media_type_bytes as usize),
+                download_url: url.clone(),
+                width: Some(u32::MAX),
+                height: Some(u32::MAX),
+                description: Some(escaped(limits.attachment_description_chars)),
+                preview: Some(aspen_wire::attachment::AttachmentPreview {
+                    url: url.clone(),
+                    mime_type: "image/webp".into(),
+                    width: u32::MAX,
+                    height: u32::MAX,
+                }),
+                inline: true,
+                spoiler: true,
+            })
+            .collect();
+        let message = message_enum::Message {
+            id: MessageId::new(),
+            channel_id: ChannelId::new(),
+            author: UserId::new(),
+            timestamp: Utc::now(),
+            edited_at: None,
+            content: escaped(limits.message_chars),
+            attachments: attachments.iter().map(|a| a.id).collect(),
+            link_previews: Vec::new(),
+            kind: MessageKind::Standard,
+            notifies: true,
+            poll: None,
+            thread: None,
+            echo_of: None,
+            mentions: Mentions::default(),
+            call_seconds: None,
+            command_bot: None,
+            linked_messages: Vec::new(),
+            warning: None,
+            growth: None,
+            altered_by: Vec::new(),
+            card: None,
+            echo: None,
+            reply_to: None,
+        };
+        let size = serde_json::to_vec(&created(message, attachments))
+            .unwrap()
+            .len();
+        assert!(
+            size < NATS_DEFAULT_MAX_PAYLOAD * 3 / 4,
+            "{size} bytes leave too little of {NATS_DEFAULT_MAX_PAYLOAD}"
+        );
+    }
+
+    /// Every message's `create` is made by `created`, which reads its files' records, so no path
+    /// that posts a message can publish it without them. A new publisher calls
+    /// `publish_created` or `publish_created_without_files`; only a reader of the event, which
+    /// matches it, joins this list.
+    #[test]
+    fn every_message_create_is_made_by_created() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        let mut directories = vec![root.clone()];
+        while let Some(directory) = directories.pop() {
+            for entry in std::fs::read_dir(&directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    directories.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let count = text.matches("MessageEvent::Create(").count();
+                    if count > 0 {
+                        let name = path
+                            .strip_prefix(&root)
+                            .unwrap()
+                            .components()
+                            .map(|part| part.as_os_str().to_string_lossy())
+                            .collect::<Vec<_>>()
+                            .join("/");
+                        found.push((name, count));
+                    }
+                }
+            }
+        }
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                // `created`, and this test's own text.
+                ("message.rs".to_string(), 2),
+                // Reads it, to tell plugins of the new message.
+                ("plugin/observe.rs".to_string(), 1),
+            ]
+        );
     }
 }

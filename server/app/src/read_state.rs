@@ -167,6 +167,21 @@ async fn read(
     Ok(rows.into_iter().map(ReadState::from).collect())
 }
 
+/// The tags of the user left in each of `channels` past their positions, as [`read`] counts
+/// them, read on `conn` inside the transaction that moved those positions, for the `channelRead`
+/// announcing each. A channel the user does not belong to, which [`read`] leaves out, has none.
+async fn tags_left(
+    conn: &mut AsyncPgConnection,
+    user: UserId,
+    channels: &[ChannelId],
+) -> crate::Result<std::collections::HashMap<ChannelId, u32>> {
+    Ok(read(conn, user, channels)
+        .await?
+        .into_iter()
+        .map(|state| (state.channel, state.mentions))
+        .collect())
+}
+
 /// The read state of every channel of `visible`'s communities that its user may view.
 pub async fn read_communities_read_states(
     state: &GlobalServerContext,
@@ -230,6 +245,7 @@ pub async fn advance(
     if written == 0 {
         return Ok(false);
     }
+    let mentions = tags_left(conn, user, &[channel]).await?;
     publish_event(
         state,
         conn,
@@ -237,6 +253,7 @@ pub async fn advance(
         &ServerEvent::ChannelRead {
             channel,
             last_read: message,
+            mentions: Some(mentions.get(&channel).copied().unwrap_or(0)),
         },
     )
     .await?;
@@ -547,6 +564,8 @@ pub async fn mark_many_read(
             .bind::<Array<PgUuid>, _>(&messages)
             .load(conn.as_mut())
             .await?;
+            let channels: Vec<ChannelId> = moved.iter().map(|moved| moved.channel).collect();
+            let mentions = tags_left(conn, user, &channels).await?;
             for Moved { channel, message } in moved {
                 publish_event(
                     state,
@@ -555,6 +574,7 @@ pub async fn mark_many_read(
                     &ServerEvent::ChannelRead {
                         channel,
                         last_read: message,
+                        mentions: Some(mentions.get(&channel).copied().unwrap_or(0)),
                     },
                 )
                 .await?;

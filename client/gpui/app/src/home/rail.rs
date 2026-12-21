@@ -70,7 +70,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 /// The rail's width, and its rows'.
-const RAIL_WIDTH: f32 = 64.;
+pub(super) const RAIL_WIDTH: f32 = 64.;
 const ROW_WIDTH: f32 = 56.;
 /// A tile's corners: a folder's, and an open folder's band.
 const TILE_RADIUS: f32 = 16.;

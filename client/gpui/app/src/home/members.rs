@@ -1,15 +1,15 @@
-//! Where the member list is shown (`ChannelSidebarLayout` in `CommunityScreen.tsx`): on a large
-//! window, a pane at the end of the row the reader sizes, shown and hidden by the channel
-//! header's members button; below that, a drawer over the channel at the inline end, which the
-//! button opens.
+//! Where the member list is shown (`ChannelSidebarLayout` in `CommunityScreen.tsx`): where the
+//! channel keeps its room beside it ([`super::room`]), a pane at the end of the row the reader
+//! sizes, shown and hidden by the channel header's members button; elsewhere, a drawer over the
+//! channel at the inline end, which the button opens. `members_open` is the reader's choice of the
+//! pane alone: the drawer leaves it as it is.
 
-use super::Home;
+use super::{Home, room};
 use crate::icons::Icon;
 use crate::layout::IconButton as _;
 use crate::members::MemberList;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
-use aspen_client_core::layout::large_screen;
 use aspen_client_core::store::Topic;
 use aspen_wire::CommunityId;
 use gpui_kit::base::LogicalStyledExt as _;
@@ -24,20 +24,26 @@ pub(super) fn drawer_width(window: &Window) -> Pixels {
     (rem * 20.).min(window.viewport_size().width - rem * 3.)
 }
 
-/// Whether the window is large (`useMediaQuery(LARGE_SCREEN)`), where the member list fits
-/// beside the channel.
-pub(crate) fn large_window(window: &Window) -> bool {
-    let viewport = window.viewport_size();
-    let rem = f32::from(window.rem_size());
-    let fine_pointer = !crate::layout::touch_only();
-    large_screen(
-        f32::from(viewport.width) / rem,
-        f32::from(viewport.height) / rem,
-        fine_pointer,
-    )
-}
-
 impl Home {
+    /// Whether the member list stands beside the channel: never on a window showing one pane at a
+    /// time, and elsewhere where the channel keeps its room ([`room::members_beside`]).
+    pub(super) fn members_beside(&self, window: &Window) -> bool {
+        if !crate::layout::medium_window(window) {
+            return false;
+        }
+        let room = f32::from(window.viewport_size().width) - super::rail::RAIL_WIDTH;
+        let thread = self
+            .thread
+            .is_some()
+            .then(|| self.thread_pane.kept_width(&self.sync));
+        room::members_beside(
+            room,
+            self.pane.kept_width(&self.sync),
+            thread,
+            self.members_pane.kept_width(&self.sync),
+        )
+    }
+
     /// The community whose members are listed beside or over what is shown: the one open, held,
     /// while its channels are shown (not the DMs, a personal page, or the dashboard).
     pub(super) fn member_community(&self) -> Option<CommunityId> {
@@ -74,7 +80,7 @@ impl Home {
         list
     }
 
-    /// The member list's pane, on a large window while it is open: its title for assistive
+    /// The member list's pane, while it is open and stands beside the channel: its title for assistive
     /// technology, the list, which scrolls within the pane, and the pane's edge toward the
     /// channel.
     pub(super) fn members_pane(
@@ -84,7 +90,7 @@ impl Home {
     ) -> Option<AnyElement> {
         let community = self
             .member_community()
-            .filter(|_| self.members_open && large_window(window));
+            .filter(|_| self.members_open && self.members_beside(window));
         let Some(community) = community else {
             self.members = None;
             return None;
@@ -103,6 +109,7 @@ impl Home {
         // The pane slides in from the inline end as it opens (`MemberList`).
         let pane = v_flex()
             .id("member-pane")
+            .test_support()
             .role(Role::Complementary)
             .aria_label(tr::members_label())
             .relative()
@@ -146,9 +153,10 @@ impl Home {
         )
     }
 
-    /// Whether the member list shows: its pane on a large window, its drawer on a smaller one.
+    /// Whether the member list shows: its pane where it stands beside the channel, its drawer
+    /// elsewhere.
     fn members_shown(&self, window: &Window) -> bool {
-        if large_window(window) {
+        if self.members_beside(window) {
             self.members_open
         } else {
             self.members_drawer.is_some()
@@ -180,7 +188,7 @@ impl Home {
     }
 
     fn toggle_members(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if large_window(window) {
+        if self.members_beside(window) {
             self.members_open = !self.members_open;
         } else if self.members_drawer.is_some() {
             window.close_sheet(cx);
@@ -219,6 +227,7 @@ impl Home {
                 .child(
                     div()
                         .id("member-drawer-list")
+                        .test_support()
                         .size_full()
                         .overflow_y_scroll()
                         .px_2()
@@ -228,13 +237,13 @@ impl Home {
         });
     }
 
-    /// Puts the drawer away where it has no place: on a window grown large, where the list is a
-    /// pane, or once no community's channels are shown.
+    /// Puts the drawer away where it has no place: where the list has room beside the channel
+    /// again, or once no community's channels are shown.
     pub(super) fn settle_members_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.members_drawer.is_none() {
             return;
         }
-        let shows = !large_window(window)
+        let shows = !self.members_beside(window)
             && self.channel.is_some()
             && self.member_community().is_some_and(|community| {
                 self.members_drawer

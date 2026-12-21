@@ -239,19 +239,17 @@ export class App {
     this.last = { name, role, x, y, at: Date.now() };
   }
 
-  /** What is named `name` once it has stood in one place for `ms`: a menu opened for the first time
-   *  is laid out again as its emoji's font arrives, and may turn to its trigger's other side. */
-  async still(name, role, ms = 300) {
-    let last = await this.find(name, role);
-    let since = Date.now();
-    return this.until(async () => {
-      const now = await this.find(name, role);
-      if (now.middle.x !== last.middle.x || now.middle.y !== last.middle.y) {
-        since = Date.now();
+  /** Fails if what is named `name` moves within `ms` of first being drawn: a menu keeps the size and
+   *  the side it opens with while its emoji's font arrives. */
+  async unmoved(name, role, ms = 1000) {
+    const { x, y } = (await this.find(name, role)).middle;
+    const since = Date.now();
+    while (Date.now() - since < ms) {
+      const now = (await this.find(name, role)).middle;
+      if (now.x !== x || now.y !== y) {
+        throw new Error(`${name} moved from ${x},${y} to ${now.x},${now.y} as it was drawn`);
       }
-      last = now;
-      return Date.now() - since >= ms ? now : undefined;
-    }, `${name} to stand still`);
+    }
   }
 
   /** The last press, and where what it was meant for is in `tree`: a row that moved between being

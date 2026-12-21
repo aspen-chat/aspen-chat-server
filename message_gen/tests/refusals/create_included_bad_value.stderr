@@ -1,0 +1,5 @@
+error: create_included names the type its Create event carries beside the record, as text: create_included = "MessageIncluded"
+ --> tests/refusals/create_included_bad_value.rs:5:37
+  |
+5 |     #[message_gen(create_included = "Not a type")]
+  |                                     ^^^^^^^^^^^^

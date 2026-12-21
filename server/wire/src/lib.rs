@@ -33,6 +33,8 @@ use std::fmt::{Display, Formatter};
 #[cfg(feature = "database")]
 use std::result::Result as StdResult;
 
+pub use created::Created;
+
 /// Every REST route and the event stream live under this prefix. Bumping the version means a
 /// breaking change to the wire contract; additive changes stay within `v1`.
 pub const API_PREFIX: &str = "/api/v1";
@@ -41,6 +43,7 @@ pub mod attachment;
 pub mod bot_command;
 pub mod bulk_ban;
 pub mod channel;
+pub mod created;
 pub mod deployment;
 pub mod ephemeral;
 pub mod event_stream;

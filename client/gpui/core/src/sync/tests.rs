@@ -2767,6 +2767,75 @@ fn marking_channels_read_reports_the_unread_alone_together() {
 }
 
 #[test]
+fn the_tags_a_read_leaves_come_in_its_event_and_are_read_only_from_an_older_deployment() {
+    let state_path = format!("/api/v1/channels/{}/read-states/@me", channel_at(1));
+    let answered = state_path.clone();
+    let mut h = live(
+        move |request| {
+            if path(request) != answered {
+                return sidebar_answer(request);
+            }
+            Some(match request.method {
+                crate::net::Method::Put => no_content(),
+                _ => json(
+                    200,
+                    json!({
+                        "channel": channel_at(1), "lastRead": message_at(4),
+                        "lastMessage": message_at(5), "mentions": 1,
+                    }),
+                ),
+            })
+        },
+        vec![],
+    );
+    let gets = |h: &Harness| {
+        h.requests(&state_path)
+            .iter()
+            .filter(|request| request.method == crate::net::Method::Get)
+            .count()
+    };
+    let tagged = |mentions: i32| {
+        h.sync.write(|store| {
+            store.put_read_state(
+                serde_json::from_value(json!({
+                    "channel": channel_at(1), "lastRead": message_at(1),
+                    "lastMessage": message_at(5), "mentions": mentions,
+                }))
+                .unwrap(),
+            )
+        })
+    };
+    tagged(3);
+    // Read on this device: the report is all it sends, and its own `channelRead` the count.
+    h.sync.mark_read(nth_channel(1), nth_message(2));
+    h.sync.flush_reads();
+    h.run();
+    h.sync.on_event(
+        serde_json::from_value(json!({
+            "serverEvent": "channelRead", "channel": channel_at(1),
+            "lastRead": message_at(2), "mentions": 2,
+        }))
+        .unwrap(),
+    );
+    h.run();
+    assert_eq!(h.sync.store().mentions(nth_channel(1)), 2);
+    assert!(!h.runtime.waiting().contains(&COMMIT_ALLOWANCE));
+    assert_eq!(gets(&h), 0, "the count comes with the event");
+
+    // A deployment that predates the count: the state is read again once the read is committed.
+    h.sync.on_event(
+        serde_json::from_value(json!({
+            "serverEvent": "channelRead", "channel": channel_at(1), "lastRead": message_at(3),
+        }))
+        .unwrap(),
+    );
+    h.run();
+    h.commit();
+    assert_eq!(gets(&h), 1);
+    assert_eq!(h.sync.store().mentions(nth_channel(1)), 1);
+}
+
+#[test]
 fn folding_a_category_and_every_category_puts_and_opening_deletes() {
     let mut h = live(
         |request| {

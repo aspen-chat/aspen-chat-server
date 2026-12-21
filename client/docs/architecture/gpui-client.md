@@ -290,10 +290,10 @@ The deployment announces a change just before committing it
 ([Reads that land after events](server-connection.md#reads-that-land-after-events)), so a read sent
 as its event arrives may answer with what stood before the change, and nothing would ask again.
 Every read made because of an event therefore waits for `Sync::committed` (`COMMIT_ALLOWANCE`)
-first: a community's access, the tags left in a channel read partway on another device, what a block
-changes, a reaction summary's next name, the account's preferences, report cases, and the email and
-security panels. A channel's bot commands are let go of as the event arrives and once more after the
-wait.
+first: a community's access, the tags left in a channel read partway (on a deployment whose
+`channelRead` predates its `mentions`; otherwise the event's count is taken), what a block changes,
+a reaction summary's next name, the account's preferences, report cases, and the email and security
+panels. A channel's bot commands are let go of as the event arrives and once more after the wait.
 
 A commit may take longer than that, so where an answer shows that it came too early the read is made
 again, up to `ANNOUNCED_READ_ATTEMPTS` times: a community that is not found though the caller is a
@@ -311,7 +311,9 @@ marks it missing. One helper and one set of constants serve every such read:
   the store holds the channel: a DM opened as it is announced, and a group DM announced to someone
   added to it, history included;
 - a file (`Sync::ensure_attachment`), while a message the store holds names it, since a file is read
-  by anyone but its uploader only once its message is committed;
+  by anyone but its uploader only once its message is committed. A message's `create` carries its
+  files (`included.attachments`), which the store takes with the message, so this read is left for a
+  deployment that predates them and for a file let go of since;
 - a message's link previews (`Sync::ensure_links`) and the text of its notification
   (`Sync::notification_text`), while the store holds the message;
 - a warning's details (`Sync::ensure_warned`), while the store holds the warning's message.
@@ -1244,7 +1246,13 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
 - **The panes' widths**, the channel list's (`CHANNEL_LIST`), the member list's (`MEMBER_LIST`), and
   the thread panel's (`THREAD_PANEL`), are device preferences (`spec/preference_vectors.json`), each
   set by dragging the pane's edge toward the channel (`home::pane::Edge`) or from the keyboard on
-  it, whose arrows follow the reading direction.
+  it, whose arrows follow the reading direction. While the channel is short of `CHANNEL_ROOM` beside
+  them (`home::room::given_way`), the channel list gives way toward its narrowest, the reader having
+  opened the thread to read it, and then the thread's panel toward its; worked out on each draw and
+  never kept, so the kept widths come back with the room. An edge says, and moves from, the width
+  its pane is drawn at, so a drag of a pane that gives way starts where its edge is; dragged wider
+  than the room allows, a pane stops where the channel would be short, and keeps the width it
+  stopped at. Pressed and let go of without a drag, an edge is no longer held.
 - **One pane at a time** below the medium breakpoint (`layout::medium_screen`): a community's index
   is its channel list and the DMs' their list, a channel or a DM shows alone, its header leading
   with the way back and its title the page's heading, at level 1 (`layout::pane_heading_level`;
@@ -1255,7 +1263,9 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   opening a community opens a channel (`home::landing_in`).
 - **The heads.** The channel list and the DMs share one head bar (`home::header::sidebar_bar`,
   `SidebarHeader.tsx`): the title, the page's heading, and its buttons spaced at its end. A
-  channel's head ends with the members button.
+  channel's head ends with the members button. Its buttons are always whole: beside them, how many
+  are online goes when it does not fit beside the whole name, then the name is cut short, and in a
+  column narrower than the buttons and their sides, the sides give way (`app/examples/panes.rs`).
 - **The member list** (`app::members`, `MemberList.tsx`) groups the community's member sample by
   `core::member_groups`, which `spec/member_group_vectors.json` holds to the TypeScript client's
   `memberGroups`: online holders of roles shown apart (`hoist`) under the highest such role, highest
@@ -1263,11 +1273,18 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   over ICU4X's collator, as `localeCompare` sorts). A row shows the person's picture and status,
   their name in their colour (plain while offline, the row dimmed), Bot for a bot, what they are up
   to, and a mark when the reader blocked them, here or on another deployment the account uses
-  (`RecordStore::silenced`); it opens their card and their menu. On a large window
-  (`layout::large_screen`) it is a pane beside the channel, shown and hidden by the members button;
-  below that, the button opens it as a drawer at the inline end, and a finger draws it out and puts
-  it away (Touch). A change to a role shown apart, or a role shown apart given or taken, reads the
-  sample again within `MEMBER_RESAMPLE_SPREAD`, as the TypeScript client does.
+  (`RecordStore::silenced`); it opens their card and their menu. Where the channel keeps
+  `CHANNEL_ROOM`, 360 px, with the channel list, an open thread's panel, and the member list at the
+  widths kept for them (`home::room`), it is a pane beside the channel, shown and hidden by the
+  members button; elsewhere the button opens it as a drawer at the inline end, and a finger draws it
+  out and puts it away (Touch). Nothing of where it stands is stored: it is worked out on each draw,
+  the member list counted whether it is shown or not, so it does not flicker at the edge, and from
+  the kept widths, so it moves only once a dragged edge is let go. The reader's choice of the pane
+  is kept through it: the drawer leaves it as it is, a thread opened without room moves the list
+  aside and closing it brings the list back, room coming back puts the drawer away, and a list the
+  reader hid stays hidden (`app/examples/panes.rs`). A pane's default width is wider under a coarse
+  pointer, as `ResizablePane`'s is. A change to a role shown apart, or a role shown apart given or
+  taken, reads the sample again within `MEMBER_RESAMPLE_SPREAD`, as the TypeScript client does.
 - **Right to left**, every row and pane mirrors, through gpui-kit's `LayoutDirection` and its
   logical spacing (`LogicalStyledExt`). A line of text is laid out in the direction its first strong
   letter reads in, which is right for what a person wrote. The app's own words follow the interface

@@ -220,9 +220,10 @@ impl Home {
 
     /// The open channel's glyph and name, how many of those who may view it are online, and, for
     /// a channel of messages, its search and its pins, or, for a voice channel whose call the
-    /// user is in, sharing their screen; then the members button. On a window showing one pane
-    /// at a time it leads with the way back to the channel list, and is the page's heading, and a
-    /// call is shared to from its bar alone.
+    /// user is in, sharing their screen; then the members button. The buttons are always whole:
+    /// beside them the count goes where it does not fit, then the name is cut short. On a window
+    /// showing one pane at a time it leads with the way back to the channel list, and is the page's
+    /// heading, and a call is shared to from its bar alone.
     pub(super) fn channel_header(
         &self,
         window: &Window,
@@ -250,79 +251,105 @@ impl Home {
             GlyphKind::Plugin => glyph(mark).sized(18.),
             GlyphKind::Other => Icon::CircleDashed.sized(16.),
         };
+        // The sides give way once the buttons need their room.
+        let side = || div().w_4().flex_shrink_1().min_w_0();
+        let heading = div()
+            .id("channel-heading")
+            .test_support()
+            .role(Role::Heading)
+            .aria_level(crate::layout::pane_heading_level(window))
+            .aria_label(name.clone())
+            .flex_row_dir(cx)
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(glyph.flex_none().text_color(tokens.ink_faint))
+            .child(div().min_w_0().truncate().child(name.clone()));
+        let online = online.map(|count| {
+            div()
+                .id("channel-online")
+                .test_support()
+                .flex_row_dir(cx)
+                .flex_none()
+                .items_center()
+                .gap(px(6.))
+                .text_sm()
+                .text_color(tokens.ink_muted)
+                .child(div().size(px(10.)).rounded_full().bg(tokens.online))
+                .child(tr::channel_online(count))
+        });
+        let buttons = div()
+            .id("channel-buttons")
+            .test_support()
+            .flex_row_dir(cx)
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .ps(px(8.), cx)
+            // A call's or a plugin's channel holds no messages to pin.
+            .when(kind == GlyphKind::Text, |buttons| {
+                buttons
+                    .child(crate::search::button(
+                        &self.sync,
+                        &self.sources,
+                        &self.io,
+                        &self.navigate,
+                        crate::search::Opened {
+                            channel,
+                            name: name.clone(),
+                            community: self.community,
+                        },
+                    ))
+                    .child(crate::pins::button(&self.pins, channel, &name))
+            })
+            .map(|buttons| {
+                #[cfg(calls)]
+                if kind == GlyphKind::Voice
+                    && !one_pane
+                    && self.calls.read(cx).channel() == Some(channel)
+                    && let Some(share) = crate::calls::bar::share_button(&self.calls, cx)
+                {
+                    return buttons.child(share);
+                }
+                buttons
+            })
+            .child(members);
         Some(
             div()
+                .id("channel-header")
+                .test_support()
                 .flex_row_dir(cx)
                 .flex_none()
                 .min_h(head_height(window))
                 .items_center()
-                .gap_2()
-                .px_4()
                 .py_3()
                 .border_b_1()
                 .border_color(tokens.line)
-                .when(one_pane, |header| header.child(self.back_button(cx)))
+                .child(side())
+                .when(one_pane, |header| {
+                    header.child(div().flex_none().pe(px(8.), cx).child(self.back_button(cx)))
+                })
                 .child(
+                    // One line, with room for the count beside the whole name or for the name
+                    // alone: the count that does not fit wraps to a line that is not shown.
                     div()
+                        .id("channel-title")
+                        .test_support()
                         .flex_row_dir(cx)
+                        .flex_wrap()
                         .flex_1()
                         .min_w_0()
+                        .h(rems(1.5))
+                        .overflow_hidden()
                         .items_center()
-                        .gap_3()
-                        .child(
-                            div()
-                                .id("channel-heading")
-                                .role(Role::Heading)
-                                .aria_level(crate::layout::pane_heading_level(window))
-                                .aria_label(name.clone())
-                                .flex_row_dir(cx)
-                                .min_w_0()
-                                .items_center()
-                                .gap(px(6.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(glyph.flex_none().text_color(tokens.ink_faint))
-                                .child(div().min_w_0().truncate().child(name.clone())),
-                        )
-                        .children(online.map(|count| {
-                            div()
-                                .flex_row_dir(cx)
-                                .flex_none()
-                                .items_center()
-                                .gap(px(6.))
-                                .text_sm()
-                                .text_color(tokens.ink_muted)
-                                .child(div().size(px(10.)).rounded_full().bg(tokens.online))
-                                .child(tr::channel_online(count))
-                        })),
+                        .content_start()
+                        .gap_x_3()
+                        .child(heading)
+                        .children(online),
                 )
-                // A call's or a plugin's channel holds no messages to pin.
-                .when(kind == GlyphKind::Text, |header| {
-                    header
-                        .child(crate::search::button(
-                            &self.sync,
-                            &self.sources,
-                            &self.io,
-                            &self.navigate,
-                            crate::search::Opened {
-                                channel,
-                                name: name.clone(),
-                                community: self.community,
-                            },
-                        ))
-                        .child(crate::pins::button(&self.pins, channel, &name))
-                })
-                .map(|header| {
-                    #[cfg(calls)]
-                    if kind == GlyphKind::Voice
-                        && !one_pane
-                        && self.calls.read(cx).channel() == Some(channel)
-                        && let Some(share) = crate::calls::bar::share_button(&self.calls, cx)
-                    {
-                        return header.child(share);
-                    }
-                    header
-                })
-                .child(members)
+                .child(buttons)
+                .child(side())
                 .into_any_element(),
         )
     }

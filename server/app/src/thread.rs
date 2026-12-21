@@ -506,17 +506,7 @@ pub async fn echo(
         .values(&echo)
         .execute(conn)
         .await?;
-    publish_event(
-        state,
-        conn,
-        EventScope::Channel(parent),
-        &ServerEvent::Message(MessageEvent::Create(crate::message::record(
-            &echo,
-            Vec::new(),
-            Vec::new(),
-        ))),
-    )
-    .await?;
+    crate::message::publish_created_without_files(state, conn, &echo).await?;
     Ok(echo)
 }
 

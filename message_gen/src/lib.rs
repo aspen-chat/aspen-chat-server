@@ -148,9 +148,17 @@ pub fn message_enum_source(
         // The fields an `Update` event carries, when the entity has one.
         let mut updated_fields = Vec::new();
         if entity.events {
+            // With `create_included`, the event carries related records beside the record, as a
+            // REST read sideloads them, so a reader needs no read of its own to show it.
+            let created = match &entity.create_included {
+                Some(included) => {
+                    quote!(::aspen_wire::Created<super::#variant_ident, super::#included>)
+                }
+                None => quote!(super::#variant_ident),
+            };
             event_sub_variants.push(quote! {
                 #[serde(rename_all = "camelCase")]
-                Create(super::#variant_ident)
+                Create(#created)
             });
         }
 
@@ -359,6 +367,8 @@ struct Entity {
     /// Whether the create request is generated, when requests are.
     create: bool,
     custom_event: bool,
+    /// The type of what the `Create` event carries beside the record (`create_included`).
+    create_included: Option<Type>,
 }
 
 impl Entity {
@@ -367,8 +377,21 @@ impl Entity {
         let mut no_commands = None;
         let mut no_create = None;
         let mut custom_event = None;
+        let mut create_included: Option<(proc_macro2::Span, Type)> = None;
         for attr in our_attrs(attrs.iter()) {
             parse_parameters(attr, |meta, ident| {
+                if ident == "create_included" {
+                    let refusal = "create_included names the type its Create event carries \
+                        beside the record, as text: create_included = \"MessageIncluded\"";
+                    let Some(text) = value_of(meta, refusal) else {
+                        abort!(ident.span(), "{}", refusal);
+                    };
+                    let ty = text
+                        .parse::<Type>()
+                        .unwrap_or_else(|_| abort!(text.span(), "{}", refusal));
+                    create_included = Some((meta.path.span(), ty));
+                    return;
+                }
                 let slot = match ident.to_string().as_str() {
                     "no_events" => &mut no_events,
                     "no_commands" => &mut no_commands,
@@ -399,7 +422,17 @@ impl Entity {
                 own, so it takes no other entity-level parameter"
             );
         }
+        if let Some((span, _)) = &create_included
+            && (no_events.is_some() || custom_event.is_some())
+        {
+            abort!(
+                *span,
+                "create_included is what an entity's Create event carries, and with no_events or \
+                custom_event it has none"
+            );
+        }
         Entity {
+            create_included: create_included.map(|(_, ty)| ty),
             events: no_events.is_none() && custom_event.is_none(),
             commands: no_commands.is_none() && custom_event.is_none(),
             create: no_create.is_none(),
