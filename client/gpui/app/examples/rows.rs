@@ -536,7 +536,12 @@ fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast
     click_label(cx, window, &tr::threads::close());
     let online = tr::online_group(3.);
     settle(cx, window, "the member list", |window| {
-        shows(window, &online) && !shows(window, &tr::threads::close())
+        // Closed by the pointer, it leaves the message box with focus, not a row of the list.
+        shows(window, &online)
+            && !shows(window, &tr::threads::close())
+            && focused_row(window).is_none()
+            && message_box(window, "general")
+                .is_some_and(|field| field.try_focused().ok().flatten() == Some(true))
     });
     cx.update_window(window, |_, window, _| {
         assert!(

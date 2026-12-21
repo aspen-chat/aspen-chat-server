@@ -314,6 +314,34 @@ def reach(pid, role, at, focus):
     return component.scroll_to(Atspi.ScrollType.ANYWHERE)
 
 
+# Keyboard focus -------------------------------------------------------------------------------
+
+
+def stops(pid):
+    """What the keyboard ought to reach in the window: every enabled control on screen that can take
+    focus and be pressed, each by the path that is its own for as long as it is in the tree, and the
+    one with focus. A message is one, and what is in it left out, whose controls are stops only
+    while focus is in it."""
+    found, focused = [], None
+    waiting = [find_application(pid)]
+    while waiting:
+        node = waiting.pop()
+        states = node.get_state_set()
+        role = node.get_role_name()
+        action = node.get_action_iface()
+        at = {"path": node.path, "role": role, "name": node.get_name() or ""}
+        if states.contains(Atspi.StateType.FOCUSED) and role != "frame":
+            focused = at
+        needed = (Atspi.StateType.FOCUSABLE, Atspi.StateType.SENSITIVE, Atspi.StateType.SHOWING)
+        if all(states.contains(state) for state in needed):
+            if action is not None and action.get_n_actions() > 0 and role != "article":
+                found.append(at)
+        if role != "article":
+            children = range(node.get_child_count())
+            waiting.extend(filter(None, map(node.get_child_at_index, reversed(children))))
+    return {"stops": found, "focused": focused}
+
+
 def walk(node, ancestors=()):
     yield node, ancestors
     for child in node["children"]:
@@ -612,6 +640,8 @@ def main():
                 elif request["cmd"] == "reach":
                     at, focus = request["at"], request["focus"]
                     reply({"reached": reach(pid, request["role"], at, focus)})
+                elif request["cmd"] == "stops":
+                    reply(stops(pid))
                 elif request["cmd"] == "hold":
                     held, before = hold(pid)
                     reply({"held": len(held)})

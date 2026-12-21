@@ -63,8 +63,10 @@ pub struct Root {
     /// Links the system handed the app, and the web build's page address, before a deployment
     /// was signed in to, opened once one is, oldest first.
     links: Vec<Held>,
-    /// The age gate's dialog's, which takes the keyboard while it shows.
-    gate_focus: FocusHandle,
+    /// That of the notice shown in place of the app (the age gate's, or that the saved sign-ins
+    /// would not open), which takes the keyboard as it shows, so a screen reader reads it and Tab
+    /// goes on to its buttons.
+    notice_focus: FocusHandle,
     /// Redraws in the scheme the system turns to, while the reader follows the system's.
     _appearance: Subscription,
     _system_contrast: Task<()>,
@@ -249,7 +251,7 @@ impl Root {
             behind: Vec::new(),
             screen: Screen::AgeQuestion,
             links: Vec::new(),
-            gate_focus: cx.focus_handle(),
+            notice_focus: cx.focus_handle(),
             _appearance: appearance,
             _system_contrast: crate::system_contrast::follow(window, cx),
             _forced_colors: crate::forced_colors::follow(window, cx),
@@ -287,11 +289,11 @@ impl Root {
             Gate::Open => self.open_app(window, cx),
             Gate::Asking => {
                 self.screen = Screen::AgeQuestion;
-                self.gate_focus.focus(window, cx);
+                self.notice_focus.focus(window, cx);
             }
             Gate::Blocked => {
                 self.screen = Screen::AgeRefused;
-                self.gate_focus.focus(window, cx);
+                self.notice_focus.focus(window, cx);
             }
         }
     }
@@ -303,6 +305,7 @@ impl Root {
             self.open_app(window, cx);
         } else {
             self.screen = Screen::AgeRefused;
+            self.notice_focus.focus(window, cx);
         }
         cx.notify();
     }
@@ -326,12 +329,17 @@ impl Root {
         let opening = cx.spawn_in(window, async move |root, cx| {
             let opened = SessionVault::open(backend, spawn).await;
             let _ = root.update_in(cx, |root, window, cx| {
-                match opened {
-                    VaultOpening::Open(vault) => root.start(Some(vault), window, cx),
-                    VaultOpening::Unavailable => {
-                        root.screen = Screen::Refused { unreadable: false }
+                let unreadable = match opened {
+                    VaultOpening::Open(vault) => {
+                        root.start(Some(vault), window, cx);
+                        None
                     }
-                    VaultOpening::Unreadable => root.screen = Screen::Refused { unreadable: true },
+                    VaultOpening::Unavailable => Some(false),
+                    VaultOpening::Unreadable => Some(true),
+                };
+                if let Some(unreadable) = unreadable {
+                    root.screen = Screen::Refused { unreadable };
+                    root.notice_focus.focus(window, cx);
                 }
                 cx.notify();
             });
@@ -853,11 +861,21 @@ impl Root {
             .items_center()
             .child(
                 v_flex()
+                    .id("sign-ins-refused")
+                    .test_support()
+                    .track_focus(&self.notice_focus)
+                    .role(Role::AlertDialog)
+                    .aria_label(heading.clone())
+                    .aria_description(body.clone())
                     .max_w(rems(28.))
                     .gap_3()
                     .items_center()
                     .text_center()
-                    .child(div().text_lg().font_semibold().child(heading))
+                    .child(
+                        crate::spoken::heading("sign-ins-heading", 1, heading)
+                            .text_lg()
+                            .font_semibold(),
+                    )
                     .child(
                         div()
                             .text_sm()
@@ -900,7 +918,7 @@ impl Root {
             match &self.screen {
                 Screen::AgeChecking { .. } => div().into_any_element(),
                 Screen::AgeQuestion => age_gate::question(
-                    &self.gate_focus,
+                    &self.notice_focus,
                     {
                         let root = cx.entity().downgrade();
                         move |over_18, window, cx| {
@@ -910,7 +928,7 @@ impl Root {
                     },
                     cx,
                 ),
-                Screen::AgeRefused => age_gate::refusal(&self.gate_focus, cx),
+                Screen::AgeRefused => age_gate::refusal(&self.notice_focus, cx),
                 Screen::Opening { .. } => v_flex()
                     .size_full()
                     .justify_center()

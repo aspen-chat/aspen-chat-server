@@ -1643,13 +1643,14 @@ state.
   `dmName.ts` names it (`core::dms::dm_title`) and carries its deployment's channel items
   (`home::channels::channel_items`), then blocking the other person of a one-to-one DM or leaving a
   group. The row of the one-to-one DM already open shows the other person's profile card at its end,
-  as `DmRow` does, so an unwanted conversation is a press from a block. "New message" and a group's
-  "Add people" open one people picker (`app::people_picker`), which offers those the caller shares a
-  community with and holds the choice to the deployment's `dm_recipients`; "New message" asks which
-  deployment to start on while the account uses several, the one shown at first, which hosts the DM.
-  A group left here closes to the DMs with none open, as `DmHeader`'s Leave goes to them; a DM taken
-  away while open (a group left on another device) says in its place that it is not found, as
-  `ChannelScreen` does (`Home::leaving_dm`). Older DMs are read a page at a time, of every
+  as `DmRow` does, so an unwanted conversation is a press from a block: it is named like the others
+  and described by what pressing it shows, so a reader hears where they are. "New message" and a
+  group's "Add people" open one people picker (`app::people_picker`), which offers those the caller
+  shares a community with and holds the choice to the deployment's `dm_recipients`; "New message"
+  asks which deployment to start on while the account uses several, the one shown at first, which
+  hosts the DM. A group left here closes to the DMs with none open, as `DmHeader`'s Leave goes to
+  them; a DM taken away while open (a group left on another device) says in its place that it is not
+  found, as `ChannelScreen` does (`Home::leaving_dm`). Older DMs are read a page at a time, of every
   deployment with more, as the list's end comes into view and again after each page while it stays
   there, or from the button there; after a failed read only the button reads again (`OlderDms`). On
   `foreignDmJoined` the app signs in at that deployment if it has not and reads the DM
@@ -1670,7 +1671,9 @@ state.
   thread. A reply may be sent to the parent channel too, and a reply already sent echoed from its
   menu; an echo is drawn from its reply, so the reply's edits show in it. The bell follows and
   unfollows the thread, named Follow thread or Unfollow thread by its tooltip and described by what
-  following does; `--example a11y` audits the panel.
+  following does; `--example a11y` audits the panel. Closed by its button, it gives focus back to
+  the conversation (`Conversation::come_back_to`): to its starter's row, brought into view, for the
+  keyboard, and to the message box for the pointer.
 - **Reactions.** A message's chips add and take back the reader's reaction, each emoji drawn half
   again as large as its count and the reader's own chip marked by a darker outline alone, in the
   chips' neutral colours (`Reactions.tsx`); a right click on one, "+N", or "View reactions" opens
@@ -3361,6 +3364,10 @@ by construction where it can:
   brought into view by the frame that draws it (`Window::reveal_as_drawn`): why the H.264 codec was
   not downloaded or removed, with Try again. `--example settings` holds it for every stop of every
   section, both ways, in a short window and in one zoomed for larger text.
+- **What takes the place of what had the focus takes the focus** where it is all there is to read:
+  the age gate's refusal, and that the saved sign-ins would not open, are alert dialogs described by
+  their words (`Root`'s `notice_focus`). Focus left on nothing has a screen reader say only the
+  window's title.
 - **A hint describes its control**, one sentence said after its name and state (`aria_description`),
   and what is drawn of it is left out of the tree (`manage::drawn_hint`), so it is heard once. A
   sample of how text will look is left out too. A control whose menu chooses a value
@@ -3416,12 +3423,15 @@ its tab, and the levels of the headings within. It presses Settings' announce sw
 as a screen reader would, and checks that a message posted by someone else is heard and the reader's
 own is not, and that nothing is heard while the setting is off. It checks the conversation's tree,
 and that of community settings' Emoji tab, is the same in every palette, scheme, and contrast, whose
-colours `theme.rs`'s tests hold to WCAG's contrast. With the title bar Linux's window draws where
-the app decorates it, it audits the conversation again and checks nothing of the strip, its window
-buttons included, is in the tree: the strip is hidden from assistive technology (`title_bar::strip`,
-through the `gpui` fork's `aria_hidden`), as the web client's is, since the window's title says what
-it shows. A violation the kit causes and this client does not fork is listed in its `KNOWN`, with
-the reason, and the run fails when one is no longer found.
+colours `theme.rs`'s tests hold to WCAG's contrast. In a channel and among the DMs it goes through
+the whole window with Tab, and through each list of links or tabs with Up and Down, and fails on any
+control that takes focus and a press and that none of them came to, but for the handles rows are
+dragged by, whose keys are the row's. With the title bar Linux's window draws where the app
+decorates it, it audits the conversation again and checks nothing of the strip, its window buttons
+included, is in the tree: the strip is hidden from assistive technology (`title_bar::strip`, through
+the `gpui` fork's `aria_hidden`), as the web client's is, since the window's title says what it
+shows. A violation the kit causes and this client does not fork is listed in its `KNOWN`, with the
+reason, and the run fails when one is no longer found.
 
 ### In a browser
 

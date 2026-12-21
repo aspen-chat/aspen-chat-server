@@ -24,6 +24,15 @@ use support::drive::{
     type_into, type_into_box,
 };
 
+/// Checks the notice `id`, which replaced a screen with focus on it, has the focus: on nothing, a
+/// screen reader would say none of what it says.
+fn takes_focus(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: &'static str) {
+    let focused = cx
+        .update_window(window, |_, window, _| window.find(id).focused_itself())
+        .unwrap();
+    assert_eq!(focused, Some(true), "{id} has the focus");
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let origin = args.next().expect("the deployment's origin");
@@ -61,6 +70,7 @@ fn main() {
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::age_gate::blocked()).is_some()
     });
+    takes_focus(&mut cx, window, "age-refusal");
     save(&mut cx, window, &directory, "age-gate-refused");
 
     let window = refusing(&mut cx);
@@ -70,6 +80,7 @@ fn main() {
             .try_find_by_label(&tr::saved_sign_ins::continue_without_saving())
             .is_some()
     });
+    takes_focus(&mut cx, window, "sign-ins-refused");
     save(&mut cx, window, &directory, "saved-sign-ins-unavailable");
     click_label(
         &mut cx,

@@ -15,7 +15,8 @@
 //! panes), audits each by the rules in `support/atspi_audit.py`, and saves its tree and a picture
 //! of it. It holds the tree through libatspi's cache too, as Orca does, and checks that what leaves
 //! and comes back (the member list, a dialog, a channel) is live there, and that a message focus is
-//! on is named by its words, but for a hidden spoiler's. The conversation's tree and the Emoji tab's are checked to be the same in every palette,
+//! on is named by its words, but for a hidden spoiler's. In a channel and in a DM it goes through the
+//! whole window by the keyboard, and fails on a control Tab and the arrows never come to. The conversation's tree and the Emoji tab's are checked to be the same in every palette,
 //! scheme, and contrast, so the rules hold in each; the colours are held to WCAG's contrast by
 //! `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
@@ -61,6 +62,7 @@ use aspen_gpui::theme::{Choices, Contrast, ContrastChoice, Look, Palette, Scheme
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -137,6 +139,64 @@ fn right_click(cx: &mut HeadlessAppContext, window: AnyWindowHandle, element: El
         window.pointer_up(at, MouseButton::Right, cx);
     })
     .unwrap();
+}
+
+/// Goes through the whole of `screen` with Tab, and through each list of links and of tabs a stop is
+/// in with Down and Up, and keeps a violation for each control on it that takes focus and a press
+/// and that none of those keys came to: a person without a pointer cannot use it. The handle a row
+/// is dragged by is left out, as the keys that move a row are pressed on the row (`rows::drag_handle`).
+#[cfg(target_os = "linux")]
+fn keys_reach_all(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    auditor: &mut atspi::Auditor,
+    screen: &str,
+) {
+    /// More stops than any screen here has, and more rows than any list.
+    const MOST: usize = 200;
+    let step = |cx: &mut HeadlessAppContext, auditor: &mut atspi::Auditor, key: &str| {
+        press(cx, window, key);
+        linger(cx, window, Duration::from_millis(60));
+        auditor.stops().1
+    };
+    let mut reached = BTreeSet::new();
+    let mut tabbed = BTreeSet::new();
+    for _ in 0..MOST {
+        let Some(mut at) = step(cx, auditor, "tab") else {
+            continue;
+        };
+        if !tabbed.insert(at.clone()) {
+            break;
+        }
+        if matches!(at.role.as_str(), "link" | "page tab") {
+            for key in ["down", "up"] {
+                for _ in 0..MOST {
+                    reached.insert(at.clone());
+                    match step(cx, auditor, key) {
+                        Some(next) if next != at => at = next,
+                        Some(_) | None => break,
+                    }
+                }
+            }
+        }
+        reached.insert(at);
+    }
+    let (stops, _) = auditor.stops();
+    println!(
+        "{screen}: the keys reach {} of {} controls, {} by Tab",
+        stops.iter().filter(|stop| reached.contains(stop)).count(),
+        stops.len(),
+        tabbed.len()
+    );
+    let handle = tr::drag_channel("");
+    for stop in stops {
+        if !reached.contains(&stop) && !stop.name.starts_with(&handle) {
+            auditor.violations.push(format!(
+                "{screen}: tab-stop: {} {:?}: neither Tab nor an arrow comes to it",
+                stop.role, stop.name
+            ));
+        }
+    }
 }
 
 /// Every node of `tree` whose role is `role`.
@@ -624,6 +684,7 @@ fn main() {
         "conversation",
         home,
     );
+    keys_reach_all(&mut cx, window, &mut auditor, "conversation");
 
     // Contrast: System, the default, follows the desktop portal's contrast as it changes.
     for (high, drawn) in [(true, Contrast::More), (false, Contrast::Standard)] {
@@ -950,10 +1011,42 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_millis(500));
     audit(&mut cx, &mut auditor, "thread", json!({}));
-    click_label(&mut cx, window, &tr::threads::close());
+    // Closed by the keyboard, it gives focus back to its starter's row, not to nothing.
+    for _ in 0..60 {
+        press(&mut cx, window, "shift-tab");
+        let on_close = cx.update_window(window, |_, window, _| {
+            let close = window.find_by_label(&tr::threads::close());
+            close.try_focused().ok().flatten() == Some(true)
+        });
+        if on_close.unwrap() {
+            break;
+        }
+    }
+    cx.update_window(window, |_, window, cx| {
+        window.key_down("enter", false, cx);
+        window.key_up("enter", cx);
+    })
+    .unwrap();
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::threads::close()).is_none()
     });
+    linger(&mut cx, window, Duration::from_millis(300));
+    let focused = auditor.focused();
+    let on_starter = focused.as_ref().is_some_and(|node| {
+        node["role"] == "article"
+            && node["name"]
+                .as_str()
+                .is_some_and(|name| name.contains(&tr::threads::replies(1)))
+    });
+    if !on_starter {
+        auditor.violations.push(format!(
+            "thread-closed: focus: it is on {}, not the message the thread starts at",
+            focused.map_or("nothing".to_owned(), |node| format!(
+                "{} {}",
+                node["role"], node["name"]
+            ))
+        ));
+    }
 
     click_label(&mut cx, window, &tr::pins::show());
     settle(&mut cx, window, |window| {
@@ -1183,6 +1276,29 @@ fn main() {
                 .is_none()
         });
     }
+
+    // The DMs, one of them open, whose link is still called by who it is with.
+    support::drive::open_app_link(&mut cx, window, &format!("aspen://app/dms/{}", dm.0));
+    settle(&mut cx, window, |window| {
+        shows_box(window, BoxOf::Dm(&other))
+    });
+    linger(&mut cx, window, Duration::from_millis(500));
+    let tree = audit(
+        &mut cx,
+        &mut auditor,
+        "direct-messages",
+        json!({ "named": [{ "role": "link", "name": other }] }),
+    );
+    let open_dm = of_role(&tree, "link")
+        .into_iter()
+        .find(|link| link["name"] == other.as_str());
+    if open_dm.is_none_or(|link| link["description"] != tr::profile::show(&other).as_str()) {
+        auditor.violations.push(format!(
+            "direct-messages: description: pressing the DM open is not said to show a profile: \
+             {open_dm:?}"
+        ));
+    }
+    keys_reach_all(&mut cx, window, &mut auditor, "direct-messages");
 
     click_label(&mut cx, window, &tr::activity::open());
     // The Unread tab, read: whatever it holds, or the note that it holds nothing.
