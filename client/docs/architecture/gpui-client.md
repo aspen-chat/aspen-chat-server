@@ -1767,7 +1767,8 @@ the row's own actions, and the message drawn as its channel draws it, its text, 
 link cards (`Bodies`, which keeps what the reader revealed and the gallery they opened).
 Right-clicking a row offers the same by name, with copying its text and its link. A message by
 someone the reader blocked is not quoted, and one the deployment says is gone or not theirs leaves
-its list.
+its list. The feed's tabs go on in a second row where one has no room for them, as on a phone
+(`TabBar::wraps`).
 
 The feed's tab (`ACTIVITY_TAB`) and what it leaves out (`ACTIVITY_HIDDEN`) are device preferences,
 and what to ask the deployment for because of them, the Unread tab's entries, and a thread's replies

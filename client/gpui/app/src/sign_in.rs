@@ -407,10 +407,13 @@ impl SignIn {
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, _, cx| this.provider(id, cx)))
             }))
-            .child(crate::device_link::other_device_buttons(
-                &self.client,
-                &self.io,
-            ))
+            .child(
+                crate::device_link::other_device_buttons(&self.client, &self.io)
+                    // Each as wide as the other ways in.
+                    .flex_col()
+                    .flex_nowrap()
+                    .items_stretch(),
+            )
             .child(
                 h_flex()
                     .gap_1()
@@ -527,7 +530,10 @@ impl SignIn {
 
 /// A signed-out form's title.
 pub(crate) fn title(id: &'static str, text: String) -> impl IntoElement {
-    heading(id, 1, text).text_2xl().test_support()
+    heading(id, 1, text)
+        .text_2xl()
+        .font_weight(FontWeight::SEMIBOLD)
+        .test_support()
 }
 
 fn field(label: String, input: &Entity<InputState>) -> impl IntoElement {

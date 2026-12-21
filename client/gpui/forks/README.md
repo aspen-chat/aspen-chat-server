@@ -1142,6 +1142,8 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   - `Popover::menu`, `Popover::accessibility_label`, and `Popover::beside` pass through to
     gpui-base's (above), and a dropdown menu's popover is a menu's, which may open beside its
     trigger too (`DropdownMenuPopover::beside`).
+  - `TabBar::wraps` has a bar's tabs go on in another row where one has no room for them, as the
+    activity tabs do on a phone; 1.0.0's scroll, which hides the last with nothing to say so.
   - An icon-only `Button`'s name and its tooltip are one text: a name given alone
     (`accessibility_label`) is shown as its tooltip too, and a tooltip differing from the name fails
     a debug assertion; a hint goes in `accessibility_description`, which is new. A tooltip that

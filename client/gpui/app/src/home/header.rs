@@ -196,7 +196,7 @@ impl Home {
                 // As the list beneath it says what both wait for, this says nothing of its own.
                 |heading| heading.child(waiting::skeleton().h(px(16.)).w(px(128.))),
             ),
-            invite.into_iter().chain(settings),
+            settings.into_iter().chain(invite),
             window,
             cx,
         );
