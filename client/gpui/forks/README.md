@@ -92,6 +92,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     byte is in (`RunsByByte` in `text_system/line.rs`). Upstream walks the runs forward as it walks
     the glyphs, which come in visual order, so in right-to-left and bidirectional text a run's
     colour falls on other glyphs than its own.
+  - `Window::laid_out_stroke` and `Window::laid_out_measure` answer what layout makes of a border's
+    width and of a measured length at the window's scale, as `Window::pixel_snap` does for an
+    authored length, so a height that must equal a sum of laid out lengths can add them up.
   - `LineWrapper::break_indices` finds break opportunities with ICU4X's dictionary segmenter, so
     Thai, Lao, Khmer, and Myanmar break between words; upstream's breaks them only at spaces.
   - In the accessibility tree a frame writes (`Interactivity::write_a11y_info`): a control pressed
@@ -696,6 +699,9 @@ rm Cargo.lock
     one outline (`outlines`), and a selected newline's cell at the paragraph's end, the left of a
     right-to-left one. Upstream draws a row's selection from its start's caret to its end's, which
     in bidirectional text covers graphemes that are not selected and leaves out some that are;
+  - an input that grows with its text leaves the rounding of its measured height to layout, which
+    rounds it up to a device pixel. Upstream rounds it up first as well, so at some fractional
+    scales it is laid out a device pixel taller than its rows;
   - `selection_bounds_for_range`, which the platform asks for a selection's boxes, answers with
     those boxes, where upstream answers none;
   - the arrow keys follow the paragraph's direction (`arrows_mirrored`) in either layout direction,
