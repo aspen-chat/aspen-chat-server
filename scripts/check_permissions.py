@@ -4066,7 +4066,8 @@ def events_carry_what_they_show(world: World, check: Checks) -> None:
     # Offered in a message held while it uploads, which is then cancelled.
     offered = reserve(b"second thoughts", "offered.txt", "text/plain")
     status, text = stack.request("POST", f"/channels/{place}/messages",
-                                 {"content": "on second thought", "attachments": [offered["id"]], "mayHold": True},
+                                 {"content": "on second thought", "attachments": [offered["id"]], "mayHold": True,
+                                  "awaitUploads": True},
                                  owner)
     held = json.loads(text) if status == 202 else {}
     check("a message naming a file still uploading is held", status == 202, (status, text[:300]))
@@ -4081,7 +4082,8 @@ def events_carry_what_they_show(world: World, check: Checks) -> None:
     notes = reserve(b"meeting notes", "notes.txt", "text/plain")
     photo = upload_picture(world, owner, picture())
     status, text = stack.request("POST", f"/channels/{place}/messages",
-                                 {"content": "carried files", "attachments": [notes["id"], photo], "mayHold": True},
+                                 {"content": "carried files", "attachments": [notes["id"], photo], "mayHold": True,
+                                  "awaitUploads": True},
                                  owner)
     check("a message whose files are not ready is held", status == 202, (status, text[:300]))
     early = world.stream.gather(0.5)
