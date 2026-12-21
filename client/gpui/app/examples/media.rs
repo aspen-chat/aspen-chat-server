@@ -242,7 +242,7 @@ fn main() {
     // A video by its poster, then playing in the poster's room.
     if let Some(video) = video("640x360", 3) {
         let clip = upload(&me, &io, video, "clip.webm", "video/webm", json!({}));
-        wait_for_previews(&me, &[clip]);
+        support::wait_for_previews(&me, &[clip]);
         post(&me, channel, "A clip", &[clip]);
         shows(&mut cx, window, &tr::play_video("clip.webm"));
         linger(&mut cx, window, Duration::from_secs(1));
@@ -256,7 +256,7 @@ fn main() {
     }
     if let Some(video) = video("128x640", 30) {
         let clip = upload(&me, &io, video, "tall.webm", "video/webm", json!({}));
-        wait_for_previews(&me, &[clip]);
+        support::wait_for_previews(&me, &[clip]);
         // More than the list shows at once, its foot in view.
         post(&me, channel, &"A tall clip\n".repeat(40), &[clip]);
         shows(&mut cx, window, &tr::play_video("tall.webm"));
@@ -272,7 +272,7 @@ fn main() {
         );
         let bytes = std::fs::read(fixture).expect("the media crate's H.264 fixture");
         let clip = upload(&me, &io, bytes, "sync-h264.mp4", "video/mp4", json!({}));
-        wait_for_previews(&me, &[clip]);
+        support::wait_for_previews(&me, &[clip]);
         post(&me, channel, "An H.264 clip", &[clip]);
         shows(&mut cx, window, &tr::play_video("sync-h264.mp4"));
         click_label(&mut cx, window, &tr::play_video("sync-h264.mp4"));
@@ -450,26 +450,6 @@ fn community(me: &Client) -> ChannelId {
     ))))
     .expect("making the community");
     support::default_channel(&community)
-}
-
-/// Waits until the server has made the previews of `attachments`.
-fn wait_for_previews(me: &Client, attachments: &[AttachmentId]) {
-    let started = Instant::now();
-    for attachment in attachments {
-        loop {
-            let record =
-                block_on(me.call(operations::get_attachment(attachment))).expect("reading it");
-            if record.preview.is_some() {
-                break;
-            }
-            assert!(
-                started.elapsed() < Duration::from_secs(90),
-                "no preview of {} was made",
-                record.file_name
-            );
-            std::thread::sleep(Duration::from_millis(250));
-        }
-    }
 }
 
 /// Sends `content` with `attachments`, waiting out a message held for its previews.

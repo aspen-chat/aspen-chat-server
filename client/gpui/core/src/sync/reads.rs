@@ -4,7 +4,7 @@
 use super::{Load, Status, Sync, WindowLoad, not_found};
 use crate::net::stream::reconnect_delay;
 use crate::net::{Error, server_delay};
-use crate::store::{MessageWindow, RecordStore};
+use crate::store::{MessageWindow, RecordStore, WindowRecency};
 use aspen_client_api::operations::{self as ops, GetCommunityQuery, ListChannelMessagesQuery};
 use aspen_client_api::{CommunityInclude, HeldMessage, Included, MessageInclude, ReadStateUpdate};
 use aspen_wire::channel::ChannelType;
@@ -37,6 +37,14 @@ pub const COMMIT_ALLOWANCE: Duration = Duration::from_millis(500);
 /// How many times what an event told of is read before it is given up, where an answer shows
 /// that the change was not yet committed: that may take longer than [`COMMIT_ALLOWANCE`].
 pub(super) const ANNOUNCED_READ_ATTEMPTS: u32 = 6;
+/// How long a read that found nothing of a record an event just named waits to be made again,
+/// doubling with each wait up to [`UNCOMMITTED_READ_CAP`] (`Sync::read_announced`). Far shorter
+/// than [`COMMIT_ALLOWANCE`], since a reader is looking at what the event brought, and only those
+/// who are read it.
+pub(super) const UNCOMMITTED_READ_BASE: Duration = Duration::from_millis(50);
+pub(super) const UNCOMMITTED_READ_CAP: Duration = Duration::from_secs(2);
+/// How many times such a read is made before its failure is told, some five seconds in all.
+pub(super) const UNCOMMITTED_READ_ATTEMPTS: u32 = 8;
 
 /// The newest message the reader of a channel's window can see, which the view drawing it keeps
 /// current; a page read above the window never drops it (`RecordStore::prepend_window`), however
@@ -203,10 +211,14 @@ fn more_beyond(said: Option<bool>, read: usize, asked: i32) -> bool {
 }
 
 impl Sync {
-    /// Loads the newest page of a channel, replacing whatever window is loaded.
+    /// Loads the newest page of a channel, replacing whatever window is loaded. A thread with no
+    /// replies and no window is held empty without a read (`RecordStore::hold_unreplied_thread`).
     pub fn load_latest(&self, channel: ChannelId) -> WindowLoad {
         if let Some((_, load)) = self.0.state.borrow().latest_loads.get(&channel) {
             return load.clone();
+        }
+        if self.write(|store| store.hold_unreplied_thread(channel, WindowRecency::Shown)) {
+            return futures::future::ready(Ok(())).boxed_local().shared();
         }
         let sync = self.clone();
         let id = self.next_load_id();
@@ -217,7 +229,7 @@ impl Sync {
                     channel,
                     Box::new(move || {
                         async move {
-                            let read = reading.read_placed(channel, Place::Latest).await?;
+                            let read = reading.read_window(channel, Place::Latest).await?;
                             reading.write(|store| read.install(store));
                             Ok(())
                         }
@@ -350,7 +362,7 @@ impl Sync {
                 channel,
                 Box::new(move || {
                     async move {
-                        let read = reading.read_placed(channel, Place::Around(message)).await?;
+                        let read = reading.read_window(channel, Place::Around(message)).await?;
                         reading.write(|store| read.install(store));
                         Ok(())
                     }
@@ -506,6 +518,47 @@ impl Sync {
             .into_iter()
             .filter_map(Result::ok)
             .collect()
+    }
+
+    /// Makes `read` again while the deployment answers that what it reads is not there though
+    /// `announced` still holds of the store: an event named it, and the deployment announces a
+    /// change just before committing it, so a read sent as the event arrives may come first.
+    /// Each caller says what holding it because of an event means for what it reads. Whatever
+    /// takes it away (a deletion, access lost) comes by an event too, which ends `announced`; so
+    /// does a sync started over. Every other answer, and the last not found, is the read's.
+    pub(super) async fn read_announced<T>(
+        &self,
+        announced: impl Fn(&RecordStore) -> bool,
+        mut read: impl AsyncFnMut() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let generation = self.0.state.borrow().generation;
+        let mut wait = UNCOMMITTED_READ_BASE;
+        for _ in 1..UNCOMMITTED_READ_ATTEMPTS {
+            let error = match read().await {
+                Err(error) if not_found(&error) => error,
+                answered => return answered,
+            };
+            if !announced(&self.store()) {
+                return Err(error);
+            }
+            self.0.runtime.sleep(wait).await;
+            if !self.current(generation) || !announced(&self.store()) {
+                return Err(error);
+            }
+            wait = (wait * 2).min(UNCOMMITTED_READ_CAP);
+        }
+        read().await
+    }
+
+    /// [`Sync::read_placed`] of a channel the store holds, which an event may have announced
+    /// before its commit, as a thread's is when its first reply makes it and a group DM's when
+    /// the caller is added to it ([`Sync::read_announced`]).
+    async fn read_window(&self, channel: ChannelId, place: Place) -> Result<PlacedRead, Error> {
+        self.read_announced(
+            |store| store.channel(channel).is_some(),
+            async || self.read_placed(channel, place).await,
+        )
+        .await
     }
 
     async fn read_placed(&self, channel: ChannelId, place: Place) -> Result<PlacedRead, Error> {
