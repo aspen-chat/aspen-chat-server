@@ -92,6 +92,11 @@ web-sys = { version = "0.3", features = [
 # The fixtures a player's picture is checked against its sound with.
 aspen_client_media = { path = "../media", features = ["testing"] }
 
+# The desktop portal the share test answers for (MIT), the version the portal's client takes
+# (`ashpd`).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }
+
 [build-dependencies]
 # Compiles the shim (`shim/`) with the system's clang against the library's own headers and
 # Chromium's libc++ (MIT OR Apache-2.0).

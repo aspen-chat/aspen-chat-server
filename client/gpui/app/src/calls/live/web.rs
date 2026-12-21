@@ -402,7 +402,7 @@ impl Calls {
         let Some(webrtc) = self.webrtc.clone() else {
             return;
         };
-        if self.sharing() || self.own.picking_screen || !self.may_share() {
+        if self.sharing() != Sharing::No || !self.may_share() {
             return;
         }
         self.share_failure = None;
@@ -433,6 +433,10 @@ impl Calls {
         })
         .detach();
         cx.notify();
+    }
+
+    pub(super) fn choosing_share(&self) -> bool {
+        self.own.picking_screen
     }
 
     /// Whether the call takes a share now.
