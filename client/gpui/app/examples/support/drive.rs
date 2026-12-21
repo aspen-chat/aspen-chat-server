@@ -665,6 +665,31 @@ pub fn shows_within(
     });
 }
 
+/// Has `window` write its accessibility, which it does only while something reads it: an adapter
+/// that asks for it once, as a screen reader connecting does, and reads nothing more.
+pub fn write_accessibility(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    let attached = cx
+        .update_window(window, |_, window, _| {
+            window.attach_a11y_adapter(|callbacks| {
+                std::thread::spawn(move || {
+                    let _ = (callbacks.activation)();
+                    // Kept for as long as the window, so the adapter never reads as gone.
+                    std::mem::forget(callbacks.deactivation);
+                });
+                Box::new(|_| {})
+            })
+        })
+        .unwrap();
+    assert!(attached, "the window takes an adapter");
+    settle(cx, window, |window| window.is_a11y_active());
+}
+
+/// The accessibility `window` last wrote (`write_accessibility`), as GPUI's inspector shows it.
+pub fn accessibility(window: &Window) -> serde_json::Value {
+    let tree = window.debug_a11y_tree_json();
+    serde_json::from_str(&tree.expect("the window's accessibility tree")).unwrap()
+}
+
 /// Runs the app, real time passing, for `duration`: for what arrives with no sign to wait on.
 pub fn linger(cx: &mut HeadlessAppContext, window: AnyWindowHandle, duration: Duration) {
     let started = Instant::now();

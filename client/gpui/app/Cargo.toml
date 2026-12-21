@@ -209,6 +209,8 @@ gpui_platform_apple = { version = "0.3.0", features = ["font-kit"] }
 # version GPUI's own Linux platform takes.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 accesskit_unix = "=0.22.1"
+# The desktop portal the `share_portal` example answers for (MIT), the version `ashpd` takes.
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }
 
 # The types `clippy.toml` disallows are for the web build alone, which `src/lib.rs` turns on.
 [lints.clippy]

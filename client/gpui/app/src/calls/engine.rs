@@ -416,7 +416,6 @@ impl CallEngine {
     }
 
     /// Whether `track`, the screen shared, has been picked and given to the engine.
-    #[cfg(native_media)]
     pub fn given(&self, track: &TrackId) -> bool {
         self.screen
             .borrow()
