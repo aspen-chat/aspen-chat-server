@@ -2,7 +2,8 @@
 //! caret: tags after `@` (`tagging`), emoji after `:` (`emoji_completion`), and while the text
 //! begins with `/`, bots' commands and their arguments (`commands`), which turn the other two
 //! off. A word is one or the other, so at most one offers anything. The arrow keys choose, Enter
-//! or Tab picks, and Escape dismisses the list where it is, until the word changes.
+//! or Tab picks, and Escape, or the platform's back gesture, dismisses the list where it is, until
+//! the word changes.
 //!
 //! The list is drawn above the box, its chosen option claiming to be the focused node while the
 //! box holds the keyboard, and a status beside the box says how many there are and how to pick
@@ -17,6 +18,7 @@ use aspen_client_core::composer::tags::TagSuggestion;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::store::RecordStore;
 use aspen_client_markup::mentions::Query;
+use gpui_kit::base::claims_back;
 use gpui_kit::component::{ActiveTheme, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -303,11 +305,16 @@ impl Field {
                 .test_support()
         });
         let rows: Vec<_> = rows.collect();
+        let host = cx.entity().downgrade();
+        let dismiss = move |_: &mut Window, cx: &mut App| {
+            let _ = host.update(cx, |host, cx| host.field_mut().dismiss_completions(cx));
+        };
         let options = (!rows.is_empty()).then(|| {
             v_flex()
                 .id(id)
                 .role(Role::ListBox)
                 .aria_label(label)
+                .child(claims_back(dismiss))
                 .children(rows)
                 .test_support()
         });

@@ -413,6 +413,14 @@ fn progress(started: Instant, token: Token, cx: &App) -> f32 {
     (elapsed.as_secs_f32() / token.written().as_secs_f32()).min(1.)
 }
 
+/// How far, eased out from 0 to 1, a motion over `token` begun at `started` has gone on the
+/// executor's clock at the reader's animation speed; `None` once it is over, and at once with
+/// animations off.
+pub fn easing(started: Instant, token: Token, cx: &App) -> Option<f32> {
+    let progress = progress(started, token, cx);
+    (progress < 1.).then(|| ease_out(progress))
+}
+
 /// How tall a space begun closing at `started` still is, from `height` to nothing over
 /// `--motion-base` on the curve `DepartingSpace` closes one on; `None` once it has closed, and at
 /// once with animations off.

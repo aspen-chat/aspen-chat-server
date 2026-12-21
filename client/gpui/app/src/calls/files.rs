@@ -124,8 +124,9 @@ fn limit(relay_mbps: Option<u32>) -> String {
 }
 
 /// The call's files, while the user is in the call and there are any to show or they may offer
-/// one, or a file command failed.
-pub fn panel(sync: &Sync, calls: &Entity<Calls>, cx: &App) -> Option<AnyElement> {
+/// one, or a file command failed: under its own heading on the call's screen, or, `titled`
+/// false, in the dialog that titles it ([`button`]).
+pub fn panel(sync: &Sync, calls: &Entity<Calls>, titled: bool, cx: &App) -> Option<AnyElement> {
     let tokens = cx.tokens();
     let held = calls.read(cx);
     let files = held.files();
@@ -176,17 +177,19 @@ pub fn panel(sync: &Sync, calls: &Entity<Calls>, cx: &App) -> Option<AnyElement>
                     .justify_between()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .id("call-files-heading")
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(tr::files::heading())
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tokens.ink_muted)
-                            .child(tr::files::heading()),
-                    )
+                    .when(titled, |row| {
+                        row.child(
+                            div()
+                                .id("call-files-heading")
+                                .role(Role::Heading)
+                                .aria_level(2)
+                                .aria_label(tr::files::heading())
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(tokens.ink_muted)
+                                .child(tr::files::heading()),
+                        )
+                    })
                     .children(offer_button),
             )
             .children(
@@ -214,6 +217,69 @@ pub fn panel(sync: &Sync, calls: &Entity<Calls>, cx: &App) -> Option<AnyElement>
                 "files-transfers",
                 tr::files::transfers(),
                 transfer_rows,
+                cx,
+            ))
+            .into_any_element(),
+    )
+}
+
+/// Whether the call's files are the call bar's rather than its screen's: on a phone or tablet
+/// (`FilesButton`), and where the call is pages (`calls::pages`), which have no room for them.
+/// The TypeScript client offers them on neither in a narrow window on a computer.
+pub fn on_the_bar(window: &Window) -> bool {
+    crate::layout::touch_only() || !crate::layout::medium_window(window)
+}
+
+/// The call bar's way to the call's files where the call's screen does not show them
+/// ([`on_the_bar`]): a button opening them in a dialog, counting the offers waiting for the user,
+/// so one is not missed while the files are out of sight; nothing while there are none to show and
+/// the user may offer none.
+pub fn button(sync: &Sync, calls: &Entity<Calls>, cx: &App) -> Option<AnyElement> {
+    let held = calls.read(cx);
+    let files = held.files();
+    let waiting = incoming(files, &sync.store(), now_ms()).len();
+    if !has_files(held.can_transfer(), waiting, files.transfers.len()) {
+        return None;
+    }
+    let label = if waiting == 0 {
+        tr::files::heading()
+    } else {
+        tr::files::heading_with_offers(waiting as u64)
+    };
+    let count = i64::try_from(waiting).unwrap_or(i64::MAX);
+    let (sync, calls) = (sync.clone(), calls.clone());
+    Some(
+        div()
+            .relative()
+            .w_full()
+            .child(
+                Button::new("call-files")
+                    .ghost()
+                    .w_full()
+                    .icon(Icon::FolderOpen)
+                    .accessibility_label(label.clone())
+                    .tooltip(label)
+                    .on_click(move |_, window, cx| {
+                        let (sync, calls) = (sync.clone(), calls.clone());
+                        dialogs::open(window, cx, Enter::Nothing, move |dialog, _, cx| {
+                            dialog
+                                .title(tr::files::heading())
+                                .w(px(480.))
+                                .children(panel(&sync, &calls, false, cx))
+                        });
+                    }),
+            )
+            .child(crate::home::marks::framed_badge(
+                "call-files-offers",
+                count,
+                |badge| {
+                    div()
+                        .absolute()
+                        .top(px(2.))
+                        .inset_s(relative(0.5), cx)
+                        .ms(px(8.), cx)
+                        .child(badge)
+                },
                 cx,
             ))
             .into_any_element(),

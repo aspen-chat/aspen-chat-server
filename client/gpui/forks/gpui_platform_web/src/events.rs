@@ -245,12 +245,13 @@ impl WebWindowInner {
         self.with_callback(|callbacks| &mut callbacks.input, |callback| callback(input))
     }
 
-    /// Aspen fork: dispatches what a finger did in `event`, saying how long ago that was: events
-    /// wait behind a frame being drawn, and a finger's speed is told from when it moved.
-    fn dispatch_touch(
+    /// Aspen fork: dispatches `input`, made of `event`, saying how long ago that was: events wait
+    /// behind a frame being drawn, and a finger's speed, and the rest between one scroll and the
+    /// next, are told from when they moved.
+    fn dispatch_timed(
         &self,
-        event: &web_sys::PointerEvent,
-        touch: TouchEvent,
+        event: &web_sys::Event,
+        input: PlatformInput,
     ) -> Option<DispatchEventResult> {
         // Both are milliseconds since the page began.
         let now = self
@@ -258,9 +259,9 @@ impl WebWindowInner {
             .performance()
             .map_or(event.time_stamp(), |performance| performance.now());
         let waited = (now - event.time_stamp()).max(0.);
-        self.touch_delay
+        self.input_delay
             .set(std::time::Duration::from_secs_f64(waited / 1000.));
-        self.dispatch_input(PlatformInput::Touch(touch))
+        self.dispatch_input(input)
     }
 
     /// Records the latest modifier state and reports whether it changed, so
@@ -311,15 +312,15 @@ impl WebWindowInner {
                     this.touch_tap_candidate
                         .set(Some((event.pointer_id(), position)));
                 }
-                this.dispatch_touch(
+                this.dispatch_timed(
                     &event,
-                    TouchEvent {
+                    PlatformInput::Touch(TouchEvent {
                         id: touch_id,
                         phase: TouchPhase::Started,
                         position,
                         predicted_position: None,
                         force: None,
-                    },
+                    }),
                 );
                 // Keyboard and IME focus intentionally do not change here:
                 // whether this touch is a tap or a pan is only known at
@@ -388,15 +389,15 @@ impl WebWindowInner {
                 // A recognized tap is dispatched synchronously inside this
                 // call, so the text-input check below sees the state the tap
                 // produced.
-                let dispatch_result = this.dispatch_touch(
+                let dispatch_result = this.dispatch_timed(
                     &event,
-                    TouchEvent {
+                    PlatformInput::Touch(TouchEvent {
                         id: touch_id,
                         phase: TouchPhase::Ended,
                         position,
                         predicted_position: None,
                         force: None,
-                    },
+                    }),
                 );
 
                 // A keyboard opening or closing mid-gesture reflows the
@@ -507,15 +508,15 @@ impl WebWindowInner {
                 {
                     this.touch_tap_candidate.set(None);
                 }
-                this.dispatch_touch(
+                this.dispatch_timed(
                     &event,
-                    TouchEvent {
+                    PlatformInput::Touch(TouchEvent {
                         id: touch_id,
                         phase: TouchPhase::Cancelled,
                         position: pointer_position_in_element(&event),
                         predicted_position: None,
                         force: None,
-                    },
+                    }),
                 );
             } else {
                 this.pressed_button.set(None);
@@ -645,26 +646,26 @@ impl WebWindowInner {
                     this.touch_tap_candidate.set(None);
                 }
                 for (earlier, position) in earlier_moves(&event, position) {
-                    this.dispatch_touch(
+                    this.dispatch_timed(
                         &earlier,
-                        TouchEvent {
+                        PlatformInput::Touch(TouchEvent {
                             id: touch_id,
                             phase: TouchPhase::Moved,
                             position,
                             predicted_position: None,
                             force: None,
-                        },
+                        }),
                     );
                 }
-                this.dispatch_touch(
+                this.dispatch_timed(
                     &event,
-                    TouchEvent {
+                    PlatformInput::Touch(TouchEvent {
                         id: touch_id,
                         phase: TouchPhase::Moved,
                         position,
                         predicted_position: predicted_pointer_position(&event, position),
                         force: None,
-                    },
+                    }),
                 );
                 return;
             }
@@ -757,7 +758,7 @@ impl WebWindowInner {
                     event.time_stamp(),
                 );
 
-            this.dispatch_input(PlatformInput::Scroll(ScrollEvent {
+            let scroll = ScrollEvent {
                 position,
                 delta,
                 modifiers,
@@ -767,7 +768,8 @@ impl WebWindowInner {
                 } else {
                     ScrollSource::Pointer
                 },
-            }));
+            };
+            this.dispatch_timed(&event, PlatformInput::Scroll(scroll));
         })
     }
 

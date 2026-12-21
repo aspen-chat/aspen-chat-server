@@ -1491,6 +1491,7 @@ impl Render for Home {
                         }
                     });
                 }),
+                window,
                 cx,
             )
         });
@@ -1498,7 +1499,7 @@ impl Render for Home {
         #[cfg(calls)]
         let call_bar = call_bar.or_else(|| {
             let (calls, sync, open) = self.call_behind(cx)?;
-            crate::calls::bar::bar(&calls, &sync, open, cx)
+            crate::calls::bar::bar(&calls, &sync, open, window, cx)
         });
         #[cfg(not(calls))]
         let call_bar: Option<AnyElement> = None;

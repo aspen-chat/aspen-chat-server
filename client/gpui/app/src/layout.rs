@@ -2,13 +2,14 @@
 //! (`core::layout::medium_screen`).
 
 use aspen_client_core::i18n::{self, Direction};
-use aspen_client_core::layout::medium_screen;
+use aspen_client_core::layout::{medium_screen, medium_width};
 use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Div, IntoElement, Length, ParentElement as _, Pixels, Styled as _, Window, div, px,
+    AnyElement, App, Div, IntoElement, Length, ParentElement as _, Pixels, Styled as _, Window,
+    div, px,
 };
 
 /// How large a square about a control's middle answers a finger, however small the control is
@@ -26,6 +27,12 @@ pub fn medium_window(window: &Window) -> bool {
         f32::from(viewport.height) / rem,
         fine_pointer,
     )
+}
+
+/// Whether the window is as wide as a medium one, however short it is
+/// (`useMediaQuery(MEDIUM_WIDTH)`): a phone held upright is narrower, and held sideways is not.
+pub fn medium_width_window(window: &Window) -> bool {
+    medium_width(f32::from(window.viewport_size().width) / f32::from(window.rem_size()))
 }
 
 /// How large a small button is drawn under a finger where 8px lie between it and the next: from the
@@ -53,6 +60,32 @@ pub fn toward_end() -> f64 {
         Direction::LeftToRight => 1.,
         Direction::RightToLeft => -1.,
     }
+}
+
+/// `cells`, each in its place in a grid of `columns`: row after row, each from the inline start,
+/// where gpui by itself places them from the left.
+pub fn in_grid(cells: Vec<AnyElement>, columns: u16) -> impl Iterator<Item = Div> {
+    let columns = columns as i16;
+    let from_the_left = toward_end() > 0.;
+    // A grid's lines are counted from 1.
+    let places = (1..).flat_map(move |row| (0..columns).map(move |column| (row, column)));
+    places.zip(cells).map(move |((row, column), cell)| {
+        let line = if from_the_left {
+            1 + column
+        } else {
+            columns - column
+        };
+        // A grid of its own, so a cell fills its place both ways.
+        div()
+            .grid()
+            .grid_cols(1)
+            .grid_rows(1)
+            .min_w_0()
+            .min_h_0()
+            .row_start(row)
+            .col_start(line)
+            .child(cell)
+    })
 }
 
 /// The level of the heading that titles a pane of the conversation (a channel's, a DM's, a

@@ -1820,6 +1820,8 @@ pub struct Window {
     touch_prediction_enabled: bool,
     /// Aspen fork: when the last touch event happened.
     touch_time: Instant,
+    /// Aspen fork: see [`Window::scroll_time`].
+    scroll_time: Instant,
     /// Aspen fork: the active drag, while a finger carries it.
     long_press_drag: Option<LongPressDrag>,
     long_press_timer: Option<Task<()>>,
@@ -3102,6 +3104,7 @@ impl Window {
             ),
             touch_prediction_enabled: true,
             touch_time: Instant::now(),
+            scroll_time: Instant::now(),
             long_press_drag: None,
             long_press_timer: None,
             long_press_capture: None,
@@ -7492,6 +7495,7 @@ impl Window {
                 PlatformInput::ModifiersChanged(modifiers_changed)
             }
             PlatformInput::Scroll(scroll_wheel) => {
+                self.scroll_time = self.input_time(cx);
                 self.mouse_position = scroll_wheel.position;
                 self.modifiers = scroll_wheel.modifiers;
                 PlatformInput::Scroll(scroll_wheel)
@@ -7675,10 +7679,19 @@ impl Window {
         }
         // Aspen fork: heard late, it still happened when it did.
         let now = cx.background_executor().now();
-        self.touch_time = now
-            .checked_sub(self.platform_window.input_delay())
-            .unwrap_or(now);
-        if self.touch_taken_by_element(&event, cx) {
+        self.touch_time = self.input_time(cx);
+        let taken = self.touch_taken_by_element(&event, cx);
+        match event.phase {
+            crate::TouchPhase::Started | crate::TouchPhase::Moved => {
+                if taken {
+                    self.touch_gestures.take_touch(event.id);
+                }
+            }
+            crate::TouchPhase::Ended | crate::TouchPhase::Cancelled => {
+                self.touch_gestures.touch_ended(event.id);
+            }
+        }
+        if taken {
             return;
         }
         let recognized_gestures = self.touch_gestures.handle_event_at(&event, self.touch_time);
@@ -7719,6 +7732,19 @@ impl Window {
     /// finger's speed by its raw touches goes by.
     pub fn touch_time(&self) -> Instant {
         self.touch_time
+    }
+
+    /// Aspen fork: when the wheel's or trackpad's scroll being dispatched happened, for a listener
+    /// that tells one gesture from the next by the rest between them.
+    pub fn scroll_time(&self) -> Instant {
+        self.scroll_time
+    }
+
+    /// Aspen fork: when the input being dispatched happened, however late it is heard.
+    fn input_time(&self, cx: &App) -> Instant {
+        let now = cx.background_executor().now();
+        now.checked_sub(self.platform_window.input_delay())
+            .unwrap_or(now)
     }
 
     /// Aspen fork: offers a raw touch event to the elements, and answers whether one took it

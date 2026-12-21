@@ -20,6 +20,7 @@ use aspen_client_core::preferences::{
 };
 use aspen_client_core::sync::Sync;
 use aspen_client_webrtc::Device;
+use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -223,6 +224,7 @@ pub fn volume(label: String, slider: &Entity<SliderState>, cx: &App) -> AnyEleme
         .py_1()
         .child(
             h_flex()
+                .flex_row_dir(cx)
                 .justify_between()
                 .text_sm()
                 .child(div().font_weight(FontWeight::MEDIUM).child(label.clone()))
