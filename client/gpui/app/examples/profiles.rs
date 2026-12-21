@@ -44,7 +44,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use support::drive::{
     BoxOf, click, click_community_tab, community_tab, is_message_box, linger, reveal_in, save,
-    settings_scroller, shows_box, sign_in, type_into, within,
+    settings_scroller, shows_box, sign_in, status_choice, type_into, within,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -928,9 +928,9 @@ fn presence(cx: &mut HeadlessAppContext, window: AnyWindowHandle, me: &Person, d
         window,
         &tr::presence::change(status_name(UserOnlineStatus::Online)),
     );
-    wait_for(cx, window, &status_name(UserOnlineStatus::Away));
+    wait_for(cx, window, &status_choice(UserOnlineStatus::Away));
     save(cx, window, directory, "presence-menu");
-    press_label(cx, window, &status_name(UserOnlineStatus::Away));
+    press_label(cx, window, &status_choice(UserOnlineStatus::Away));
     wait_for(cx, window, &duration_name(hour));
     save(cx, window, directory, "presence-durations");
     press_label(cx, window, &duration_name(hour));
