@@ -267,6 +267,7 @@ mod tests {
         let name = |hearing: &Hearing| tell(hearing, first, "changed", false).0.name;
         assert_eq!(name(&hearing).as_ref(), "Ada, first, today");
         hearing.changed(&[Topic::Message(first)]);
+        hearing.begin();
         assert_eq!(name(&hearing).as_ref(), "Ada, changed, today");
     }
 
