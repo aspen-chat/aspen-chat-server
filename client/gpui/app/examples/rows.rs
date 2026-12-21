@@ -594,10 +594,13 @@ fn member_list(cx: &mut HeadlessAppContext, window: AnyWindowHandle, cast: &Cast
         let shown = cx
             .update_window(window, |_, window, cx| {
                 window.render_frame(cx);
-                if in_row(window, tagged, &chip).is_some() {
+                let above = general_box(window).top_center() - point(px(0.), px(80.));
+                // Drawn is not enough: a row is drawn while only its top is in view.
+                if in_row(window, tagged, &chip)
+                    .is_some_and(|chip| chip.bounds().bottom() <= above.y + px(40.))
+                {
                     return true;
                 }
-                let above = general_box(window).top_center() - point(px(0.), px(80.));
                 window.dispatch_event(
                     PlatformInput::Scroll(ScrollEvent {
                         position: above,
