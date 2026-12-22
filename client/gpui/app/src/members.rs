@@ -13,7 +13,7 @@ use aspen_client_core::member_groups::{Heading, member_groups};
 use aspen_client_core::presence::shows_connected;
 use aspen_client_core::profile::status_line;
 use aspen_client_core::store::Topic;
-use aspen_client_core::sync::Sync;
+use aspen_client_core::sync::{MemberSampleShown, Sync};
 use aspen_wire::CommunityId;
 use aspen_wire::message_enum::User;
 use gpui_kit::component::{Icon as KitIcon, h_flex, v_flex};
@@ -26,11 +26,13 @@ pub struct MemberList {
     sync: Sync,
     community: CommunityId,
     level: usize,
+    _shown: MemberSampleShown,
 }
 
 impl MemberList {
     pub fn new(sync: Sync, community: CommunityId, level: usize) -> MemberList {
         MemberList {
+            _shown: sync.show_member_sample(community),
             sync,
             community,
             level,

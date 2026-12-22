@@ -1320,7 +1320,11 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   (`layout::large_screen`) it is a pane beside the channel, shown and hidden by the members button;
   below that, the button opens it as a drawer at the inline end, and a finger draws it out and puts
   it away (Touch). A change to a role shown apart, or a role shown apart given or taken, reads the
-  sample again within `MEMBER_RESAMPLE_SPREAD`, as the TypeScript client does.
+  sample again within `MEMBER_RESAMPLE_SPREAD` where a view shows it (the member list and the member
+  search, through `Sync::show_member_sample`); elsewhere it marks the sample out of date, read again
+  as soon as a view shows it, and a bootstrap reads every sample anew. Every member hears of such a
+  change at once, so reading it everywhere would have every connected member read the sample within
+  ten seconds. The TypeScript client reads it again whether or not it is shown.
 - **Right to left**, every row and pane mirrors, through gpui-kit's `LayoutDirection` and its
   logical spacing (`LogicalStyledExt`). A line of text is laid out in the direction its first strong
   letter reads in, which is right for what a person wrote. The app's own words follow the interface

@@ -3751,9 +3751,9 @@ fn the_call_hears_of_ended_calls_and_of_server_mutes_of_the_caller_alone() {
 const SHOWN_APART: &str = "4040aaaa-aaaa-7aaa-8aaa-000000000001";
 const NOT_APART: &str = "4040aaaa-aaaa-7aaa-8aaa-000000000002";
 
-/// A sync gone live holding `COMMUNITY` with a role shown apart and one not, and `AUTHOR` among
-/// its members, then hearing `frames`.
-fn with_roles(frames: Vec<Value>) -> Harness {
+/// What tells of `COMMUNITY` with a role shown apart and one not, and `AUTHOR` among its
+/// members, then of `frames`.
+fn roles_heard(frames: Vec<Value>) -> Vec<Incoming> {
     let created = |kind: &str, server_event: &str, fields: Value| {
         let mut created = record_json(kind, fields);
         created["serverEvent"] = json!(server_event);
@@ -3784,7 +3784,40 @@ fn with_roles(frames: Vec<Value>) -> Harness {
             .enumerate()
             .map(|(at, frame)| event(5 + at as u64, frame)),
     );
-    live(|_| None, heard)
+    heard
+}
+
+/// A sync gone live hearing [`roles_heard`] of `frames`, a view showing the community's member
+/// sample throughout when `shown`, over a deployment answering by `respond` first.
+fn with_roles_over(
+    respond: impl Fn(&Request) -> Option<Response> + 'static,
+    frames: Vec<Value>,
+    shown: bool,
+) -> (Harness, Option<MemberSampleShown>) {
+    let mut heard = vec![ready(true, None), caught_up()];
+    heard.extend(roles_heard(frames));
+    let mut h = harness(respond, vec![Connection::open(heard)]);
+    let shown = shown.then(|| h.sync.show_member_sample(community_id()));
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live, "{:?}", h.sync.last_error());
+    (h, shown)
+}
+
+/// [`with_roles_over`] a deployment answering the member sample with none, the sample shown
+/// throughout.
+fn with_roles(frames: Vec<Value>) -> (Harness, Option<MemberSampleShown>) {
+    with_roles_over(no_sample, frames, true)
+}
+
+/// Answers a read of `COMMUNITY`'s member sample with no members.
+fn no_sample(request: &Request) -> Option<Response> {
+    (path(request) == format!("/api/v1/communities/{COMMUNITY}/members")).then(|| {
+        json(
+            200,
+            json!({ "data": [], "included": {}, "nextCursor": null }),
+        )
+    })
 }
 
 #[test]
@@ -3797,7 +3830,7 @@ fn a_change_to_a_role_shown_apart_reads_the_member_sample_again_once_within_the_
         "serverEvent": "userCommunity", "type": "update",
         "community": COMMUNITY, "user": AUTHOR, "roles": [SHOWN_APART],
     });
-    let mut h = with_roles(vec![moved, given]);
+    let (mut h, _shown) = with_roles(vec![moved, given]);
     assert_eq!(
         h.asked(&members),
         0,
@@ -3848,11 +3881,128 @@ fn a_change_to_a_role_shown_apart_or_not_is_told_apart() {
         ),
     ];
     for (what, change, resamples) in changes {
-        let mut h = with_roles(vec![change]);
+        let (mut h, _shown) = with_roles(vec![change]);
         h.runtime.end_waits(MEMBER_RESAMPLE_SPREAD);
         h.run();
         assert_eq!(h.asked(&members), usize::from(resamples), "{what}");
     }
+}
+
+#[test]
+fn a_change_while_no_view_shows_the_member_sample_marks_it_and_the_next_view_reads_it() {
+    let members = format!("/api/v1/communities/{COMMUNITY}/members");
+    let given = json!({
+        "serverEvent": "userCommunity", "type": "update",
+        "community": COMMUNITY, "user": AUTHOR, "roles": [SHOWN_APART],
+    });
+    let (mut h, _) = with_roles_over(no_sample, vec![given], false);
+    for wait in h.runtime.waiting() {
+        h.runtime.end_waits(wait);
+    }
+    h.run();
+    assert_eq!(h.asked(&members), 0, "no view shows it");
+    let shown = h.sync.show_member_sample(community_id());
+    h.run();
+    assert_eq!(h.asked(&members), 1, "read as a view shows it, at once");
+    let again = h.sync.show_member_sample(community_id());
+    drop((shown, again));
+    let _shown = h.sync.show_member_sample(community_id());
+    h.run();
+    assert_eq!(h.asked(&members), 1, "read, it is current again");
+}
+
+#[test]
+fn a_resample_due_once_no_view_shows_the_sample_marks_it_instead() {
+    let members = format!("/api/v1/communities/{COMMUNITY}/members");
+    let moved = json!({
+        "serverEvent": "role", "type": "update", "id": SHOWN_APART, "position": 3,
+    });
+    let (mut h, shown) = with_roles(vec![moved]);
+    drop(shown);
+    h.pass(10_000, MEMBER_RESAMPLE_SPREAD);
+    assert_eq!(h.asked(&members), 0);
+    let _shown = h.sync.show_member_sample(community_id());
+    h.run();
+    assert_eq!(h.asked(&members), 1);
+}
+
+#[test]
+fn a_sample_read_that_fails_leaves_it_out_of_date_for_the_next_view() {
+    let members = format!("/api/v1/communities/{COMMUNITY}/members");
+    let refused = members.clone();
+    let given = json!({
+        "serverEvent": "userCommunity", "type": "update",
+        "community": COMMUNITY, "user": AUTHOR, "roles": [SHOWN_APART],
+    });
+    let (mut h, _) = with_roles_over(
+        move |request| (path(request) == refused).then(|| problem(503, "serverBusy")),
+        vec![given],
+        false,
+    );
+    let shown = h.sync.show_member_sample(community_id());
+    h.run();
+    assert_eq!(h.asked(&members), 1);
+    drop(shown);
+    let _shown = h.sync.show_member_sample(community_id());
+    h.run();
+    assert_eq!(h.asked(&members), 2);
+}
+
+#[test]
+fn a_bootstrap_reads_every_sample_anew_and_leaves_none_out_of_date() {
+    let members = format!("/api/v1/communities/{COMMUNITY}/members");
+    let given = json!({
+        "serverEvent": "userCommunity", "type": "update",
+        "community": COMMUNITY, "user": AUTHOR, "roles": [SHOWN_APART],
+    });
+    let mut first = vec![ready(true, None), caught_up()];
+    first.extend(roles_heard(vec![given]));
+    let mut h = harness(
+        |_| None,
+        vec![
+            Connection::ending(first),
+            Connection::open(vec![ready(false, None), caught_up()]),
+        ],
+    );
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Reconnecting);
+    assert!(
+        h.sync
+            .0
+            .state
+            .borrow()
+            .stale_member_samples
+            .contains(&community_id())
+    );
+    // The connection made again could not replay all it missed: everything is read again.
+    for wait in h.runtime.waiting() {
+        h.runtime.end_waits(wait);
+    }
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    assert!(h.sync.0.state.borrow().stale_member_samples.is_empty());
+    let _shown = h.sync.show_member_sample(community_id());
+    h.run();
+    assert_eq!(h.asked(&members), 0);
+}
+
+#[test]
+fn the_views_showing_a_sample_outlast_a_stop() {
+    let (h, shown) = with_roles(vec![]);
+    let shown_count = |h: &Harness| {
+        h.sync
+            .0
+            .state
+            .borrow()
+            .member_samples_shown
+            .get(&community_id())
+            .copied()
+    };
+    h.sync.stop();
+    assert_eq!(shown_count(&h), Some(1));
+    drop(shown);
+    assert_eq!(shown_count(&h), None);
 }
 
 #[test]

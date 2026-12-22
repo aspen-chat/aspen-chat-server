@@ -48,7 +48,7 @@ pub use live::{
     WATCH_ACK_TIMEOUT_MS,
 };
 pub use manage::OverrideTarget;
-pub use moderation::MEMBER_RESAMPLE_SPREAD;
+pub use moderation::{MEMBER_RESAMPLE_SPREAD, MemberSampleShown};
 pub use personal::{GiveUp, MessageSearch, SearchPage};
 use reads::PlacedRead;
 pub use reads::{
@@ -417,6 +417,12 @@ struct State {
     access_reloads: HashMap<CommunityId, u64>,
     /// Communities whose member sample is to be read again (`schedule_member_resample`).
     member_resamples: HashSet<CommunityId>,
+    /// How many views show each community's member sample ([`Sync::show_member_sample`]), which
+    /// outlast a stop as the views do.
+    member_samples_shown: HashMap<CommunityId, usize>,
+    /// Communities whose member sample a change may have made out of date while no view showed
+    /// it, read again once one does; the bootstrap reads every sample anew.
+    stale_member_samples: HashSet<CommunityId>,
     /// The number of the last community read sent for each community.
     community_reads: HashMap<CommunityId, u64>,
     community_reads_sent: u64,
@@ -506,6 +512,8 @@ impl Default for State {
             read_report: None,
             access_reloads: HashMap::new(),
             member_resamples: HashSet::new(),
+            member_samples_shown: HashMap::new(),
+            stale_member_samples: HashSet::new(),
             community_reads: HashMap::new(),
             community_reads_sent: 0,
             last_activity_at: None,
@@ -812,6 +820,7 @@ impl Sync {
                 viewing: std::mem::take(&mut state.viewing),
                 places: std::mem::take(&mut state.places),
                 presence_channels: std::mem::take(&mut state.presence_channels),
+                member_samples_shown: std::mem::take(&mut state.member_samples_shown),
                 ..State::default()
             };
             std::mem::replace(&mut *state, kept)
@@ -959,6 +968,7 @@ impl Sync {
                     let mut state = self.0.state.borrow_mut();
                     state.reload_attempt = 0;
                     state.channels_unanswered.clear();
+                    state.stale_member_samples.clear();
                     let reread = std::mem::take(&mut state.reread_wanted);
                     if reread {
                         state.bootstrapped_at = now;
@@ -1658,7 +1668,7 @@ impl Sync {
             self.schedule_access_reload(community);
         }
         if let Some(community) = resamples {
-            self.schedule_member_resample(community);
+            self.member_sample_changed(community);
         }
         if let Some(author) = author {
             self.ensure_user(author);

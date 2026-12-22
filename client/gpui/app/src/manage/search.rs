@@ -7,7 +7,7 @@
 use crate::failure::failure_text;
 use aspen_client_core::community_settings::may_search_members;
 use aspen_client_core::identity::shown_name;
-use aspen_client_core::sync::Sync;
+use aspen_client_core::sync::{MemberSampleShown, Sync};
 use aspen_wire::{CommunityId, UserId};
 use gpui_kit::*;
 use std::time::Duration;
@@ -33,6 +33,7 @@ pub struct MemberSearch {
     error: Option<(String, String)>,
     searching: Option<Task<()>>,
     _sample: Task<()>,
+    _shown: MemberSampleShown,
 }
 
 impl MemberSearch {
@@ -47,6 +48,7 @@ impl MemberSearch {
             }
         });
         MemberSearch {
+            _shown: sync.show_member_sample(community),
             sync,
             community,
             found: None,
