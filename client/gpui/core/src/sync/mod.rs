@@ -423,6 +423,9 @@ struct State {
     /// Communities whose member sample a change may have made out of date while no view showed
     /// it, read again once one does; the bootstrap reads every sample anew.
     stale_member_samples: HashSet<CommunityId>,
+    /// Channels whose window's reactions a block may have changed while no view showed it, read
+    /// again once one does (`Sync::show`); a bootstrap lets every window go.
+    stale_reactions: HashSet<ChannelId>,
     /// The number of the last community read sent for each community.
     community_reads: HashMap<CommunityId, u64>,
     community_reads_sent: u64,
@@ -520,6 +523,7 @@ impl Default for State {
             member_resamples: HashSet::new(),
             member_samples_shown: HashMap::new(),
             stale_member_samples: HashSet::new(),
+            stale_reactions: HashSet::new(),
             community_reads: HashMap::new(),
             community_reads_sent: 0,
             last_activity_at: None,
@@ -977,6 +981,7 @@ impl Sync {
                     state.reload_attempt = 0;
                     state.channels_unanswered.clear();
                     state.stale_member_samples.clear();
+                    state.stale_reactions.clear();
                     let reread = std::mem::take(&mut state.reread_wanted);
                     if reread {
                         state.bootstrapped_at = now;

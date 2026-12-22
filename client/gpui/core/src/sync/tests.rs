@@ -3682,6 +3682,43 @@ fn a_block_reads_again_the_read_state_of_every_dm_held() {
 }
 
 #[test]
+fn a_block_reads_again_the_reactions_of_windows_shown_and_of_the_rest_once_shown() {
+    let blocked = Rc::new(Cell::new(false));
+    let deployment = blocking_deployment(Rc::clone(&blocked), Rc::new(Cell::new(200)));
+    let messages = history(Rc::new(Cell::new(200)));
+    let mut h = live(
+        move |request| deployment(request).or_else(|| messages(request)),
+        vec![],
+    );
+    let around = |h: &Harness| {
+        h.requests(&format!("/api/v1/channels/{CHANNEL}/messages"))
+            .iter()
+            .filter(|request| the_query(request, "around").is_some())
+            .count()
+    };
+    assert!(h.pool.run_until(h.sync.load_latest(channel_id())).is_ok());
+    blocked.set(true);
+    h.sync.on_event(blocked_event(true));
+    h.run();
+    h.commit();
+    assert_eq!(mentions(&h, 0), Some(0), "the read states are read at once");
+    assert_eq!(around(&h), 0, "no view shows the window");
+    let shown = h.sync.show(Topic::Messages(channel_id()));
+    h.run();
+    let once = around(&h);
+    assert!(once > 0, "read as a view shows it");
+    drop(shown);
+    let shown = h.sync.show(Topic::Messages(channel_id()));
+    h.run();
+    assert_eq!(around(&h), once, "and only once");
+    h.sync.on_event(blocked_event(false));
+    h.run();
+    h.commit();
+    assert_eq!(around(&h), 2 * once, "a window shown is read at once");
+    drop(shown);
+}
+
+#[test]
 fn a_block_whose_reread_fails_for_a_while_tries_again_after_a_spread_wait() {
     let (blocked, communities) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(503)));
     let mut h = live(
