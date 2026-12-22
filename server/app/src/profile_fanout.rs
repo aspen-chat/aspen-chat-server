@@ -417,6 +417,26 @@ mod database_tests {
         assert_eq!(held, 0);
     }
 
+    /// The range [`standing`] reads holds only the user's keys when the column compares by
+    /// bytes. A database made with a language's collation skips the `/` when it compares, and
+    /// the range would then miss the user's later keys; the column's own collation keeps it bytes
+    /// whatever the database's is.
+    #[tokio::test]
+    async fn job_keys_compare_by_their_bytes() {
+        let Some(mut conn) = connect().await else {
+            return;
+        };
+        let collation: String = diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+            "(SELECT c.collname::text FROM pg_attribute a \
+              JOIN pg_collation c ON c.oid = a.attcollation \
+              WHERE a.attrelid = 'job'::regclass AND a.attname = 'key')",
+        ))
+        .get_result(&mut conn)
+        .await
+        .unwrap();
+        assert_eq!(collation, "C");
+    }
+
     /// A job waits while an older one about the same bot stands, but not for one given up, nor
     /// for one about someone else.
     #[tokio::test]
