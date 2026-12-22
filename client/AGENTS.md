@@ -609,11 +609,27 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   full run takes about twenty minutes. The deployment at `<origin>` must be on loopback and allow
   registration without an invite; the app is
   `cargo build --release -p aspen-desktop --features loopback-http`'s. It runs in a sandbox of its
-  own (`sandbox.py`), so no window opens, nothing sounds, and an Orca already running is left alone;
-  `<directory>/transcript.txt` holds every key and what it made Orca say. It needs Orca 51 or later,
-  KWin 6, `libei`, bubblewrap, at-spi2-core, Speech Dispatcher, and Python's `dbus` and `gi`.
+  own (`nested/sandbox.py`), so no window opens, nothing sounds, and an Orca already running is left
+  alone; `<directory>/transcript.txt` holds every key and what it made Orca say. It needs Orca 51 or
+  later, KWin 6, `libei`, bubblewrap, at-spi2-core, Speech Dispatcher, and Python's `dbus` and `gi`.
   Without one it says so and checks nothing, which `ASPEN_ORCA_REQUIRED` makes a failure. A change
   to what a message's row is named, to where Tab or the arrows go, or to the `accesskit` forks runs
+  it.
+- **The Linux desktop shell.** `python3 gpui/desktop/linux/shell/check.py <origin> <directory>`
+  (from `client/`) runs the same release app on a desktop of its own in the same sandbox, where the
+  check is the panel (a StatusNotifierWatcher), the notification server, and a PipeWire whose two
+  speakers are null sinks it records, and fails where a behaviour of the shell is missing: the tray
+  icon a panel started after the app shows, and its menu; closing the window hides it, telling so
+  once; the icon and the menu show and hide it; a second launch hands its `aspen://app/…` link to
+  the one running; the chime, and the sounds of a deployment lost and found, play on the speaker
+  chosen for notifications alone; Settings writes, removes, and reads back the XDG autostart entry,
+  which starts the app hidden; the window gives KWin its icon over xdg-toplevel-icon-v1 each time it
+  shows; Quit Aspen ends it and takes its icon away, and SIGTERM ends it. It takes about a minute,
+  and `<directory>/transcript.txt` says what each screen did. The deployment is as the Orca check's.
+  It needs KWin 6, `libei`, bubblewrap, at-spi2-core, PipeWire with WirePlumber and
+  `pipewire-pulse`, `pactl` and `parecord`, and Python's `dbus` and `gi`, not Orca; without one it
+  says so and checks nothing, which `ASPEN_SHELL_REQUIRED` makes a failure. A change to
+  `desktop/src/`, to `aspen_gpui::background` or `sounds`, or to the `gpui_platform_linux` fork runs
   it.
 - **Calls.** Calls need the WebRTC library `scripts/webrtc_build.py build --platform linux` builds
   into `target/webrtc/linux-x64/` at the repository root (about a minute and a half once the Android
