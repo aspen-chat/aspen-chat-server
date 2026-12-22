@@ -770,13 +770,16 @@ impl Render for ProfileCard {
                 h_flex()
                     .items_start()
                     .gap_1()
-                    .child(div().flex_1().min_w_0().child(avatar(
-                        &name,
-                        user.icon,
-                        AvatarSize::Fill,
-                        &self.sync,
-                        cx,
-                    )))
+                    // Their name is beside it: the initials drawn for one with no picture are
+                    // not a word to read out.
+                    .child(
+                        div()
+                            .id("card-picture")
+                            .aria_hidden(true)
+                            .flex_1()
+                            .min_w_0()
+                            .child(avatar(&name, user.icon, AvatarSize::Fill, &self.sync, cx)),
+                    )
                     .child(self.menu_button(&name)),
             )
             .child(
