@@ -2351,11 +2351,11 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the zoom's, the sizes', and the spacings'
   uneven steps, the slider's value is the step's position and its words (`200%`, `18px`, Wide) are
   what a screen reader hears (gpui-base's `Slider::accessibility_value_text`); the speed is read out
-  as a share of the normal, as the TypeScript client's is. Each is chosen when its thumb is let go,
-  or with each key press, one write at a time, the value chosen while one is unanswered going after
-  it, so a key held down leaves the last value it reached and each press steps from the one before;
-  the slider shows the value chosen until it is written, and what is kept otherwise, which a change
-  from another device moves.
+  as it is shown, Off, Normal, or a multiple of the normal with its `×` said as a word ("1.25
+  times"). Each is chosen when its thumb is let go, or with each key press, one write at a time, the
+  value chosen while one is unanswered going after it, so a key held down leaves the last value it
+  reached and each press steps from the one before; the slider shows the value chosen until it is
+  written, and what is kept otherwise, which a change from another device moves.
 
 - **Motion** (`app::motion`, `motion.md`): every animation follows the front account's animation
   speed (`MOTION_SPEED`, 0 for off to twice the normal) through GPUI's `App::motion_scale`, which

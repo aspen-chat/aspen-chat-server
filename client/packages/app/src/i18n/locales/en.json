@@ -509,6 +509,7 @@
     "motionOff": "Off",
     "motionNormal": "Normal",
     "motionTimes": "{speed}×",
+    "motionTimesSaid": "{speed} times",
     "motionHint": "All your devices share this. At the far left, nothing animates. Where a device is set to reduce motion, things fade in place rather than move.",
     "zoom": "Zoom",
     "zoomKeysHint": "Only this device follows this setting. {key} + and {key} − change it too, and {key} 0 puts it back to 100%.",

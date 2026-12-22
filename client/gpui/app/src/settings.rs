@@ -265,14 +265,16 @@ impl Sliders {
 /// How finely the animation speed is set (`MotionSpeedSlider.tsx`).
 const MOTION_STEP: f32 = 0.25;
 
-/// The animation speed in words: Off, Normal, or a multiple of the normal (`1.5×`).
-fn motion_words(speed: f32) -> String {
+/// The animation speed in words: Off, Normal, or a multiple of the normal, shown `1.5×` and read
+/// out "1.5 times", since a screen reader may say nothing of `×` or call it a letter.
+fn motion_words(speed: f32) -> Value {
     if speed == 0. {
-        tr::settings::motion_off()
+        Value::said(tr::settings::motion_off())
     } else if speed == 1. {
-        tr::settings::motion_normal()
+        Value::said(tr::settings::motion_normal())
     } else {
-        tr::settings::motion_times(i18n::number(speed))
+        Value::said(tr::settings::motion_times(i18n::number(speed)))
+            .read_out(tr::settings::motion_times_said(i18n::number(speed)))
     }
 }
 
@@ -1216,10 +1218,7 @@ impl Settings {
                         "settings-motion",
                         tr::settings::motion_speed(),
                         speed as f32,
-                        // Read out as a share of the normal speed, 0% for off, as the
-                        // TypeScript client's is.
-                        Value::said(motion_words(speed_shown))
-                            .read_out(i18n::percent((speed_shown * 100.).round() as u32)),
+                        motion_words(speed_shown),
                         tr::settings::hints::motion(),
                         window,
                         cx,
