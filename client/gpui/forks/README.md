@@ -360,6 +360,12 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - While focus-lost listeners are told, `Window::focus_lost_from` says whether what had it is a
     handle or was within it, and `Window::focus_lost_with_its_element` whether it went because it is
     no longer drawn rather than by `Window::blur`.
+  - A tooltip goes once something drawn in front of its element takes the pointer, as the scrim of a
+    dialog the element's press opened does, and one waiting to show is not shown then: the check
+    made as the window draws hit tests the element's hitbox of that frame
+    (`Window::pointer_reaches`). A press also cancels a tooltip waiting to show, until the pointer
+    moves again. 0.3.0 checks only the element's bounds, so a tooltip stays drawn over a dialog
+    until the pointer leaves them, and one pressed for shows once its delay is up.
 
   `client/gpui/app/tests/text` holds the line layout above against HarfBuzz, ICU4X, and UAX #9 over
   `spec/text/corpus.json`.
@@ -375,15 +381,17 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
 
 Upstream's unit tests (`src/`), these among them, read fonts and test helpers from elsewhere in the
 GPUI repository and do not compile here. Run them with the fork's sources laid over a checkout of
-GPUI at `v0.3.0`, whose manifest is given the two dependencies the fork adds for its line layout:
+GPUI at `v0.3.0`, whose manifest is given the two dependencies the fork adds for its line layout.
+The files are copied without their times, which can be older than the checkout's last build, and
+cargo would then not build them again:
 
 ```sh
-rsync -a client/gpui/forks/gpui/src/ <gpui>/crates/gpui/src/
+rsync -rlD --checksum client/gpui/forks/gpui/src/ <gpui>/crates/gpui/src/
 sed -i '/^\[dependencies\]/a icu_properties = { version = "2", default-features = false, features = ["compiled_data", "unicode_bidi"] }\nunicode-bidi = { version = "0.3", default-features = false, features = ["std"] }' \
   <gpui>/crates/gpui/Cargo.toml
 (cd <gpui> && cargo test -p gpui --features test-support --lib -- \
   test_external_file_drop_after_key_down key_down_does_not_cancel_mouse_click test_aspen_ a11y \
-  finger touch long_press reveal)
+  finger touch long_press reveal tooltip)
 ```
 
 ## `gpui_renderer_wgpu`
@@ -1439,8 +1447,8 @@ at `9c586e3a`, whose own `gpui` the forks here replace, with the client's toolch
 
 ```sh
 forks="$PWD/client/gpui/forks"
-rsync -a --delete "$forks/gpui-base/src/" <gpui-kit>/crates/base/src/
-rsync -a --delete "$forks/gpui-component/src/" <gpui-kit>/crates/component/src/
+rsync -rlD --checksum --delete "$forks/gpui-base/src/" <gpui-kit>/crates/base/src/
+rsync -rlD --checksum --delete "$forks/gpui-component/src/" <gpui-kit>/crates/component/src/
 cp "$forks/gpui-component/locales/ui.yml" <gpui-kit>/crates/component/locales/
 patches=()
 for fork in gpui gpui_renderer_wgpu gpui_platform_linux cosmic-text harfrust accesskit_atspi_common; do
