@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 
 /// Points `ASPEN_BROWSER` at the helper, if it does not already name one: the helper cargo built
 /// beside the examples' directory, or on macOS the one in the app bundle `desktop/macos/bundle.py`
-/// lays out there, as CEF runs only from a bundle. The helper is muted (`ASPEN_BROWSER_MUTED`), so
-/// no page a driver plays is heard on this machine. Call it before the process starts any thread.
+/// lays out there, as CEF runs only from a bundle. The app mutes it (`aspen_gpui::no_devices`, which
+/// `drive::app` turns on), so no page a driver plays is heard on this machine. Call it before the
+/// process starts any thread.
 pub fn use_built_helper() {
     #[cfg(target_os = "macos")]
     const BUILT: (&str, &str) = (
@@ -37,7 +38,6 @@ pub fn use_built_helper() {
     // SAFETY: the caller has started no other thread.
     unsafe {
         std::env::set_var("ASPEN_BROWSER", &helper);
-        std::env::set_var("ASPEN_BROWSER_MUTED", "1");
     }
 }
 

@@ -74,6 +74,7 @@ fn main() {
         .skip(1)
         .find_map(|arg| aspen_gpui::app_link(arg.to_str()?).map(str::to_owned));
     let opened_with_link = launched.is_some();
+    let no_devices = std::env::var_os(aspen_gpui::no_devices::VARIABLE).is_some();
     let (handed, arriving) = mpsc::unbounded::<Handed>();
     #[cfg(not(target_os = "ios"))]
     match &data_dir {
@@ -158,6 +159,9 @@ fn main() {
     });
     app.run(move |cx| {
         gpui_kit::init(cx);
+        if no_devices {
+            aspen_gpui::no_devices::install(cx);
+        }
         #[cfg(target_os = "macos")]
         aspen_gpui::menu_bar::install(cx);
         aspen_gpui::about::install(&shipped::SHIPPED, cx);

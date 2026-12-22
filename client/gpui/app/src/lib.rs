@@ -70,6 +70,7 @@ mod named_menu;
 mod navigate;
 mod new_account;
 mod nickname_form;
+pub mod no_devices;
 mod notices;
 mod notify;
 mod overscroll;

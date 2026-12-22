@@ -150,7 +150,7 @@ impl Link {
     }
 
     fn start(&self, cx: &mut App) {
-        let started = spawn();
+        let started = spawn(crate::no_devices::installed(cx));
         let mut shared = self.0.borrow_mut();
         let Started {
             input,
@@ -345,7 +345,8 @@ struct Started {
     child: Child,
 }
 
-fn spawn() -> std::io::Result<Started> {
+/// Starts the helper, muted when `muted` (`crate::no_devices`).
+fn spawn(muted: bool) -> std::io::Result<Started> {
     let path = helper_path()?;
     if !path.is_file() {
         return Err(std::io::Error::new(
@@ -353,7 +354,11 @@ fn spawn() -> std::io::Result<Started> {
             format!("{} is not there", path.display()),
         ));
     }
-    let mut child = std::process::Command::new(&path)
+    let mut command = std::process::Command::new(&path);
+    if muted {
+        command.env("ASPEN_BROWSER_MUTED", "1");
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

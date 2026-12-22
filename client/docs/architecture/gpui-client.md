@@ -1646,20 +1646,20 @@ instead. Phones are to host the same shell in their system web view.
   bar included, with the window itself made full screen (`embed::full_screen`, whose layer the app's
   root draws). Escape leaves it wherever the focus is and never reaches the page, as in a browser;
   the page's own button, the page ending, and the view being dropped leave it too.
-- **Chromium's settings.** With `ASPEN_BROWSER_MUTED` set, as the drivers set it
-  (`app/examples/support/pages.rs`), every page plays in silence. The main frame never leaves the
-  shell; a popup or a link opening a new window goes to the system's browser for `http` and `https`
-  alone. Downloads, file pickers, and permission prompts are refused. The profile is kept in memory;
-  what CEF writes of its own goes in a directory made for the run in the system's temporary
-  directory, locked while the helper runs and swept by the next helper once it is not (`Profile` in
-  `browser/src/stdio.rs`). The shell's origin may let its frame reach loopback and private addresses
-  (Chromium's Local Network Access), so a development deployment's view loads; a framed page may not
-  reach them itself. The app's language is Chromium's. On Linux the helper draws with
-  `--ozone-platform=headless` and runs sandboxed; on Ubuntu 24.04 that needs unprivileged user
-  namespaces allowed (or `chrome-sandbox` set-uid root). On Windows the helper runs unsandboxed
-  until it is started through a bootstrap executable. On macOS the helper is an app bundle of its
-  own inside the app's (`Contents/Frameworks/aspen-browser.app`), with CEF's framework and the
-  helper apps Chromium starts its subprocesses from in its own `Contents/Frameworks`
+- **Chromium's settings.** With `ASPEN_BROWSER_MUTED` set, as the app sets it on the helper while it
+  runs on no devices (`no_devices`, which the drivers turn on), every page plays in silence. The
+  main frame never leaves the shell; a popup or a link opening a new window goes to the system's
+  browser for `http` and `https` alone. Downloads, file pickers, and permission prompts are refused.
+  The profile is kept in memory; what CEF writes of its own goes in a directory made for the run in
+  the system's temporary directory, locked while the helper runs and swept by the next helper once
+  it is not (`Profile` in `browser/src/stdio.rs`). The shell's origin may let its frame reach
+  loopback and private addresses (Chromium's Local Network Access), so a development deployment's
+  view loads; a framed page may not reach them itself. The app's language is Chromium's. On Linux
+  the helper draws with `--ozone-platform=headless` and runs sandboxed; on Ubuntu 24.04 that needs
+  unprivileged user namespaces allowed (or `chrome-sandbox` set-uid root). On Windows the helper
+  runs unsandboxed until it is started through a bootstrap executable. On macOS the helper is an app
+  bundle of its own inside the app's (`Contents/Frameworks/aspen-browser.app`), with CEF's framework
+  and the helper apps Chromium starts its subprocesses from in its own `Contents/Frameworks`
   (`desktop/macos/bundle.py`): the browser loads the framework from there and names its bundle to
   CEF, which would otherwise look in the outermost bundle, the app's; each subprocess enters its
   sandbox and loads the framework from three levels up (`browser/src/mac.rs`). The browser's
@@ -3383,6 +3383,15 @@ desktop's; In a browser, below, says where the web build differs.
   (`voice.streamVolume.{user}`, `voice.streamMuted.{user}`), told again whenever a preference or a
   block changes. Drivers give the app a tone for a microphone through the `CallAudio` global, and
   the pattern for a camera and a screen through `CallCamera` and `CallScreen`.
+
+  A driver keeps the app off the machine's sound devices and cameras with `no_devices`: a tone for
+  the microphone, what would be played measured instead (calls, the sounds, rings, and the media
+  players alike), the pattern for a camera, and the browser helper muted. The headless drivers turn
+  it on (`support::drive::app`); the desktop app turns it on when started with `ASPEN_NO_DEVICES`
+  set, so a driver of the app on a real platform, where no sandbox takes the speakers away as the
+  Linux checks' does (`desktop/linux/nested/sandbox.py`), plays nothing aloud and opens no
+  microphone or camera. It leaves a shared screen alone, which the drivers of the system's picker
+  need.
 
   The microphone, the speaker, and the camera are chosen in Settings' Audio and video and behind the
   arrow at the end of the call bar's mute (there too while the server mutes the user or they listen

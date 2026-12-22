@@ -54,16 +54,9 @@ pub fn app() -> HeadlessAppContext {
         // Motion is timed on the executor's clock, which stands still here, so a dialog would
         // stay faded out; held still, each screen is captured as it settles.
         aspen_gpui::motion::hold_still(true, cx);
-        // A call, and Settings' list of devices, take no sound from the machine, nor list its
-        // devices: a tone, measured rather than played. The calls driver sets its own.
-        #[cfg(calls)]
-        cx.set_global(aspen_gpui::calls::live::CallAudio(
-            aspen_client_webrtc::Audio::Tone {
-                hz: 440.,
-                played: Arc::new(|_| {}),
-                cues: Arc::new(|_| {}),
-            },
-        ));
+        // Nothing a driver does is heard, nor opens the machine's microphone or cameras; a
+        // driver that measures what is played sets its own `CallAudio`.
+        aspen_gpui::no_devices::install(cx);
     });
     cx
 }
