@@ -354,12 +354,14 @@ def signing_in(check: Check) -> None:
     session.type(world.name)
     check.heard(session.press("Tab"))
     session.type(world.password)
-    session.press("Return", begins_within=8.0)
+    signed_in = session.press("Return", begins_within=8.0)
     session.until("the communities", lambda: session.finds("Aspen Grove", "link"), 30)
-    # The form that had the focus is gone; what takes its place takes the focus.
-    session.hear(1.0)
+    # The form that had the focus is gone; what takes its place takes the focus, and is heard.
+    said = " ".join([signed_in.text, *session.hear(1.0)])
     if (stop := session.stop()) is None or stop.nowhere:
         check.fault(f"signing in left focus on nothing ({stop})")
+    elif session_module.lacks(said, stop.name):
+        check.fault(f"signing in put focus on {stop} unheard: Orca said {said!r}")
 
 
 def open_channel(check: Check, name: str) -> None:
