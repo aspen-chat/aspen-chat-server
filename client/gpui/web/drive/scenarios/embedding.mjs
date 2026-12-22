@@ -122,14 +122,34 @@ async function edged(app, { x, y, width, height }, when) {
 async function in_step(app, moving) {
   const session = await app.context.newCDPSession(app.page);
   const shown = [];
-  session.on("Page.screencastFrame", ({ data, sessionId }) => {
+  let refused;
+  const framed = ({ data, sessionId }) => {
     shown.push(data);
-    session.send("Page.screencastFrameAck", { sessionId });
-  });
+    session.send("Page.screencastFrameAck", { sessionId }).catch((error) => {
+      refused ??= error;
+    });
+  };
+  session.on("Page.screencastFrame", framed);
   await session.send("Page.startScreencast", { format: "png" });
-  await moving();
-  await session.send("Page.stopScreencast");
-  await session.detach();
+  let failed;
+  try {
+    await moving();
+  } catch (error) {
+    failed = error;
+  }
+  // However `moving` went, the screencast ends here, before the scenario goes on to close the page.
+  // A frame can still come once it is asked to stop, and is not acknowledged: the acknowledgement
+  // would reach a session already detached, which refuses it.
+  session.off("Page.screencastFrame", framed);
+  for (const ending of [() => session.send("Page.stopScreencast"), () => session.detach()]) {
+    await ending().catch((error) => {
+      failed ??= error;
+    });
+  }
+  failed ??= refused;
+  if (failed) {
+    throw failed;
+  }
   const { x, width } = (await app.find(VIDEO.title, "Iframe")).bounds;
   const read = await app.page.evaluate(
     async ([shown, across]) => {
