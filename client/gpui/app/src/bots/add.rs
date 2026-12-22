@@ -7,6 +7,7 @@
 use super::follow;
 use crate::avatar::{AvatarSize, avatar};
 use crate::failure::failure_text;
+use crate::manage::field_label;
 use crate::manage::{failed, hint};
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::navigate::Navigate;
@@ -211,12 +212,7 @@ impl BotAddScreen {
                 .role(Role::Group)
                 .aria_label(tr::bots::add_permissions())
                 .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(tr::bots::add_permissions()),
-                )
+                .child(field_label(tr::bots::add_permissions()))
                 .child(hint(tr::bots::add_permissions_hint(), cx).text_xs())
                 .children(self.suggested.iter().map(|&permission| {
                     let may_give = grantable(access.as_ref(), permission);
@@ -243,12 +239,7 @@ impl BotAddScreen {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::bots::add_community()),
-                    )
+                    .child(field_label(tr::bots::add_community()))
                     .child(
                         h_flex().child(
                             dropdown("bot-add-community", tr::bots::add_community(), chosen_name)

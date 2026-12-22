@@ -243,7 +243,7 @@ impl TabVariant {
             },
             TabVariant::Pill => TabStyle {
                 fg: cx.theme().secondary_foreground,
-                bg: cx.theme().tokens.secondary.into(),
+                bg: cx.theme().tokens.secondary_hover.into(),
                 ..Default::default()
             },
             TabVariant::Segmented => TabStyle {
@@ -296,9 +296,10 @@ impl TabVariant {
                 border_color: cx.theme().primary,
                 ..Default::default()
             },
+            // Aspen fork: a chosen pill is as a chosen row of a list is.
             TabVariant::Pill => TabStyle {
-                fg: cx.theme().primary_foreground,
-                bg: cx.theme().tokens.primary.into(),
+                fg: cx.theme().link_active,
+                bg: cx.theme().tokens.list_active.into(),
                 ..Default::default()
             },
             TabVariant::Segmented => TabStyle {
@@ -357,12 +358,12 @@ impl TabVariant {
             },
             TabVariant::Pill => TabStyle {
                 fg: if selected {
-                    cx.theme().primary_foreground.opacity(0.5)
+                    cx.theme().link_active.opacity(0.5)
                 } else {
                     cx.theme().muted_foreground
                 },
                 bg: if selected {
-                    cx.theme().primary.opacity(0.5).into()
+                    cx.theme().list_active.opacity(0.5).into()
                 } else {
                     cx.theme().transparent.into()
                 },
@@ -414,7 +415,9 @@ impl TabVariant {
 
     fn radius(&self, size: Size, cx: &App) -> Pixels {
         match self {
-            TabVariant::Outline | TabVariant::Pill => cx.theme().radius_full(),
+            TabVariant::Outline => cx.theme().radius_full(),
+            // Aspen fork: a pill is rounded as a button is.
+            TabVariant::Pill => cx.theme().radius,
             TabVariant::Segmented => match size {
                 Size::XSmall | Size::Small => cx.theme().radius,
                 Size::Large => cx.theme().radius_lg,
@@ -860,11 +863,11 @@ impl RenderOnce for Tab {
                 selected_style.border_color
             };
 
-        // For Pill, the newly selected tab's text color (`primary_foreground`)
-        // would otherwise snap to white instantly while the indicator is still
-        // sliding into place. Fade it from the normal color in sync with the
-        // indicator slide (keyed on the indicator epoch so it restarts on each
-        // switch). `epoch == 0` is the initial layout (no slide), so we skip it.
+        // For Pill, the newly selected tab's text color would otherwise change
+        // at once while the indicator is still sliding into place. Fade it from
+        // the normal color in sync with the indicator slide (keyed on the
+        // indicator epoch so it restarts on each switch). `epoch == 0` is the
+        // initial layout (no slide), so we skip it.
         let animate_fg = self.selected
             && !self.disabled
             && self.variant == TabVariant::Pill

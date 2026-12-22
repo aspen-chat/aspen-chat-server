@@ -192,7 +192,7 @@ impl SearchPanel {
                     window,
                     cx,
                 )
-                .offering_anyone(tr::search::from_anyone())
+                .offering_anyone(tr::search::from_anyone(), window, cx)
             })
         });
         SearchPanel {
@@ -388,7 +388,8 @@ impl SearchPanel {
                             .accessibility_label(tr::search::scope())
                             .single()
                             .outline()
-                            .small()
+                            .gap_1()
+                            .flex_wrap()
                             .children(scopes.into_iter().enumerate().map(|(at, (_, label))| {
                                 Toggle::new(("search-scope", at))
                                     .label(label)
@@ -416,7 +417,8 @@ impl SearchPanel {
                                 ToggleGroup::new("search-has")
                                     .accessibility_label(tr::search::has())
                                     .outline()
-                                    .small()
+                                    .gap_1()
+                                    .flex_wrap()
                                     .children(HOLDINGS.iter().enumerate().map(|(at, holding)| {
                                         Toggle::new(("search-has", at))
                                             .label(holding_label(*holding))
@@ -435,7 +437,6 @@ impl SearchPanel {
                             .child(
                                 Toggle::new("search-tagging-me")
                                     .outline()
-                                    .small()
                                     .label(tr::search::tagging_me())
                                     .checked(self.tagging_me)
                                     .on_click(cx.listener(|panel, checked: &bool, _, cx| {

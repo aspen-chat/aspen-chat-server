@@ -618,12 +618,7 @@ impl IdentityProviders {
         let copy = value.clone();
         v_flex()
             .gap_1()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(label.clone()),
-            )
+            .child(field_label(label.clone()))
             .child(
                 h_flex()
                     .flex_wrap()

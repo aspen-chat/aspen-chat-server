@@ -9,6 +9,7 @@
 
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
+use crate::manage::field_label;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::identity::{handle_of, shown_name};
@@ -199,12 +200,7 @@ impl PeoplePicker {
         Some(
             v_flex()
                 .gap_1p5()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(tr::dms::start_on()),
-                )
+                .child(field_label(tr::dms::start_on()))
                 .child(
                     div()
                         .id("start-on-group")

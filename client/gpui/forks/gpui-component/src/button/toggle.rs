@@ -4,7 +4,7 @@ use std::{rc::Rc, time::Duration};
 use gpui::{
     AnyElement, App, Axis, Corners, Edges, ElementId, InteractiveElement, IntoElement,
     ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, prelude::FluentBuilder as _, relative,
+    Window, prelude::FluentBuilder as _, relative, rems,
 };
 use gpui_base::{Toggle as BaseToggle, ToggleGroup as BaseToggleGroup};
 use smallvec::{SmallVec, smallvec};
@@ -187,8 +187,20 @@ impl RenderOnce for Toggle {
         };
         let hoverable = !disabled && !checked;
         let rounding = cx.theme().radius;
-        let pressed_background = cx.theme().tokens.accent;
-        let pressed_foreground = cx.theme().accent_foreground;
+        // Aspen fork: an outlined toggle is a chip in the muted ink, and one pressed takes the
+        // accent for its border and ink on the chosen row's ground.
+        let outlined = self.variant == ToggleVariant::Outline;
+        let (pressed_background, pressed_foreground) = if outlined {
+            (cx.theme().tokens.list_active, cx.theme().link_active)
+        } else {
+            (cx.theme().tokens.accent, cx.theme().accent_foreground)
+        };
+        let pressed_border = outlined.then_some(cx.theme().list_active_border);
+        let hovered_foreground = if outlined {
+            cx.theme().muted_foreground
+        } else {
+            cx.theme().accent_foreground
+        };
         let instance_style = self.style.clone();
         let (border_corners, border_edges) =
             super::logical_corners_edges(self.border_corners, self.border_edges, cx);
@@ -214,6 +226,9 @@ impl RenderOnce for Toggle {
                 Size::XSmall => this.min_w_5().h_5().px_0p5().text_xs(),
                 Size::Small => this.min_w_6().h_6().px_1().text_sm(),
                 Size::Large => this.min_w_9().h_9().px_3().text_base(),
+                // As tall as the TypeScript client's chip: a 20 pixel line, 4 above and
+                // below it, and its border.
+                Size::Medium if outlined => this.h(rems(1.875)).px_3().text_sm(),
                 _ => this.min_w_8().h_8().px_2().text_sm(),
             })
             .when(border_corners.top_left, |this| this.rounded_tl(rounding))
@@ -222,13 +237,13 @@ impl RenderOnce for Toggle {
             .when(border_corners.bottom_right, |this| {
                 this.rounded_br(rounding)
             })
-            .when(self.variant == ToggleVariant::Outline, |this| {
+            .when(outlined, |this| {
                 this.when(border_edges.left, |this| this.border_l_1())
                     .when(border_edges.right, |this| this.border_r_1())
                     .when(border_edges.top, |this| this.border_t_1())
                     .when(border_edges.bottom, |this| this.border_b_1())
                     .border_color(cx.theme().border)
-                    .bg(cx.theme().tokens.background)
+                    .text_color(cx.theme().muted_foreground)
             })
             // Always register the hover style: GPUI only refreshes the cached
             // hover state while one is present. If a checked toggle skipped it,
@@ -239,13 +254,14 @@ impl RenderOnce for Toggle {
                     return this;
                 }
                 this.bg(cx.theme().tokens.accent)
-                    .text_color(cx.theme().accent_foreground)
+                    .text_color(hovered_foreground)
             })
             .styles(|styles| {
                 styles.pressed(|style| {
                     style
                         .bg(pressed_background)
                         .text_color(pressed_foreground)
+                        .when_some(pressed_border, |style, border| style.border_color(border))
                         .refine_style(&instance_style)
                 })
             })

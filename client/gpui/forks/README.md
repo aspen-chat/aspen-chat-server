@@ -1441,6 +1441,13 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
     below it at its four sizes, an extra small one's text 12 pixels and a large one's 16, with its
     border, where it has one, outside that; a medium one of no variant, a select's, has 8. 1.0.0's
     are 20, 24, 32, and 32 pixels tall, border and all.
+  - An outlined toggle is a chip, as the TypeScript client's `toggleChipClass`: in the muted ink on
+    the ground it stands on, 1.875rem tall at the medium size, and, pressed, in the accent for its
+    border and ink on the chosen row's ground. 1.0.0 fills an outlined toggle with the window's
+    ground, and a pressed one with the accent ground in the accent's foreground.
+  - A pill tab is rounded as a button is, and the chosen one is drawn as a chosen row of a list is,
+    on `list_active` in `link_active`, as the TypeScript client's tabs are. 1.0.0 rounds pills fully
+    and fills the chosen one with the primary colour.
 
   Its manifest has a `[workspace]` table, marked.
 
