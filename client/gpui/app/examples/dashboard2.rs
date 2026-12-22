@@ -6,7 +6,7 @@
 //! `aspen-ul --data <data> --runtime <runtime>` does for Ultra Lite.
 //!
 //! Registers an administrator, given the deployment's top role by `admin grant` with the
-//! moderation permissions `admin allow`s to it, and a member. The administrator's window opens
+//! moderation permissions `admin allow`s to it while it runs, and a member. The administrator's window opens
 //! the dashboard and walks the overview's figures and growth charts (the crosshair by pointer and
 //! by key, and the table of every value), then the fleet's health and its voice servers, adding
 //! one, telling it to take no new calls, changing it, and removing it, the jobs preview, the file
@@ -34,8 +34,8 @@ use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use support::admin::{
-    MODERATION, Person, SCREENS, WINDOW, content_scroller, open_dashboard, operator, press_role,
-    press_within, settle, shows,
+    MODERATION, Person, SCREENS, TopRole, WINDOW, content_scroller, open_dashboard, operator,
+    press_role, press_within, settle, shows,
 };
 use support::drive::{click, linger, reveal_in, save, sign_in_at};
 
@@ -774,9 +774,7 @@ fn main() {
     let admin = Person::new(&io, &origin);
     let _member = Person::new(&io, &origin);
     operator(&command, &["admin", "grant", &admin.name]);
-    for permission in MODERATION {
-        operator(&command, &["admin", "allow", permission]);
-    }
+    let _moderating = TopRole::allowing(&command, &admin.client, &MODERATION);
 
     let mut cx = support::drive::app();
     let window = sign_in_at(&mut cx, &io, &origin, &admin.name, WINDOW);
