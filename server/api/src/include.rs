@@ -5,7 +5,9 @@
 //! record type. The envelope is always present on such endpoints, whether or not `include` was
 //! given, so a generated client sees one response type per endpoint. Each key in `included` is
 //! present exactly when the caller asked for it, so an empty array means "requested, none
-//! exist" and an absent key means "not requested".
+//! exist" and an absent key means "not requested". A write that supports it answers its record
+//! with `included` beside the record's fields ([`SideloadedWrite`]), so its answer stays the
+//! record.
 //!
 //! Records inside `included` are the same wire types the entity's own endpoints return and the
 //! event stream carries, so a client can drop them straight into its cache. Each endpoint that
@@ -32,7 +34,9 @@ use crate::read_state::ReadState;
 use serde::Serialize;
 use serde::de::{Deserialize, Deserializer, IntoDeserializer};
 use std::borrow::Cow;
-use utoipa::openapi::schema::{ArrayBuilder, ObjectBuilder, Ref, RefBuilder, SchemaType, Type};
+use utoipa::openapi::schema::{
+    AllOfBuilder, ArrayBuilder, ObjectBuilder, Ref, RefBuilder, SchemaType, Type,
+};
 use utoipa::openapi::{RefOr, Schema};
 use utoipa::{PartialSchema, ToSchema};
 
@@ -53,6 +57,18 @@ impl<E> Default for IncludeSet<E> {
 impl<E: PartialEq> IncludeSet<E> {
     pub fn contains(&self, relation: E) -> bool {
         self.0.contains(&relation)
+    }
+}
+
+impl<E: PartialEq> FromIterator<E> for IncludeSet<E> {
+    fn from_iter<I: IntoIterator<Item = E>>(names: I) -> Self {
+        let mut relations = Vec::new();
+        for relation in names {
+            if !relations.contains(&relation) {
+                relations.push(relation);
+            }
+        }
+        Self(relations)
     }
 }
 
@@ -287,6 +303,23 @@ impl<T> Sideloaded<T> {
     }
 }
 
+/// Answer of a write that supports `?include=` (joining a community, making one): the record
+/// written, with the related records the caller asked for under `included` beside its fields, as
+/// a `create` event carries them (`aspen_wire::Created`), so a client reads the record as it
+/// would without `include`. `included` is always present, a key in it exactly when asked for.
+#[derive(Serialize)]
+pub struct SideloadedWrite<T> {
+    #[serde(flatten)]
+    pub record: T,
+    pub included: Included,
+}
+
+impl<T> SideloadedWrite<T> {
+    pub fn new(record: T, included: Included) -> Self {
+        Self { record, included }
+    }
+}
+
 /// Response envelope of a list read that supports `?include=`.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -463,6 +496,36 @@ impl<T: ToSchema> PartialSchema for Sideloaded<T> {
 impl<T: ToSchema> ToSchema for Sideloaded<T> {
     fn name() -> Cow<'static, str> {
         format!("Sideloaded_{}", T::name()).into()
+    }
+
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        envelope_schemas::<T>(schemas);
+    }
+}
+
+impl<T: ToSchema> PartialSchema for SideloadedWrite<T> {
+    fn schema() -> RefOr<Schema> {
+        AllOfBuilder::new()
+            .item(Ref::from_schema_name(T::name()))
+            .item(
+                ObjectBuilder::new()
+                    .property(
+                        "included",
+                        RefBuilder::new()
+                            .ref_location_from_schema_name(Included::name())
+                            .description(Some(
+                                "The records related to the record written that `include` asked for",
+                            )),
+                    )
+                    .required("included"),
+            )
+            .into()
+    }
+}
+
+impl<T: ToSchema> ToSchema for SideloadedWrite<T> {
+    fn name() -> Cow<'static, str> {
+        format!("SideloadedWrite_{}", T::name()).into()
     }
 
     fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {

@@ -4040,7 +4040,8 @@ def marking_unread(world: World, check: Checks) -> None:
 
 
 def events_carry_what_they_show(world: World, check: Checks) -> None:
-    say("a message's create carries its files and its author, and a read's channelRead the tags it leaves, as fresh reads give them")
+    say("a message's create carries its files and its author, and a read's channelRead the tags it leaves, as fresh reads give them; "
+        "faces need no read, and joining and making a community none after")
     stack, owner, member = world.stack, world.owner["token"], world.member
     place = world.channel("carried")
     bystander = world.recruit("bystander")
@@ -4209,6 +4210,60 @@ def events_carry_what_they_show(world: World, check: Checks) -> None:
     many = ",".join(str(uuid.uuid4()) for _ in range(101))
     status, text = stack.request("GET", f"/users?filter[id]={many}", token=member["token"])
     check("more than a hundred are refused", status == 400 and '"validation"' in text, (status, text[:300]))
+
+    say("  a face is where the deployment's icon template puts it")
+    face = upload_icon(world, newcomer["token"], picture(64, 64))
+    stack.api("PATCH", f"/users/{newcomer['id']}", {"icon": face}, newcomer["token"])
+    template = stack.api("GET", "/deployment")["iconUrlTemplate"]
+    record = stack.api("GET", f"/icons/{face}", token=member["token"])
+    check("the template, expanded with the icon a record names, is the icon's own address",
+          template.count("{id}") == 1 and template.replace("{id}", face) == record["downloadUrl"],
+          (template, record))
+    with urllib.request.urlopen(template.replace("{id}", face), timeout=15) as fetched:
+        with urllib.request.urlopen(record["downloadUrl"], timeout=15) as listed:
+            check("which serves its picture without a session", fetched.read() == listed.read() != b"")
+
+    say("  joining and making a community sideload what a read of it does")
+    write_reader = world.account("writeReader")
+    invite = world.as_owner("POST", f"/communities/{world.community}/invites", {})
+    status, text = stack.request(
+        "PUT", f"/communities/{world.community}/members/@me?include=community,channels,roles,unheardOf",
+        {"inviteCode": invite.get("code") or invite.get("id")}, write_reader["token"])
+    joined = json.loads(text) if status == 201 else {}
+    check("joining answers the membership", status == 201 and joined.get("user") == write_reader["id"],
+          (status, text[:300]))
+    fresh_membership = stack.api("GET", f"/communities/{world.community}/members/{write_reader['id']}",
+                                 token=write_reader["token"])
+    check("as a fresh read gives it, its own list position among it",
+          {k: v for k, v in joined.items() if k != "included"} == fresh_membership,
+          {"joined": joined, "fresh": fresh_membership})
+    fresh_read = stack.api("GET", f"/communities/{world.community}?include=channels,roles", token=write_reader["token"])
+    included = joined.get("included", {})
+    check("with the community and what was asked for beside it, as a read of it gives them, and nothing more",
+          sorted(included) == ["categoryOverrides", "channelOverrides", "channels", "communities", "roles"]
+          and included["communities"] == [fresh_read["data"]]
+          and all(included[key] == fresh_read["included"][key]
+                  for key in ("channels", "roles", "channelOverrides", "categoryOverrides")),
+          {"included": included, "fresh": fresh_read})
+    status, text = stack.request("PUT", f"/communities/{world.community}/members/@me",
+                                 {"inviteCode": invite.get("code") or invite.get("id")}, write_reader["token"])
+    again = json.loads(text) if status == 200 else {}
+    check("and joining again, asking for nothing, answers the membership with nothing beside it",
+          status == 200 and again.get("included") == {}
+          and {k: v for k, v in again.items() if k != "included"} == fresh_membership, (status, text[:300]))
+    status, text = stack.request("POST", "/communities?include=channels,members",
+                                 {"name": f"Made {world.run}"}, write_reader["token"])
+    made = json.loads(text) if status == 201 else {}
+    check("making a community answers it", status == 201 and made.get("name") == f"Made {world.run}",
+          (status, text[:300]))
+    if made:
+        fresh_made = stack.api("GET", f"/communities/{made['id']}?include=channels,members",
+                               token=write_reader["token"])
+        check("as a fresh read gives it, with its channels and its maker's membership beside it",
+              {k: v for k, v in made.items() if k != "included"} == fresh_made["data"]
+              and made["included"] == fresh_made["included"]
+              and [m["user"] for m in made["included"]["userCommunities"]] == [write_reader["id"]],
+              {"made": made, "fresh": fresh_made})
     watching.close()
 
 

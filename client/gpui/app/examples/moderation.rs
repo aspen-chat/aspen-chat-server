@@ -191,6 +191,7 @@ fn join(owner: &Client, joiner: &Client, community: CommunityId) {
         .expect("inviting");
     block_on(joiner.call(operations::join_community(
         &community,
+        &Default::default(),
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining");
@@ -198,10 +199,14 @@ fn join(owner: &Client, joiner: &Client, community: CommunityId) {
 
 fn seed(owner: &Client, member: &Client) -> Seeds {
     let name = format!("Moderation {}", fastrand::u16(..));
-    let community = block_on(owner.call(operations::create_community(&request(json!({
-        "name": name,
-    })))))
+    let community = block_on(owner.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": name,
+        })),
+    )))
     .expect("making the community")
+    .record
     .id;
     let channels = block_on(owner.call(operations::list_community_channels(&community)))
         .expect("listing its channels")

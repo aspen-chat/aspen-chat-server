@@ -7,7 +7,7 @@ use crate::net::Error;
 use crate::store::{Missing, REACTION_SUMMARY_USERS};
 use aspen_client_api::operations::{self as ops, GetMessageQuery};
 use aspen_client_api::{Included, MessageInclude, ProblemCode};
-use aspen_wire::{AttachmentId, IconId, MessageId};
+use aspen_wire::{AttachmentId, MessageId};
 
 impl Sync {
     /// Reads one message into the store when it is not there yet, with its author, files,
@@ -274,36 +274,6 @@ impl Sync {
                     sync.write(|store| store.mark_missing(Missing::Attachment(attachment)))
                 }
                 Err(error) => log::info!("reading attachment {} failed: {error}", attachment.0),
-            }
-        });
-    }
-
-    /// Fetches an icon's record the store lacks, once, for a custom emoji or anyone else that
-    /// names it; as [`Sync::ensure_attachment`] for what fails.
-    pub fn ensure_icon(&self, icon: IconId) {
-        {
-            let store = self.store();
-            if store.icon(icon).is_some() || store.missing(Missing::Icon(icon)) {
-                return;
-            }
-        }
-        if !self.0.state.borrow_mut().icon_loads.insert(icon) {
-            return;
-        }
-        let generation = self.0.state.borrow().generation;
-        let sync = self.clone();
-        self.spawn(async move {
-            let read = sync.0.client.call(ops::get_icon(&icon)).await;
-            sync.0.state.borrow_mut().icon_loads.remove(&icon);
-            if !sync.current(generation) {
-                return;
-            }
-            match read {
-                Ok(record) => sync.write(|store| store.put_icon(record)),
-                Err(error) if error.is(ProblemCode::NotFound) => {
-                    sync.write(|store| store.mark_missing(Missing::Icon(icon)))
-                }
-                Err(error) => log::info!("reading icon {} failed: {error}", icon.0),
             }
         });
     }

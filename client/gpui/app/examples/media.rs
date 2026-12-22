@@ -445,10 +445,12 @@ fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
 /// Makes a community of the reader's own, returning the text channel it starts with.
 fn community(me: &Client) -> ChannelId {
     let name = format!("Media {}", fastrand::u16(..));
-    let community = block_on(me.call(operations::create_community(&request(
-        json!({ "name": name }),
-    ))))
-    .expect("making the community");
+    let community = block_on(me.call(operations::create_community(
+        &Default::default(),
+        &request(json!({ "name": name })),
+    )))
+    .expect("making the community")
+    .record;
     support::default_channel(&community)
 }
 

@@ -413,10 +413,12 @@ fn large_text(
 /// The leaver makes a community the caller joins, then deletes their account, which hands the
 /// community to the caller and has the system account say so.
 fn hand_over(me: &Person, leaver: &Person) {
-    let community = block_on(leaver.client.call(operations::create_community(&request(
-        json!({ "name": format!("Handed {}", fastrand::u16(..)) }),
-    ))))
+    let community = block_on(leaver.client.call(operations::create_community(
+        &Default::default(),
+        &request(json!({ "name": format!("Handed {}", fastrand::u16(..)) })),
+    )))
     .expect("making the community")
+    .record
     .id;
     let invite = block_on(
         leaver
@@ -426,6 +428,7 @@ fn hand_over(me: &Person, leaver: &Person) {
     .expect("inviting");
     block_on(me.client.call(operations::join_community(
         &community,
+        &Default::default(),
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining");

@@ -127,7 +127,15 @@ export function adminRoutes({ request, url, path, admin }: Asked): WorldRoute[] 
         ),
     ],
     ["GET", /^\/admin\/database-latency$/, () => admin.databaseLatency(url)],
-    ["GET", /^\/deployment$/, () => ({ ...admin.profile(), webClientUrl: url.origin })],
+    [
+      "GET",
+      /^\/deployment$/,
+      () => ({
+        ...admin.profile(),
+        webClientUrl: url.origin,
+        iconUrlTemplate: `${url.origin}/media/icons/{id}`,
+      }),
+    ],
     [
       "GET",
       /^\/deployment\/documents\/(privacyPolicy|termsOfUse)$/,
@@ -153,6 +161,7 @@ export function adminRoutes({ request, url, path, admin }: Asked): WorldRoute[] 
       () => ({
         ...admin.updateProfile(request.postDataJSON() as { displayName?: string | null }),
         webClientUrl: url.origin,
+        iconUrlTemplate: `${url.origin}/media/icons/{id}`,
       }),
     ],
     ["GET", /^\/admin\/federation$/, admin.federation.overview],

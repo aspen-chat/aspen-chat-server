@@ -2173,58 +2173,42 @@ fn a_named_reactor_leaving_when_every_one_left_is_named_reads_nothing() {
     assert_eq!(named_reactors(&h).len(), 3);
 }
 
-fn icon_id() -> aspen_wire::IconId {
-    serde_json::from_value(json!("1c0e1c0e-1c0e-71c0-81c0-0000000c0001")).unwrap()
-}
-
 #[test]
-fn a_files_record_and_an_icons_are_read_once_when_asked_for_together() {
+fn a_files_record_is_read_once_when_asked_for_twice() {
     let attachment = format!("/api/v1/attachments/{}", attachment_id().0);
-    let icon = format!("/api/v1/icons/{}", icon_id().0);
-    let (asked_attachment, asked_icon) = (attachment.clone(), icon.clone());
+    let asked_attachment = attachment.clone();
     let mut h = live(
         move |request| {
-            let path = path(request);
-            if path == asked_attachment {
-                Some(json(
+            (path(request) == asked_attachment).then(|| {
+                json(
                     200,
                     record_json("attachment", json!({ "id": attachment_id() })),
-                ))
-            } else if path == asked_icon {
-                Some(json(200, record_json("icon", json!({ "id": icon_id() }))))
-            } else {
-                None
-            }
+                )
+            })
         },
         vec![],
     );
     h.sync.ensure_attachment(attachment_id());
     h.sync.ensure_attachment(attachment_id());
-    h.sync.ensure_icon(icon_id());
-    h.sync.ensure_icon(icon_id());
     h.run();
     assert!(h.sync.store().attachment(attachment_id()).is_some());
-    assert!(h.sync.store().icon(icon_id()).is_some());
     h.sync.ensure_attachment(attachment_id());
-    h.sync.ensure_icon(icon_id());
     h.run();
     assert_eq!(h.asked(&attachment), 1);
-    assert_eq!(h.asked(&icon), 1);
 }
 
 #[test]
-fn a_file_or_icon_gone_is_marked_missing_and_a_failure_is_asked_again() {
+fn a_file_gone_is_marked_missing_and_a_failure_is_asked_again() {
     for (status, code, missing) in [(404, "notFound", true), (500, "internal", false)] {
         let mut h = live(
             move |request| {
-                let path = path(request);
-                (path.starts_with("/api/v1/attachments/") || path.starts_with("/api/v1/icons/"))
+                path(request)
+                    .starts_with("/api/v1/attachments/")
                     .then(|| problem(status, code))
             },
             vec![],
         );
         h.sync.ensure_attachment(attachment_id());
-        h.sync.ensure_icon(icon_id());
         h.run();
         let store = h.sync.store();
         assert_eq!(
@@ -2232,7 +2216,6 @@ fn a_file_or_icon_gone_is_marked_missing_and_a_failure_is_asked_again() {
             missing,
             "{code}"
         );
-        assert_eq!(store.missing(Missing::Icon(icon_id())), missing, "{code}");
         drop(store);
         h.sync.ensure_attachment(attachment_id());
         h.run();
@@ -2876,32 +2859,6 @@ fn folding_a_category_and_every_category_puts_and_opening_deletes() {
     let put_then_delete = [crate::net::Method::Put, crate::net::Method::Delete];
     assert_eq!(methods(&one), put_then_delete);
     assert_eq!(methods(&all), put_then_delete);
-}
-
-#[test]
-fn an_icon_is_read_once_and_one_the_deployment_lacks_is_missing() {
-    const HELD: &str = "1c0e1c0e-1c0e-71c0-81c0-000000000001";
-    const GONE: &str = "1c0e1c0e-1c0e-71c0-81c0-000000000002";
-    let mut h = live(
-        |request| {
-            (path(request) == format!("/api/v1/icons/{HELD}"))
-                .then(|| json(200, record_json("icon", json!({ "id": HELD }))))
-        },
-        vec![],
-    );
-    let held: aspen_wire::IconId = serde_json::from_value(json!(HELD)).unwrap();
-    let gone: aspen_wire::IconId = serde_json::from_value(json!(GONE)).unwrap();
-    h.sync.ensure_icon(held);
-    h.sync.ensure_icon(held);
-    h.sync.ensure_icon(gone);
-    h.run();
-    h.sync.ensure_icon(held);
-    h.sync.ensure_icon(gone);
-    h.run();
-    assert_eq!(h.asked(&format!("/api/v1/icons/{HELD}")), 1);
-    assert_eq!(h.asked(&format!("/api/v1/icons/{GONE}")), 1);
-    assert!(h.sync.store().icon(held).is_some());
-    assert!(h.sync.store().missing(Missing::Icon(gone)));
 }
 
 const NOBODY: &str = "11111111-1111-7111-8111-000000000003";

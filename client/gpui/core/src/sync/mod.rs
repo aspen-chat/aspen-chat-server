@@ -79,8 +79,7 @@ use aspen_wire::message_enum::server_event::{
 use aspen_wire::plugin::PluginText;
 use aspen_wire::voice::VoiceSessionEndReason;
 use aspen_wire::{
-    AttachmentId, ChannelId, CommunityId, IconId, MessageId, PluginNoticeId, PollId, UserId,
-    VoiceSessionId,
+    AttachmentId, ChannelId, CommunityId, MessageId, PluginNoticeId, PollId, UserId, VoiceSessionId,
 };
 use futures::FutureExt;
 use futures::channel::oneshot;
@@ -397,7 +396,6 @@ struct State {
     channels_unanswered: HashSet<ChannelId>,
     /// The cursors of the pages of DMs being read (`load_more_dms`).
     dm_page_loading: HashSet<String>,
-    icon_loads: HashSet<IconId>,
     /// Read positions to report, the newest per channel, sent together after `READ_REPORT`.
     unreported: HashMap<ChannelId, MessageId>,
     read_report: Option<Abort>,
@@ -489,7 +487,6 @@ impl Default for State {
             channel_loads: HashSet::new(),
             channels_unanswered: HashSet::new(),
             dm_page_loading: HashSet::new(),
-            icon_loads: HashSet::new(),
             unreported: HashMap::new(),
             read_report: None,
             access_reloads: HashMap::new(),

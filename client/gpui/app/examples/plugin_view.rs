@@ -248,10 +248,14 @@ fn done<T: 'static>(cx: &mut HeadlessAppContext, window: AnyWindowHandle, task: 
 
 /// A community `owner` makes, which `member` joins, with a calendar channel; the channel.
 fn calendar(owner: &Client, member: &Client) -> ChannelId {
-    let community = block_on(owner.call(operations::create_community(&request(json!({
-        "name": format!("Plugins {}", fastrand::u16(..)),
-    })))))
+    let community = block_on(owner.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": format!("Plugins {}", fastrand::u16(..)),
+        })),
+    )))
     .expect("making the community")
+    .record
     .id;
     let channel = block_on(owner.call(operations::create_channel(&request(json!({
         "community": community, "name": "calendar", "sortIndex": 1, "ty": "plugin",
@@ -263,6 +267,7 @@ fn calendar(owner: &Client, member: &Client) -> ChannelId {
         .expect("inviting");
     block_on(member.call(operations::join_community(
         &community,
+        &Default::default(),
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining");

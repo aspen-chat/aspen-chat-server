@@ -159,17 +159,24 @@ fn main() {
     let home = support::signed_in(&io, &home_origin, &me);
     // A community at home, whose channel open says the home is synced, and so whether it takes
     // part in federation, which the add dialog's other server option waits on.
-    block_on(home.call(operations::create_community(&request(json!({
-        "name": format!("fixes5-home {}", fastrand::u16(..)),
-    })))))
+    block_on(home.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": format!("fixes5-home {}", fastrand::u16(..)),
+        })),
+    )))
     .expect("making the home's community");
     let host_name = register(&io, &other_origin);
     let host = support::signed_in(&io, &other_origin, &host_name);
     let abroad_name = format!("fixes5-unread {}", fastrand::u16(..));
-    let abroad = block_on(host.call(operations::create_community(&request(json!({
-        "name": abroad_name,
-    })))))
-    .expect("making the community");
+    let abroad = block_on(host.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": abroad_name,
+        })),
+    )))
+    .expect("making the community")
+    .record;
     let invite = block_on(host.call(operations::create_invite(&abroad.id, &request(json!({})))))
         .expect("inviting")
         .code;

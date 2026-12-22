@@ -212,6 +212,21 @@ fn more_beyond(said: Option<bool>, read: usize, asked: i32) -> bool {
     said.unwrap_or_else(|| usize::try_from(asked).is_ok_and(|asked| read >= asked))
 }
 
+/// What a read of a community sideloads: everything its screens show. Joining or making one
+/// asks for the same (`joining::JOIN_SIDELOADS`, `Sync::create_community`).
+pub(super) const COMMUNITY_SIDELOADS: [CommunityInclude; 10] = [
+    CommunityInclude::Channels,
+    CommunityInclude::Categories,
+    CommunityInclude::Members,
+    CommunityInclude::Voice,
+    CommunityInclude::ReadStates,
+    CommunityInclude::Mutes,
+    CommunityInclude::Collapses,
+    CommunityInclude::Roles,
+    CommunityInclude::Notifications,
+    CommunityInclude::Emoji,
+];
+
 impl Sync {
     /// Loads the newest page of a channel, replacing whatever window is loaded. A thread with no
     /// replies and no window is held empty without a read (`RecordStore::hold_unreplied_thread`).
@@ -711,30 +726,14 @@ impl Sync {
     /// Reads a community again, with everything its bootstrap reads.
     pub async fn load_community(&self, community: CommunityId) -> Result<(), Error> {
         let since = self.0.runtime.now_ms();
-        {
-            let mut state = self.0.state.borrow_mut();
-            state.community_reads_sent += 1;
-            let sent = state.community_reads_sent;
-            state.community_reads.insert(community, sent);
-        }
+        self.note_community_read(community);
         let read = self
             .0
             .client
             .call(ops::get_community(
                 &community,
                 &GetCommunityQuery {
-                    include: Some(vec![
-                        CommunityInclude::Channels,
-                        CommunityInclude::Categories,
-                        CommunityInclude::Members,
-                        CommunityInclude::Voice,
-                        CommunityInclude::ReadStates,
-                        CommunityInclude::Mutes,
-                        CommunityInclude::Collapses,
-                        CommunityInclude::Roles,
-                        CommunityInclude::Notifications,
-                        CommunityInclude::Emoji,
-                    ]),
+                    include: Some(COMMUNITY_SIDELOADS.to_vec()),
                 },
             ))
             .await?;
@@ -745,6 +744,15 @@ impl Sync {
             .push(read.data);
         self.write(|store| store.ingest(included, Some(since)));
         Ok(())
+    }
+
+    /// Notes a read of `community` with everything it shows as sent, which a reload of its
+    /// access scheduled before it need not repeat.
+    pub(super) fn note_community_read(&self, community: CommunityId) {
+        let mut state = self.0.state.borrow_mut();
+        state.community_reads_sent += 1;
+        let sent = state.community_reads_sent;
+        state.community_reads.insert(community, sent);
     }
 
     /// Ends once the change an event just told of has had time to be committed

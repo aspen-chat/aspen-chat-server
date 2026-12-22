@@ -115,7 +115,8 @@ pub const TAG_META: &str = "meta";
             `code` field is the stable discriminator clients branch on. Updates use JSON Merge \
             Patch semantics: omitted fields are unchanged, `null` clears a nullable field. \
             Reads that accept `include` return `{data, included}`, with the requested related \
-            records under `included` keyed by record type. \
+            records under `included` keyed by record type; writes that accept it return the \
+            record with `included` beside its fields. \
             Real-time changes are delivered over the WebSocket at `/api/v1/events`; the event \
             payloads are described by the companion `event_schema.json`, which the server \
             serves at `/api/v1/meta/event_schema.json` beside this document."
@@ -125,6 +126,7 @@ pub const TAG_META: &str = "meta";
     // body types are, so they are registered here to keep them named components.
     components(schemas(
         community::CommunityInclude,
+        community::JoinInclude,
         activity::ActivityView,
         message::MessageInclude,
         message::MessageHolding,

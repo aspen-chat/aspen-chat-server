@@ -141,6 +141,7 @@ fn main() {
     for joining in [&third, &fourth] {
         block_on(joining.client.call(operations::join_community(
             &community,
+            &Default::default(),
             &request(json!({ "inviteCode": invite.code })),
         )))
         .expect("joining");
@@ -916,6 +917,7 @@ fn older_dms_on_sight(
     for joining in std::iter::once(&crowded).chain(&makers) {
         block_on(joining.client.call(operations::join_community(
             community,
+            &Default::default(),
             &request(json!({ "inviteCode": invite })),
         )))
         .expect("joining");

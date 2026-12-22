@@ -362,10 +362,12 @@ mod linux {
     /// Makes a community of the reader's own, returning the text channel it starts with.
     fn community(me: &Client) -> ChannelId {
         let name = format!("H.264 {}", fastrand::u16(..));
-        let community = block_on(me.call(operations::create_community(&support::request(
-            json!({ "name": name }),
-        ))))
-        .expect("making the community");
+        let community = block_on(me.call(operations::create_community(
+            &Default::default(),
+            &support::request(json!({ "name": name })),
+        )))
+        .expect("making the community")
+        .record;
         support::default_channel(&community)
     }
 

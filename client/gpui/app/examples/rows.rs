@@ -215,6 +215,7 @@ fn main() {
     .expect("inviting");
     block_on(third.client.call(operations::join_community(
         &community.id,
+        &Default::default(),
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining");

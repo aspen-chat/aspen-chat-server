@@ -164,7 +164,9 @@ pub struct Limits {
     pub messages_per_read: u32,
     /// The most users one read of statuses may ask about.
     pub statuses_per_read: u32,
-    /// The most users one read of users may ask for (`GET /users?filter[id]=`).
+    /// The most users one read of users may ask for (`GET /users?filter[id]=`). Absent from a
+    /// deployment that predates it, which is read as allowing this build's own.
+    #[serde(default = "users_per_read")]
     pub users_per_read: u32,
     /// The most read positions one request may move.
     pub read_positions_per_request: u32,
@@ -265,7 +267,28 @@ pub const LIMITS: Limits = Limits {
     viewing_channels: 8,
 };
 
+fn users_per_read() -> u32 {
+    LIMITS.users_per_read
+}
+
 const DAY_SECONDS: u32 = 24 * 60 * 60;
 
 /// Long enough for any reasonable handle, short enough to show in member lists whole.
 const USERNAME_CHARS: u32 = 32;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A deployment's limits from before `usersPerRead` are read whole, with this build's.
+    #[test]
+    fn limits_without_users_per_read_read_as_this_builds() {
+        let mut sent = serde_json::to_value(LIMITS).unwrap();
+        sent.as_object_mut()
+            .unwrap()
+            .remove("usersPerRead")
+            .unwrap();
+        let read: Limits = serde_json::from_value(sent).unwrap();
+        assert_eq!(read, LIMITS);
+    }
+}

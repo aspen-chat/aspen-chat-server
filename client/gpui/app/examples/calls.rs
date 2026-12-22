@@ -802,6 +802,7 @@ mod h264 {
         let client = support::signed_in(io, origin, &third);
         block_on(client.call(operations::join_community(
             &community,
+            &Default::default(),
             &support::request(json!({ "inviteCode": invite.code })),
         )))
         .expect("the third account joins");
