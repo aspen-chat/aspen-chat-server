@@ -187,6 +187,16 @@ wuff = "0.2.10"
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "screencast", "settings"] }
 
+# AppKit's display options (`system_contrast`): whether Accessibility asks for more contrast, and
+# the notification of each change, which reduced motion is read again on too. objc2 (MIT),
+# objc2-foundation and objc2-app-kit (MIT OR Zlib OR Apache-2.0), and block2 (MIT), the versions
+# GPUI's own macOS platform takes.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSNotification", "NSOperation", "NSString"] }
+
 # The computer's spell checker (`spelling`).
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 aspen_client_spelling = { path = "../spelling" }

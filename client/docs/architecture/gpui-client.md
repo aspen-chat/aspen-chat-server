@@ -2423,28 +2423,30 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   system's contrast (`app::system_contrast`): on Linux the XDG desktop portal's
   `org.freedesktop.appearance` `contrast`, read when the window opens and followed as it changes, a
   desktop with no portal or one that refuses the read drawing Standard; in a browser
-  `prefers-contrast: more`, followed as it changes; on macOS and Windows GPUI reports no contrast
-  setting, so System draws Standard there. Where the system draws every application in a few colours
-  of its own (Windows' contrast themes), the web build draws in them, whatever the palette and
-  contrast chosen, for as long as `forced-colors: active` holds (`app::forced_colors`, which reads
-  `Canvas`, `CanvasText`, `Highlight`, and `HighlightText` off the page): one ground, one ink for
-  text, lines, and marks, and the highlight for what stands out, or the ink again where the
-  highlight is too near the ground to read. The `gpui` fork outlines what is selected, pressed, and
-  focused in the highlight, so no view has to (`App::set_forced_highlight`, held by
-  `app/tests/forced_colors.rs`; web/drive's `system`). The desktop apps are told of no forced
-  colours by GPUI. Text follows the system's text size where the platform reports one (see The
-  message list). Fonts is on Linux, FreeBSD, macOS, and the web (see The reader's fonts). Blocked
-  users open in a dialog of their own, drawn a row at a time as the list scrolls and searched by
-  name or handle without regard to case or accents (`core::profile::finds`). The zoom, the message
-  text size, the line spacing, and the animation speed are sliders (`app::step_slider`, as
-  `StepSlider.tsx` and `MotionSpeedSlider.tsx`): over the zoom's, the sizes', and the spacings'
-  uneven steps, the slider's value is the step's position and its words (`200%`, `18px`, Wide) are
-  what a screen reader hears (gpui-base's `Slider::accessibility_value_text`); the speed is read out
-  as it is shown, Off, Normal, or a multiple of the normal with its `×` said as a word ("1.25
-  times"). Each is chosen when its thumb is let go, or with each key press, one write at a time, the
-  value chosen while one is unanswered going after it, so a key held down leaves the last value it
-  reached and each press steps from the one before; the slider shows the value chosen until it is
-  written, and what is kept otherwise, which a change from another device moves.
+  `prefers-contrast: more`, followed as it changes; on macOS Accessibility's Increase contrast
+  (`NSWorkspace`'s `accessibilityDisplayShouldIncreaseContrast`), read when the window opens and
+  again on each change of the display options; on Windows GPUI reports no contrast setting, so
+  System draws Standard there. Where the system draws every application in a few colours of its own
+  (Windows' contrast themes), the web build draws in them, whatever the palette and contrast chosen,
+  for as long as `forced-colors: active` holds (`app::forced_colors`, which reads `Canvas`,
+  `CanvasText`, `Highlight`, and `HighlightText` off the page): one ground, one ink for text, lines,
+  and marks, and the highlight for what stands out, or the ink again where the highlight is too near
+  the ground to read. The `gpui` fork outlines what is selected, pressed, and focused in the
+  highlight, so no view has to (`App::set_forced_highlight`, held by `app/tests/forced_colors.rs`;
+  web/drive's `system`). The desktop apps are told of no forced colours by GPUI. Text follows the
+  system's text size where the platform reports one (see The message list). Fonts is on Linux,
+  FreeBSD, macOS, and the web (see The reader's fonts). Blocked users open in a dialog of their own,
+  drawn a row at a time as the list scrolls and searched by name or handle without regard to case or
+  accents (`core::profile::finds`). The zoom, the message text size, the line spacing, and the
+  animation speed are sliders (`app::step_slider`, as `StepSlider.tsx` and `MotionSpeedSlider.tsx`):
+  over the zoom's, the sizes', and the spacings' uneven steps, the slider's value is the step's
+  position and its words (`200%`, `18px`, Wide) are what a screen reader hears (gpui-base's
+  `Slider::accessibility_value_text`); the speed is read out as it is shown, Off, Normal, or a
+  multiple of the normal with its `×` said as a word ("1.25 times"). Each is chosen when its thumb
+  is let go, or with each key press, one write at a time, the value chosen while one is unanswered
+  going after it, so a key held down leaves the last value it reached and each press steps from the
+  one before; the slider shows the value chosen until it is written, and what is kept otherwise,
+  which a change from another device moves.
 
 - **Motion** (`app::motion`, `motion.md`): every animation follows the front account's animation
   speed (`MOTION_SPEED`, 0 for off to twice the normal) through GPUI's `App::motion_scale`, which
@@ -2452,13 +2454,14 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   so neither the app's motion nor the kit's needs its own reading of the speed; off is GPUI's
   `reduce_motion`, under which each draws its last frame at once. The app's own durations are the
   TypeScript client's tokens (`motion::Token`). The device's reduce-motion setting, which gpui-kit
-  reads on each desktop (macOS's Reduce motion, Windows' Animation effects, the desktop portal's
-  `reduced-motion` on Linux) and the app in a browser (`prefers-reduced-motion`), either reported as
-  `SystemReducedMotion`, keeps fades and drops travel and growth (`Motion::distance`, `zoom`, `pop`,
-  and gpui-kit's distance and zoom tokens go to nothing), as the TypeScript client's
-  `prefers-reduced-motion` block does; the app takes GPUI's flag over from gpui-kit, which on its
-  own would stop every animation there. The drivers hold motion still (`motion::hold_still`), since
-  their executor's clock stands still.
+  reads on each desktop (macOS's Reduce motion, which it reads only when asked and the app asks
+  again on each change of the display options `app::system_contrast` hears, Windows' Animation
+  effects, the desktop portal's `reduced-motion` on Linux) and the app in a browser
+  (`prefers-reduced-motion`), either reported as `SystemReducedMotion`, keeps fades and drops travel
+  and growth (`Motion::distance`, `zoom`, `pop`, and gpui-kit's distance and zoom tokens go to
+  nothing), as the TypeScript client's `prefers-reduced-motion` block does; the app takes GPUI's
+  flag over from gpui-kit, which on its own would stop every animation there. The drivers hold
+  motion still (`motion::hold_still`), since their executor's clock stands still.
 
   What moves is what the TypeScript client's motion utilities move (`motion::Appear`), each drawn in
   a pose, moved, faded, and scaled, that leaves what is around it where it is (`motion::Moved`). A
