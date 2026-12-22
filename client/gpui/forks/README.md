@@ -1300,6 +1300,9 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
     placeholder of their own, for a field that draws its own over itself (the message box's, cut
     short on one line), so the field keeps its name and its placeholder apart. 1.0.0 exposes only
     the state's placeholder, which it also draws.
+  - `Input::expanded` tells assistive technology whether a combo box's list is open, for a field
+    given `role(Role::ComboBox)` whose list is drawn beside it (the member picker's). 1.0.0 says so
+    only of the list an input's own state completes from.
   - The theme's `selection_foreground` (`selection.foreground` in a theme's file) is what an input's
     selected text is drawn in; transparent, its default, leaves the text its own colours, as 1.0.0
     does.

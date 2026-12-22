@@ -293,6 +293,8 @@ pub struct Input {
     // Aspen fork: a placeholder given to assistive technology alone, for a field that draws its
     // own (the message box's, cut short on one line).
     aria_placeholder: Option<SharedString>,
+    // Aspen fork: see `Input::expanded`.
+    expanded: Option<bool>,
 
     /// An optional context menu builder to allow a custom context menu on the input.
     ///
@@ -410,6 +412,7 @@ impl Input {
             accessibility_id: None,
             aria_label: None,
             aria_placeholder: None,
+            expanded: None,
             context_menu_builder: None,
             paste_handler: None,
             token_renderer: None,
@@ -472,6 +475,14 @@ impl Input {
     /// whatever the state's own placeholder draws, which is left as it is.
     pub fn aria_placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.aria_placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// Aspen fork: tells assistive technology whether the list a combo box's field opens is
+    /// shown, for a field (`role(Role::ComboBox)`) whose list is drawn beside it rather than
+    /// from the state's own completions, which say so themselves.
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = Some(expanded);
         self
     }
 
@@ -948,7 +959,7 @@ impl RenderOnce for Input {
                 // Aspen fork: a placeholder given to assistive technology alone comes first.
                 .with_placeholder(self.aria_placeholder.or(placeholder))
                 .with_accessibility_id(self.accessibility_id)
-                .with_expanded(list_expanded)
+                .with_expanded(list_expanded.or(self.expanded))
                 .with_value_exposed(exposes_accessibility_value(content_type)),
             cx,
         );

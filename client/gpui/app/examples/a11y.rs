@@ -1067,6 +1067,51 @@ fn main() {
     press(&mut cx, window, "escape");
     linger(&mut cx, window, Duration::from_millis(300));
 
+    // Search's From is a combo box (`MemberPicker`): Up and Down move its active option, which a
+    // screen reader's focus follows, and Enter chooses it.
+    click_label(&mut cx, window, &tr::search::open());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::search::text()).is_some()
+    });
+    let from = tr::search::from();
+    let anyone = tr::search::from_anyone();
+    click_label(&mut cx, window, &from);
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&anyone).is_some()
+    });
+    audit(&mut cx, &mut auditor, "member-picker", json!({}));
+    let mut arrow = |key: &str| {
+        press(&mut cx, window, key);
+        linger(&mut cx, window, Duration::from_millis(100));
+        auditor.stops().1
+    };
+    let first = arrow("down");
+    let second = arrow("down");
+    let back = arrow("up");
+    let chosen = arrow("enter");
+    let options = [&first, &second, &back].map(|at| at.as_ref().map(|at| at.name.as_str()));
+    let moved = first.as_ref().is_some_and(|at| at.name == anyone)
+        && second.as_ref().is_some_and(|at| at.name != anyone)
+        && back == first;
+    if !moved {
+        auditor.violations.push(format!(
+            "member-picker: Down, Down, Up came to {options:?}, not {anyone:?}, a member, {anyone:?}"
+        ));
+    }
+    let closed = cx
+        .update_window(window, |_, window, _| {
+            window.try_find_by_label(&anyone).is_none()
+        })
+        .unwrap();
+    if !closed || chosen.as_ref().is_none_or(|at| at.name != from) {
+        auditor.violations.push(format!(
+            "member-picker: Enter on {anyone:?} left focus on {chosen:?}, the list {}",
+            if closed { "closed" } else { "open" }
+        ));
+    }
+    press(&mut cx, window, "escape");
+    linger(&mut cx, window, Duration::from_millis(300));
+
     // A sound's player, where the build plays sounds in place; elsewhere it is a file to save.
     if aspen_client_webrtc::AVAILABLE {
         let sound = support::upload(
