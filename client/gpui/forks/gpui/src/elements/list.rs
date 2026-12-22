@@ -8,10 +8,10 @@
 //! If all of your elements are the same height, see [`crate::UniformList`] for a simpler API
 
 use crate::{
-    A11ySubtreeBuilder, Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask,
-    DispatchPhase, Edges, Element, ElementId, EntityId, FocusHandle, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size,
-    Style, StyleRefinement, Styled, TouchEvent, TouchId, TouchPhase, Window, point, px, size,
+    A11ySubtreeBuilder, AbsoluteLength, Along as _, AnyElement, App, AvailableSpace, Axis, Bounds,
+    ContentMask, DispatchPhase, Edges, Element, ElementId, EntityId, FocusHandle, GlobalElementId,
+    Hitbox, HitboxBehavior, InspectorElementId, Overflow, Pixels, Point, ScrollDelta, ScrollEvent,
+    Size, Style, StyleRefinement, Styled, TouchEvent, TouchId, TouchPhase, Window, point, px, size,
 };
 use gpui_scheduler::Instant;
 use refineable::Refineable as _;
@@ -192,6 +192,9 @@ struct StateInner {
     /// Aspen fork: the item each layout centres in the view, until the reader scrolls
     /// (`scroll_to_center_item`).
     centred: Option<usize>,
+    /// Aspen fork: what of the top of the centred item is left out of what is centred
+    /// (`scroll_to_center_item_below`).
+    centred_lead: AbsoluteLength,
     /// Aspen fork: whether the view, scrolled anywhere but its end, keeps its bottom edge when
     /// the list loses height (`shrinking_keeps_bottom_edge`).
     shrink_keeps_bottom: bool,
@@ -575,6 +578,7 @@ impl ListState {
             follow_state: FollowState::default(),
             last_scroll_top: None,
             centred: None,
+            centred_lead: AbsoluteLength::Pixels(px(0.)),
             shrink_keeps_bottom: false,
             overscroll: Overscroll::Stops,
             stretch: Stretch::default(),
@@ -702,9 +706,14 @@ impl ListState {
             && range.contains(&anchor.position.item_ix)
         {
             anchor.pending = match mode {
-                ScrollAnchorMode::Absolute => {
-                    Some(PendingScroll::Absolute(anchor.position.offset_in_item))
-                }
+                // Aspen fork: a share asked for and not yet laid out stands, since the offset
+                // kept here is from before the item changed as the share allows for.
+                ScrollAnchorMode::Absolute => match anchor.pending {
+                    Some(PendingScroll::Proportional(fraction)) => {
+                        Some(PendingScroll::Proportional(fraction))
+                    }
+                    _ => Some(PendingScroll::Absolute(anchor.position.offset_in_item)),
+                },
                 ScrollAnchorMode::Proportional => {
                     let (_, _, item) = state.items.find::<Count, _>(
                         (),
@@ -1060,10 +1069,18 @@ impl ListState {
     /// it, or the item is spliced away. A list that cannot scroll that far shows as near as it
     /// goes.
     pub fn scroll_to_center_item(&self, ix: usize) {
+        self.scroll_to_center_item_below(ix, px(0.));
+    }
+
+    /// Aspen fork: [`Self::scroll_to_center_item`], centring what of the item lies below the
+    /// first `lead` of it: space an item keeps above what it draws, as a gap from the item
+    /// before, is not what the reader is shown the middle of.
+    pub fn scroll_to_center_item_below(&self, ix: usize, lead: impl Into<AbsoluteLength>) {
         let state = &mut *self.0.borrow_mut();
         if ix < state.items.summary().count {
             state.follow_state.stop_following();
             state.centred = Some(ix);
+            state.centred_lead = lead.into();
         }
     }
 
@@ -1303,8 +1320,9 @@ impl StateInner {
                         .height
                 })
         };
+        let lead = self.centred_lead.to_pixels(window.rem_size());
         let height = height_of(self, ix, window, cx);
-        let mut above = ((available_height - height) / 2.).max(px(0.));
+        let mut above = ((available_height - (height - lead)) / 2.).max(px(0.)) - lead;
         let mut top = ix;
         while above > px(0.) && top > 0 {
             top -= 1;
@@ -4502,6 +4520,14 @@ mod test {
         state.scroll_to_center_item(4);
         state.scroll_by(px(10.));
         assert_eq!(state.centred_item(), None);
+
+        // What lies below the item's first 20 pixels is what is centred: its last 80 stand
+        // 60 pixels from either end of the view.
+        heights.borrow_mut()[5] = 100.;
+        state.remeasure_items(5..6);
+        state.scroll_to_center_item_below(7, px(20.));
+        draw(cx);
+        assert_eq!(painted_at(7), Some((px(40.), px(140.))));
     }
 
     #[gpui::test]
@@ -4834,6 +4860,58 @@ mod test {
         state.splice(15..15, 5);
         draw(cx);
         assert_eq!(state.laid_out_scroll_top(), list_offset(18, 0.));
+    }
+
+    #[gpui::test]
+    fn test_aspen_remeasuring_an_item_keeps_the_share_a_remeasure_asked_for(
+        cx: &mut TestAppContext,
+    ) {
+        let cx = cx.add_empty_window();
+        let item_height = Rc::new(Cell::new(100usize));
+        let state = ListState::new(10, crate::ListAlignment::Top, px(10.));
+
+        struct TestView {
+            state: ListState,
+            item_height: Rc<Cell<usize>>,
+        }
+
+        impl Render for TestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let height = self.item_height.get();
+                list(self.state.clone(), move |_, _, _| {
+                    div().h(px(height as f32)).w_full().into_any()
+                })
+                .w_full()
+                .h_full()
+            }
+        }
+
+        let view = cx.update(|_, cx| {
+            cx.new(|_| TestView {
+                state: state.clone(),
+                item_height: item_height.clone(),
+            })
+        });
+        state.scroll_to(gpui::ListOffset {
+            item_ix: 2,
+            offset_in_item: px(40.),
+        });
+        cx.draw(point(px(0.), px(0.)), size(px(100.), px(200.)), |_, _| {
+            view.clone().into_any_element()
+        });
+
+        // Every item halves, and before the next layout the item at the top is remeasured on
+        // its own too: the view still keeps 40% of it above.
+        item_height.set(50);
+        state.remeasure();
+        state.remeasure_items(1..3);
+        cx.draw(point(px(0.), px(0.)), size(px(100.), px(200.)), |_, _| {
+            view.into_any_element()
+        });
+
+        let offset = state.logical_scroll_top();
+        assert_eq!(offset.item_ix, 2);
+        assert_eq!(offset.offset_in_item, px(20.));
     }
 
     #[gpui::test]

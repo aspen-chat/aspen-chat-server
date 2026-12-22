@@ -688,10 +688,14 @@ fn main() {
     wheel(&mut cx, window, 1200.);
     linger(&mut cx, window, Duration::from_millis(400));
     let (held, row) = row_at_top(&mut cx, window).expect("a row at the top of the view");
-    let view = cx
-        .update_window(window, |_, window, _| list_bounds(window))
+    let (view, gap) = cx
+        .update_window(window, |_, window, _| {
+            (list_bounds(window), gap_below(window, row))
+        })
         .unwrap();
-    let into_row = (view.top() - row.top()) / row.size.height;
+    // The list keeps the share of the item above the view, and the item is the row with the gap
+    // above it.
+    let into_item = (view.top() - (row.top() - gap)) / (row.size.height + gap);
     write(AccountValue::new(&MESSAGE_SPACING, &1.4));
     awaited(
         &mut cx,
@@ -701,12 +705,13 @@ fn main() {
         |window| row_bounds(window, held).is_some_and(|wider| wider.size.height > row.size.height),
     );
     linger(&mut cx, window, Duration::from_millis(300));
-    // The row keeps the share of it above the view, and the view then keeps its bottom edge as
-    // the message box below it grows with the spacing.
+    // The row's item keeps the share of it above the view, and the view then keeps its bottom
+    // edge as the message box below it grows with the spacing.
     cx.update_window(window, |_, window, _| {
         let wider = row_bounds(window, held).expect("the row at the top is drawn");
         let now = list_bounds(window);
-        let expected = into_row * wider.size.height + (view.size.height - now.size.height);
+        let expected =
+            into_item * (wider.size.height + gap) - gap + (view.size.height - now.size.height);
         let above = now.top() - wider.top();
         assert!(
             (above - expected).abs() <= px(1.),
@@ -1709,6 +1714,17 @@ fn message_rows(window: &Window) -> Vec<(MessageId, Bounds<Pixels>)> {
         .into_iter()
         .filter_map(|element| Some((row_message(element.path().last()?)?, element.bounds())))
         .collect()
+}
+
+/// What stands between the row drawn at `row` and the next one down, which the list draws as part
+/// of the next row's item, above the row.
+fn gap_below(window: &Window, row: Bounds<Pixels>) -> Pixels {
+    message_rows(window)
+        .into_iter()
+        .map(|(_, below)| below.top() - row.bottom())
+        .filter(|gap| *gap >= px(0.))
+        .reduce(|least, gap| if gap < least { gap } else { least })
+        .expect("a row below the row at the top")
 }
 
 fn row_bounds(window: &Window, message: MessageId) -> Option<Bounds<Pixels>> {

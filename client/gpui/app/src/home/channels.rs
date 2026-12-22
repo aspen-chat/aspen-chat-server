@@ -488,6 +488,7 @@ impl Home {
         Button::new(ElementId::Name(format!("options-{id}").into()))
             .ghost()
             .around(Icon::DotsThreeVertical, 14., 2.)
+            .text_color(cx.tokens().ink_faint)
             .accessibility_label(label.clone())
             .tooltip(label.clone())
             .when(!shown, |button| button.opacity(0.))
@@ -624,9 +625,11 @@ impl Home {
                 let row =
                     self.channel_row(listed, category, at, count, &focus, arrange, window, cx);
                 let row = match self.call_participants(listed, cx) {
-                    Some(participants) => {
-                        v_flex().child(row).child(participants).into_any_element()
-                    }
+                    // Within the row's sides, 6 px beneath its line (`ChannelRow`'s wrap).
+                    Some(participants) => v_flex()
+                        .child(row)
+                        .child(div().px_2().pt(px(2.)).pb_1().child(participants))
+                        .into_any_element(),
                     None => row,
                 };
                 // The channels a category's unfolding revealed drop into place; the current
@@ -788,7 +791,13 @@ impl Home {
                     ),
             )
             .children(bell)
-            .children(self.category_access_button(category, &heading.name, group.clone(), focused))
+            .children(self.category_access_button(
+                category,
+                &heading.name,
+                group.clone(),
+                focused,
+                tokens.ink_faint,
+            ))
             .child(self.options_button(
                 key.clone(),
                 &heading.name,
@@ -815,6 +824,7 @@ impl Home {
         name: &str,
         group: SharedString,
         shown: bool,
+        ink: Rgba,
     ) -> Option<AnyElement> {
         let community = self.community?;
         let manages = self
@@ -833,6 +843,7 @@ impl Home {
             ))
             .ghost()
             .around(Icon::LockSimple, 14., 2.)
+            .text_color(ink)
             .accessibility_label(label.clone())
             .tooltip(label)
             .when(!(shown || crate::layout::touch_only()), |button| {
@@ -915,6 +926,7 @@ impl Home {
                 14.,
                 Some(row_group.clone()),
                 focused,
+                cx,
                 move |window, cx| {
                     let _ = home.update(cx, |home, cx| {
                         home.list.rows.pick_up(&carried, name.clone(), window, cx);
@@ -949,8 +961,8 @@ impl Home {
                 cx,
             ))
             .children(bell)
-            .children(handle)
-            .child(menu_button);
+            .child(menu_button)
+            .children(handle);
         let line = drop_by.map(|side| {
             div()
                 .absolute()
@@ -974,10 +986,10 @@ impl Home {
             .py_1()
             .cursor_pointer()
             .text_color(tokens.ink_muted)
+            // The current row keeps the muted ink until it is pointed at, as the TypeScript
+            // client's does: its stylesheet puts `text-ink-muted` after the row's `text-ink`.
             .when(listed.current, |row| {
-                row.bg(tokens.surface_hover)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(tokens.ink)
+                row.bg(tokens.surface_hover).font_weight(FontWeight::MEDIUM)
             })
             .test_support()
             .group(row_group)

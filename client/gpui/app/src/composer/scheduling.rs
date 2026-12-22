@@ -22,6 +22,7 @@ use crate::named_menu::NamedDropdownMenu as _;
 use crate::polls::create::open_create_poll;
 use crate::schedule_form::ScheduleForm;
 use crate::spoken::said;
+use crate::theme::ActiveTokens as _;
 use aspen_client_api::ScheduledMessageCreateRequestContent;
 use aspen_client_core::composer::schedule::{ScheduleBounds, time_problem};
 use aspen_client_core::i18n::{self, LocalTime, tr};
@@ -95,7 +96,8 @@ impl Composer {
             .map(|tool| {
                 let run = tool.run.clone();
                 Button::new(tool.id)
-                    .ghost()
+                    .outline()
+                    .text_color(cx.tokens().ink_muted)
                     .size(CONTROL)
                     .flex_none()
                     .icon(tool.icon.sized(20.))
@@ -108,10 +110,11 @@ impl Composer {
     }
 
     /// The tools as one + button's menu, on a narrow window, leaving the box room.
-    pub(super) fn tools_menu(&self) -> AnyElement {
+    pub(super) fn tools_menu(&self, cx: &App) -> AnyElement {
         let this = self.this.clone();
         Button::new("composer-more")
-            .ghost()
+            .outline()
+            .text_color(cx.tokens().ink_muted)
             .size(CONTROL)
             .flex_none()
             .icon(Icon::Plus.sized(20.))

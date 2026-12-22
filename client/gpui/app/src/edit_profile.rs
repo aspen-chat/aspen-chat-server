@@ -442,7 +442,7 @@ impl Render for EditProfile {
                     .child(avatar(
                         &shown_name,
                         self.icon,
-                        AvatarSize::Xl,
+                        AvatarSize::Lg,
                         &self.sync,
                         cx,
                     ))

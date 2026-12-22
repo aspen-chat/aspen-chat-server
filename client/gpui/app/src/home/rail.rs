@@ -678,6 +678,7 @@ impl Home {
             .h_full()
             .flex_none()
             .items_center()
+            .gap_2()
             .py_3()
             .overflow_y_scroll()
             .bg(tokens.surface_rail)
@@ -685,20 +686,13 @@ impl Home {
             .border_color(tokens.line)
             .child(self.personal_entry(window, cx))
             .child(self.dms_entry(window, cx))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(32.))
-                    .h(px(2.))
-                    .my_1()
-                    .rounded_full()
-                    .bg(tokens.line),
-            )
+            .child(rule(cx))
             .when(loading, |rail| {
-                rail.gap_2().child(
+                rail.child(
                     waiting::loading("rail-loading")
                         .items_center()
                         .gap_2()
+                        .py_1()
                         .children(
                             (0..3).map(|_| {
                                 waiting::skeleton().size(px(48.)).flex_none().rounded_full()
@@ -709,6 +703,7 @@ impl Home {
             .child(
                 v_flex()
                     .id("rail-list")
+                    .flex_none()
                     .items_center()
                     // A row picked up takes its keys before the row does, so Enter and Space put
                     // it down without also pressing it.
@@ -722,15 +717,7 @@ impl Home {
             )
             .child(self.add_community_button(cx))
             .when(crate::admin::offered(&self.home_sync), |rail| {
-                rail.child(
-                    div()
-                        .flex_none()
-                        .w(px(32.))
-                        .h(px(1.))
-                        .my_2()
-                        .bg(tokens.line),
-                )
-                .child(self.admin_entry(window, cx))
+                rail.child(rule(cx)).child(self.admin_entry(window, cx))
             })
             .children(self.account_switcher(cx))
             .into_any_element()
@@ -772,7 +759,6 @@ impl Home {
             .test_support()
             .role(Role::Button)
             .named_tip(label)
-            .mt_1()
             .flex()
             .flex_none()
             .items_center()
@@ -902,6 +888,7 @@ impl Home {
                 12.,
                 None,
                 false,
+                cx,
                 {
                     let (home, carried) = (cx.entity().downgrade(), key.clone());
                     move |window, cx| {
@@ -1147,6 +1134,11 @@ impl Home {
                     .child(button),
             )
     }
+}
+
+/// The line that parts the rail's groups.
+fn rule(cx: &App) -> Div {
+    div().flex_none().w(px(32.)).h(px(1.)).bg(cx.tokens().line)
 }
 
 /// What the rail calls a community: its name, and another deployment's with that deployment's.

@@ -50,6 +50,7 @@ use crate::gallery::Gallery;
 use crate::icons::Icon;
 use crate::media::{Arrived, Media};
 use crate::message_text::{self, MessageText};
+use crate::theme::ActiveTokens as _;
 use aspen_client_api::ScheduledMessageCreateRequestContent;
 use aspen_client_core::composer::drafts::{Draft, Drafts};
 use aspen_client_core::composer::{LengthNote, message_length};
@@ -777,7 +778,7 @@ impl Render for Composer {
         let tools = if crate::layout::medium_window(window) {
             self.tool_buttons(cx)
         } else {
-            vec![self.tools_menu()]
+            vec![self.tools_menu(cx)]
         };
         let held = self.held_rows(&store, cx);
         let strip = self.scheduled_strip(&store, cx);
@@ -792,7 +793,7 @@ impl Render for Composer {
         let tray = self.tray(cx);
         let paste = self.this.clone();
         let frame = self.field.frame("message-box", cx);
-        let smiley = field::smiley(&self.field, 20., CONTROL, cx);
+        let smiley = field::smiley(&self.field, 20., CONTROL, cx.tokens().ink_muted, cx).outline();
         let theme = cx.theme();
         let form = v_flex()
             .px_4()

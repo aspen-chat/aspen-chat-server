@@ -289,9 +289,14 @@ fn a_deleted_message_leaves_a_closing_space(
             .all(|message| row_bounds(window, *message).is_some())
     });
     settled(cx, window);
-    let height = cx
+    // The message's height, and what stands between two messages.
+    let (height, apart) = cx
         .update_window(window, |_, window, _| {
-            row_bounds(window, gone).unwrap().size.height
+            let gone = row_bounds(window, gone).unwrap();
+            (
+                gone.size.height,
+                gone.top() - row_bounds(window, above).unwrap().bottom(),
+            )
         })
         .unwrap();
     let gap = |cx: &mut HeadlessAppContext| {
@@ -305,7 +310,7 @@ fn a_deleted_message_leaves_a_closing_space(
         })
         .unwrap()
     };
-    let kept = gap(cx) - height;
+    let whole = gap(cx);
 
     block_on(guest.call(operations::delete_message(&gone))).expect("deleting a message");
     settle_on(cx, window, "the deletion", |window| {
@@ -319,14 +324,14 @@ fn a_deleted_message_leaves_a_closing_space(
     advance(cx, window, 400);
     let end = gap(cx);
     assert!(
-        (start - end - height).abs() < px(1.),
-        "the space started as tall as the message: {start:?} to {end:?} for {height:?}"
+        (start - whole).abs() < px(1.),
+        "the space started smaller than the message's room: {start:?} of {whole:?}, for {height:?}"
     );
     assert!(
         end < midway && midway < start,
         "the space was not closing halfway: {midway:?} between {start:?} and {end:?}"
     );
-    assert_eq!(end, kept, "the space closed entirely");
+    assert_eq!(end, apart, "the space did not close entirely");
     a_window_change_waits_for_a_closing_space(cx, window, owner, guest, general, directory);
 }
 

@@ -1523,11 +1523,6 @@ fn check_tables(
                     (table.size.width - line.size.width).abs() <= px(1.),
                     "a table wider than its line fills it: {table:?} in {line:?}"
                 );
-            } else {
-                assert!(
-                    table.size.width < line.size.width - px(200.),
-                    "the table is as wide as its columns hold: {table:?} in {line:?}"
-                );
             }
             // Every row's cells line up with the head's, and sit in reading order.
             let rows = if filling { 3 } else { 4 };
@@ -1535,6 +1530,18 @@ fn check_tables(
                 .map_while(|column| cell_of(window, message, 0, column))
                 .map(|cell| cell.bounds())
                 .collect();
+            if !filling {
+                // Its columns hold their text alone, and the table no more than its columns and
+                // its border.
+                let (first, last) = (heads[0], heads[heads.len() - 1]);
+                let columns = (last.right() - first.left()).max(first.right() - last.left());
+                assert!(
+                    table.size.width < line.size.width - px(100.)
+                        && (table.size.width - columns).abs() <= px(2.),
+                    "the table is as wide as its columns hold: {table:?} in {line:?}, columns \
+                     {heads:?}"
+                );
+            }
             for pair in heads.windows(2) {
                 let (first, next) = (pair[0], pair[1]);
                 if right_to_left {

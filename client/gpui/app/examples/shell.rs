@@ -658,6 +658,8 @@ fn main() {
     }
     linger(&mut cx, window, Duration::from_millis(300));
     save(&mut cx, window, &directory, "zoomed-200");
+    zoom_key(&mut cx, window, "=", 2.5);
+    linger(&mut cx, window, Duration::from_millis(300));
     // The empty home is taller than its pane at this size, and scrolls to its end, Sign out.
     let continues = |cx: &mut HeadlessAppContext| {
         cx.update_window(window, |_, window, cx| {
@@ -679,7 +681,7 @@ fn main() {
         window.dispatch_event(
             PlatformInput::Scroll(ScrollEvent {
                 position: pane.center(),
-                delta: ScrollDelta::Pixels(point(px(0.), px(-400.))),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-600.))),
                 modifiers: Modifiers::default(),
                 touch_phase: TouchPhase::Moved,
                 source: ScrollSource::default(),
@@ -690,8 +692,8 @@ fn main() {
     .unwrap();
     settle(&mut cx, window, |_| true);
     assert!(continues(&mut cx), "the empty home scrolls to its end");
-    save(&mut cx, window, &directory, "zoomed-200-scrolled");
-    for expected in [2.5, 3., 3.] {
+    save(&mut cx, window, &directory, "zoomed-250-scrolled");
+    for expected in [3., 3.] {
         zoom_key(&mut cx, window, "=", expected);
     }
     linger(&mut cx, window, Duration::from_millis(300));

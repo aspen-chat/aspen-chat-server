@@ -389,7 +389,7 @@ pub fn hover_newest(cx: &mut HeadlessAppContext, window: AnyWindowHandle, channe
         let composer = message_box(window, channel)
             .expect("the channel's message box")
             .bounds();
-        let over = point(composer.center().x, composer.origin.y - px(40.));
+        let over = point(composer.center().x, composer.origin.y - px(66.));
         window.pointer_move(over, None, cx);
     })
     .unwrap();
@@ -623,19 +623,33 @@ pub fn reveal_where(
     // However long the scroller has grown, it is followed for as long as the target comes nearer.
     let mut nearest = Pixels::MAX;
     let mut stalled = 0;
+    // Where the target stood before the last step, which moves it unless the scroller is at its end.
+    let mut stood = None;
     while stalled < 10 {
         let apart = cx
             .update_window(window, |_, window, cx| {
                 window.render_frame(cx);
                 let inside = scroller(window)?.bounds();
-                let at = target(window)?.bounds().center();
-                let step = if at.y > inside.bottom() - px(16.) {
+                let target = target(window)?.bounds();
+                let at = target.center();
+                let whole = target.size.height + px(32.) < inside.size.height;
+                // The whole of it, a dialog being its window's size and its card a little less,
+                // or its middle where it is too tall.
+                let (foot, head) = if whole {
+                    (target.bottom(), target.top())
+                } else {
+                    (at.y, at.y)
+                };
+                let step = if foot > inside.bottom() - px(16.) {
                     -80.
-                } else if at.y < inside.top() + px(16.) {
+                } else if head < inside.top() + px(16.) {
                     80.
                 } else {
                     return None;
                 };
+                if stood.replace(at.y) == Some(at.y) && inside.contains(&at) {
+                    return None;
+                }
                 window.dispatch_event(
                     PlatformInput::Scroll(ScrollEvent {
                         position: inside.center(),
@@ -970,7 +984,7 @@ pub fn click_community_tab(cx: &mut HeadlessAppContext, window: AnyWindowHandle,
 }
 
 /// Where the newest message's last line of text is, `into` it, in the conversation whose message
-/// box `of` names: its body's column starts 4rem past the end of the channel list (whose resize
+/// box `of` names: its body's column starts 5rem past the end of the channel list (whose resize
 /// edge lies on it), and its last line ends a little above the box.
 pub fn newest_text<'a>(
     window: &mut Window,
@@ -986,7 +1000,7 @@ pub fn newest_text<'a>(
         .bounds()
         .center()
         .x;
-    point(edge + px(64.) + into, composer.origin.y - px(46.))
+    point(edge + px(80.) + into, composer.origin.y - px(66.))
 }
 
 /// Whether the message box `of` names shows.
