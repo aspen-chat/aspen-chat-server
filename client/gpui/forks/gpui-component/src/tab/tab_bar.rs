@@ -311,8 +311,8 @@ impl TabBar {
                 TabVariant::Pill => el.flex().items_center().child(
                     div()
                         .size_full()
-                        .bg(cx.theme().tokens.primary)
-                        .rounded(cx.theme().radius_full()),
+                        .bg(cx.theme().tokens.list_active)
+                        .rounded(cx.theme().radius),
                 ),
                 TabVariant::Underline => el.child(
                     div()

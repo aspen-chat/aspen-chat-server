@@ -203,7 +203,8 @@ impl Render for CommunitySettings {
             .child(crate::settings_search::field(&self.search))
             .child(
                 TabBar::new("community-settings-tabs")
-                    .underline()
+                    .pill()
+                    .wraps()
                     .children(tabs.iter().map(|tab| Tab::new().label(tab_name(*tab))))
                     .selected_index(selected)
                     .on_click(cx.listener(move |settings, at: &usize, _, cx| {

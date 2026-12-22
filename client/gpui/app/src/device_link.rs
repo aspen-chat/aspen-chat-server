@@ -9,7 +9,7 @@ use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::icons::Icon;
 use crate::layout::BesideLarge as _;
-use crate::manage::{failed, hint, labelled};
+use crate::manage::{failed, field_label, hint, labelled};
 use crate::security::reauth::with_reauth;
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
@@ -646,12 +646,7 @@ impl Render for CodeShown {
                 .into_any_element(),
             Shown::ConfirmAccount { account, .. } => v_flex()
                 .gap_3()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(tr::device_link::confirm_account()),
-                )
+                .child(field_label(tr::device_link::confirm_account()))
                 .child(account_card(account, cx))
                 .child(caution(
                     "device-link-account-warning",
