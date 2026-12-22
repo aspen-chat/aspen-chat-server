@@ -1008,6 +1008,12 @@ impl Home {
         true
     }
 
+    /// The open conversation's message box; `None` while none is open yet.
+    pub(crate) fn message_box(&self, cx: &App) -> Option<Entity<crate::composer::Composer>> {
+        let conversation = self.conversation.as_ref()?;
+        Some(conversation.read(cx).composer().1.clone())
+    }
+
     #[cfg(feature = "automation")]
     pub(crate) fn conversation(&self) -> Option<&Entity<Conversation>> {
         self.conversation.as_ref()
