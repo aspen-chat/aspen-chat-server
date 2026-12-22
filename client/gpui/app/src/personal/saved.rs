@@ -10,6 +10,7 @@ use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::layout::accent_words;
 use crate::listed::{self, Listed, RowAction, RowStops};
+use crate::spoken::said;
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_api::SavedMessage;
@@ -161,15 +162,12 @@ impl Personal {
                 .gap_3()
                 .children(problems)
                 .child(
-                    div()
-                        .id("saved-none")
-                        .test_support()
+                    said("saved-none", tr::saved::none())
                         .track_focus(stops.read(cx).nothing())
-                        .aria_label(tr::saved::none())
                         .px_2()
                         .text_sm()
                         .text_color(tokens.ink_muted)
-                        .child(tr::saved::none()),
+                        .test_support(),
                 )
                 .into_any_element();
         }

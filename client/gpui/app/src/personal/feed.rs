@@ -14,6 +14,7 @@ use crate::icons::Icon;
 use crate::layout::accent_words;
 use crate::listed::{self, Listed, RowAction, RowStops, go_link, item, stop_at, unread_mark};
 use crate::named_menu::NamedContextMenu as _;
+use crate::spoken::said;
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::ReadPosition;
 use aspen_client_core::activity::{
@@ -567,15 +568,12 @@ impl Personal {
                     (false, ActivityTab::All) => tr::activity::none(),
                 };
                 v_flex().child(
-                    div()
-                        .id("activity-none")
-                        .test_support()
+                    said("activity-none", none)
                         .track_focus(stops.read(cx).nothing())
-                        .aria_label(none.clone())
                         .px_2()
                         .text_sm()
                         .text_color(tokens.ink_muted)
-                        .child(none),
+                        .test_support(),
                 )
             } else {
                 v_flex()
