@@ -384,14 +384,14 @@ fn app_links(
     signed_out_channel_link(cx, io, origin, me, community, random, directory);
 
     let theirs_name = format!("Theirs {}", fastrand::u16(..));
-    let theirs = block_on(
-        stranger
-            .client
-            .call(operations::create_community(&request(json!({
-                "name": theirs_name,
-            })))),
-    )
+    let theirs = block_on(stranger.client.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": theirs_name,
+        })),
+    )))
     .expect("making the stranger's community")
+    .record
     .id;
     let invite = block_on(
         stranger
@@ -562,10 +562,14 @@ fn links_in_messages(
 
     // A link to another community of the caller's opens it at its landing channel.
     let elsewhere_name = format!("Elsewhere {}", fastrand::u16(..));
-    let elsewhere = block_on(me.client.call(operations::create_community(&request(json!({
-        "name": elsewhere_name,
-    })))))
+    let elsewhere = block_on(me.client.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": elsewhere_name,
+        })),
+    )))
     .expect("making a second community")
+    .record
     .id;
     pal.post(general, &format!("{base}/communities/{}", elsewhere.0));
     linger(cx, window, Duration::from_millis(800));
@@ -577,14 +581,14 @@ fn links_in_messages(
     save(cx, window, directory, "link-to-community");
 
     // A channel of a community the caller is not in is said to be one they do not belong to.
-    let theirs = block_on(
-        stranger
-            .client
-            .call(operations::create_community(&request(json!({
-                "name": "Not yours",
-            })))),
-    )
-    .expect("making the stranger's community");
+    let theirs = block_on(stranger.client.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": "Not yours",
+        })),
+    )))
+    .expect("making the stranger's community")
+    .record;
     let their_channel = support::default_channel(&theirs);
     let theirs = theirs.id;
     me.post(
@@ -614,6 +618,7 @@ fn links_in_messages(
     .expect("inviting");
     block_on(stranger.client.call(operations::join_community(
         &community,
+        &Default::default(),
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining");

@@ -44,8 +44,7 @@ pub enum Glyph {
 }
 
 impl Glyph {
-    /// The emoji `id` names, as found among `community`'s; asks for its picture's record where
-    /// the store lacks it.
+    /// The emoji `id` names, as found among `community`'s.
     pub fn of(
         id: CustomEmojiId,
         community: Option<CommunityId>,
@@ -60,13 +59,10 @@ impl Glyph {
             return Glyph::Unknown;
         };
         let name = emoji.name.clone();
-        let src = match store.icon(emoji.icon) {
-            Some(icon) => media_url(&icon.download_url, loopback),
-            None => {
-                sync.ensure_icon(emoji.icon);
-                None
-            }
-        };
+        let src = sync
+            .client()
+            .icon_url(emoji.icon)
+            .and_then(|url| media_url(&url, loopback));
         match src {
             Some(src) => Glyph::Picture { name, src },
             None => Glyph::Blank { name },

@@ -220,9 +220,13 @@ pub fn apply(choices: Choices, appearance: WindowAppearance, cx: &mut App) {
         choices.palette,
         look.forced.is_some(),
     ));
+    let chosen: gpui_kit::Hsla = look.tokens().accent_soft.into();
     cx.set_global(look);
     Theme::update(cx, |theme| {
         theme.apply_config(&config);
+        // The kit draws a chosen row on a fifth of what a config gives.
+        theme.list_active = chosen;
+        theme.tokens.list_active = chosen.into();
         // Toasts drop in at the top of what shows them, in its middle (`Toasts.tsx`).
         theme.notification.placement = Anchor::TopCenter;
         // A sheet already stands below the title bar the app draws; the kit's own margin for

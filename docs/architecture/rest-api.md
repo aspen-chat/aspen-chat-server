@@ -42,6 +42,16 @@ version does not have. Sideloads are batched in the `app` layer, one query per r
 many parent records there are; never load them per record. A read of one record that does not
 support `include` returns the bare record.
 
+A write whose client would otherwise read straight after it (joining a community, making one) may
+take `include` too, and answers the record it wrote with `included` beside its fields
+(`api::include::SideloadedWrite<T>`, `{...record, included}`), the shape a `create` event carries
+its sideloads in (`aspen_wire::Created`): so the write's answer stays its record, read as before by
+a client that asks for nothing, and `included` is present whether or not `include` was given,
+holding a key exactly when it was asked for. Its names are those a read of the record takes, and a
+write that makes a record of another kind than the one read names that one too (joining takes
+`community` beside `api::community::CommunityInclude`'s names, as `api::community::JoinInclude`).
+The GPUI client's code generator reads such an answer as `aspen_wire::Created`.
+
 ## Every list is an object, never a bare array
 
 Every list is an object, never a bare array, whether or not it has anything to say beside its rows

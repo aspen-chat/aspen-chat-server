@@ -2,22 +2,33 @@
 //! as it changes, in `channelOnline` frames, so a count shown stays current without being read
 //! again.
 //!
-//! One router task per API server keeps which of its connections view which channels. It reads
-//! the presence hints every server publishes (`app::presence_feed`), and every [`WINDOW`] finds
-//! the communities viewed here that a hinted user belongs to, in one query, and the DMs viewed
-//! here that one is a recipient of. Each such community's online members are read again
-//! (`CommunityOnline`, which the counts read over REST then reuse), and each connection viewing
-//! one of its channels is told its count, as the REST read counts it for its reader, when it
-//! differs from what the connection was last told. So a community is read at most once a window
-//! on each server where someone views it, however many view it and however often its members'
-//! presence changes.
+//! One router task per API server keeps which of its connections view which channels. What
+//! moves a count reaches it two ways:
+//!
+//! - the presence hints every server publishes (`app::presence_feed`): every [`WINDOW`] it finds
+//!   the communities viewed here that a hinted user belongs to, in one query, and the DMs viewed
+//!   here that one is a recipient of;
+//! - the event feed (`app::event_feed`), which tells it of each change to who may view what in a
+//!   community (a role's permissions, an override, a channel moved, the owner), each membership
+//!   made or ended and each member's roles changed, and each DM whose people changed
+//!   ([`OnlineFeed::moved`]). Such an event is published before its change commits, so what it
+//!   moves is counted at once and again one [`TOLD_EVERY`] later, by when the change is
+//!   committed.
+//!
+//! Each such community's online members are read again (`CommunityOnline`, which the counts read
+//! over REST then reuse) and counted for every connection viewing one of its channels, so a
+//! community is read at most once each [`TOLD_EVERY`] on each server where someone views it,
+//! however many view it and however often its members change.
+//!
+//! A connection is told a channel's count at most once each [`TOLD_EVERY`]: a count that changes
+//! within it waits, the latest replacing the last, and is told as it ends, unless it came back to
+//! what was told. A channel the connection begins to view is counted for it at once, from what
+//! this server last read of its community, and told at once.
 //!
 //! Each counting checks again that every reader may view what they are told of, in one query
-//! per community, so one who loses access is told nothing more of it. What changes a count but
-//! no one's presence (a member joining or leaving, a role or an override) is not told; clients
-//! read the count again now and then.
+//! per community, so one who loses access is told nothing more of it.
 
-use super::{CommunityOnline, hidden_with, renew_community_online};
+use super::{CommunityOnline, community_online, hidden_with, renew_community_online};
 use crate::context::GlobalServerContext;
 use crate::events::{ChannelHome, channel_home, dm_recipients};
 use crate::{ChannelId, CommunityId, UserId};
@@ -27,16 +38,27 @@ use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 use futures_util::StreamExt;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tracing::{error, warn};
 
-/// How long hints are gathered before what they may change is counted again: a community
-/// viewed here is read at most once in it.
+/// How long hints are gathered before the communities they may change are looked for.
 const WINDOW: Duration = Duration::from_secs(2);
+
+/// The least time between two counts of one channel told to one connection, and between two
+/// countings of one community or of one connection's DMs: the owner's rule of one
+/// `channelOnline` per channel each ten seconds.
+pub const TOLD_EVERY: Duration = Duration::from_secs(10);
+
+/// How often the router tells what waited out [`TOLD_EVERY`], and counts what is due.
+const TICK: Duration = Duration::from_secs(1);
+
+/// How many changes from the event feed may wait for the router; past it every community and DM
+/// viewed here is counted again.
+const MOVES_QUEUE: usize = 4_096;
 
 /// The most hinted users held between countings; past it every community viewed here is
 /// counted at the next, as though each had a hinted member.
@@ -73,6 +95,22 @@ pub struct OnlineFeed {
 struct RouterHandle {
     registrations: mpsc::UnboundedSender<Registration>,
     next_id: Arc<AtomicU64>,
+    moves: mpsc::Sender<Moved>,
+    /// That a change from the event feed found the queue full and was dropped.
+    moves_lost: Arc<AtomicBool>,
+}
+
+/// A change in the event stream that may move the online counts of channels viewed here,
+/// though nobody's presence changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Moved {
+    /// Who may view which of its channels changed, or who belongs to it.
+    Community(CommunityId),
+    /// A DM's people changed, to `recipients`.
+    Direct {
+        dm: ChannelId,
+        recipients: Vec<UserId>,
+    },
 }
 
 enum Registration {
@@ -116,10 +154,14 @@ impl OnlineFeed {
     pub fn watch(&self, state: &GlobalServerContext, reader: UserId) -> OnlineWatch {
         let router = self.router.get_or_init(|| {
             let (registrations, registered) = mpsc::unbounded_channel();
-            tokio::spawn(route(state.clone(), registered));
+            let (moves, moved) = mpsc::channel(MOVES_QUEUE);
+            let moves_lost = Arc::new(AtomicBool::new(false));
+            tokio::spawn(route(state.clone(), registered, moved, moves_lost.clone()));
             RouterHandle {
                 registrations,
                 next_id: Arc::new(AtomicU64::new(0)),
+                moves,
+                moves_lost,
             }
         });
         let id = router.next_id.fetch_add(1, Ordering::Relaxed);
@@ -143,6 +185,19 @@ impl OnlineFeed {
             lists,
             received,
             registrations: router.registrations.clone(),
+        }
+    }
+}
+
+impl OnlineFeed {
+    /// Says that `moved` may have moved the counts of channels viewed here, from the event feed
+    /// as it follows the stream. Nothing is done before a connection here has watched: none
+    /// views anything.
+    pub fn moved(&self, moved: Moved) {
+        if let Some(router) = self.router.get()
+            && router.moves.try_send(moved).is_err()
+        {
+            router.moves_lost.store(true, Ordering::Release);
         }
     }
 }
@@ -240,8 +295,19 @@ struct Connection {
     reader: UserId,
     deliveries: mpsc::Sender<EphemeralEvent>,
     viewed: Vec<Viewed>,
-    /// The count each channel it views was last told as.
-    told: HashMap<ChannelId, u32>,
+    /// What each channel it views was last told as, and when.
+    told: HashMap<ChannelId, Said>,
+    /// Counts waiting to be told: changed within [`TOLD_EVERY`] of the last told, or found its
+    /// queue full.
+    held: HashMap<ChannelId, u32>,
+    /// When its DMs were last counted.
+    direct_counted: Option<Instant>,
+}
+
+#[derive(Clone, Copy)]
+struct Said {
+    online: u32,
+    at: Instant,
 }
 
 /// A count to tell one connection of a channel it views.
@@ -267,9 +333,18 @@ struct DirectReading {
     dm: ChannelId,
 }
 
+/// One community to count, and for whom.
+struct CommunityCounting {
+    community: CommunityId,
+    /// Whether who is online there is read anew; otherwise what this server last read serves,
+    /// for a channel only now viewed.
+    renew: bool,
+    readings: Vec<Reading>,
+}
+
 /// What a counting reads and counts.
 struct Counting {
-    communities: Vec<(CommunityId, Vec<Reading>)>,
+    communities: Vec<CommunityCounting>,
     direct: Vec<DirectReading>,
 }
 
@@ -287,14 +362,29 @@ struct Router {
     by_community: HashMap<CommunityId, HashSet<u64>>,
     /// The connections viewing a DM each user is a recipient of.
     by_recipient: HashMap<UserId, HashSet<u64>>,
+    /// The connections viewing each DM.
+    by_dm: HashMap<ChannelId, HashSet<u64>>,
     /// Users hinted since the communities they belong to were last looked for.
     hinted: HashSet<UserId>,
     /// More users were hinted than `MAX_HINTED`: every community viewed here is to be counted.
     overflowed: bool,
-    /// Communities to count, found or carried over from a full window.
+    /// When hinted users were last looked for.
+    found_at: Option<Instant>,
+    /// Communities to count, found, moved, or waiting out [`TOLD_EVERY`].
     due: HashSet<CommunityId>,
+    /// When each community viewed here was last counted.
+    counted: HashMap<CommunityId, Instant>,
+    /// Communities moved by an event, to be counted again one [`TOLD_EVERY`] after they are
+    /// next counted, by when the change it announced has committed.
+    again: HashSet<CommunityId>,
     /// Connections whose DMs are to be counted.
     due_direct: HashSet<u64>,
+    /// Connections whose DMs are to be counted again after their next counting, as `again`.
+    again_direct: HashSet<u64>,
+    /// Channels connections began to view, to count for them at once.
+    fresh: Vec<(u64, ChannelId)>,
+    /// Connections holding counts to tell.
+    holding: HashSet<u64>,
 }
 
 impl Router {
@@ -312,6 +402,8 @@ impl Router {
                         deliveries,
                         viewed: Vec::new(),
                         told: HashMap::new(),
+                        held: HashMap::new(),
+                        direct_counted: None,
                     },
                 );
             }
@@ -321,10 +413,20 @@ impl Router {
                 }
                 self.unindex(id);
                 let connection = self.connections.get_mut(&id).expect("checked above");
+                let was: HashSet<ChannelId> = connection.viewed.iter().map(|v| v.channel).collect();
                 let channels: HashSet<ChannelId> = viewed.iter().map(|v| v.channel).collect();
                 connection
                     .told
                     .retain(|channel, _| channels.contains(channel));
+                connection
+                    .held
+                    .retain(|channel, _| channels.contains(channel));
+                self.fresh.extend(
+                    viewed
+                        .iter()
+                        .filter(|v| !was.contains(&v.channel))
+                        .map(|v| (id, v.channel)),
+                );
                 connection.viewed = viewed;
                 self.index(id);
             }
@@ -332,6 +434,8 @@ impl Router {
                 self.unindex(id);
                 self.connections.remove(&id);
                 self.due_direct.remove(&id);
+                self.again_direct.remove(&id);
+                self.holding.remove(&id);
             }
         }
     }
@@ -345,7 +449,8 @@ impl Router {
                 Place::Community { community, .. } => {
                     self.by_community.entry(*community).or_default().insert(id);
                 }
-                Place::Direct { recipients, .. } => {
+                Place::Direct { dm, recipients } => {
+                    self.by_dm.entry(*dm).or_default().insert(id);
                     for recipient in recipients {
                         self.by_recipient.entry(*recipient).or_default().insert(id);
                     }
@@ -365,10 +470,18 @@ impl Router {
                         ids.remove(&id);
                         if ids.is_empty() {
                             self.by_community.remove(community);
+                            self.counted.remove(community);
+                            self.again.remove(community);
                         }
                     }
                 }
-                Place::Direct { recipients, .. } => {
+                Place::Direct { dm, recipients } => {
+                    if let Some(ids) = self.by_dm.get_mut(dm) {
+                        ids.remove(&id);
+                        if ids.is_empty() {
+                            self.by_dm.remove(dm);
+                        }
+                    }
                     for recipient in recipients {
                         if let Some(ids) = self.by_recipient.get_mut(recipient) {
                             ids.remove(&id);
@@ -399,9 +512,55 @@ impl Router {
         }
     }
 
+    /// What the event feed says may have moved counts viewed here: counted as soon as
+    /// [`TOLD_EVERY`] allows, and again one later.
+    fn moved(&mut self, moved: Moved) {
+        match moved {
+            Moved::Community(community) => {
+                if self.by_community.contains_key(&community) {
+                    self.due.insert(community);
+                    self.again.insert(community);
+                }
+            }
+            Moved::Direct { dm, recipients } => {
+                let Some(ids) = self.by_dm.get(&dm).cloned() else {
+                    return;
+                };
+                for id in ids {
+                    // Its new people's presence makes it due from now on.
+                    self.unindex(id);
+                    if let Some(connection) = self.connections.get_mut(&id) {
+                        for viewed in &mut connection.viewed {
+                            if let Place::Direct {
+                                dm: of,
+                                recipients: held,
+                            } = &mut viewed.place
+                                && *of == dm
+                            {
+                                held.clone_from(&recipients);
+                            }
+                        }
+                    }
+                    self.index(id);
+                    self.due_direct.insert(id);
+                    self.again_direct.insert(id);
+                }
+            }
+        }
+    }
+
+    /// Changes from the event feed were dropped: everything viewed here is counted again.
+    fn moves_lost(&mut self) {
+        self.due.extend(self.by_community.keys());
+        self.again.extend(self.by_community.keys());
+        self.due_direct.extend(self.connections.keys());
+        self.again_direct.extend(self.connections.keys());
+    }
+
     /// The hinted users and the communities viewed here to look for them in, when any were
-    /// hinted; every community viewed here is due at once when too many were.
-    fn take_hinted(&mut self) -> Option<(Vec<UserId>, Vec<CommunityId>)> {
+    /// hinted and the last look was a [`WINDOW`] ago; every community viewed here is due at
+    /// once when too many were.
+    fn take_hinted(&mut self, now: Instant) -> Option<(Vec<UserId>, Vec<CommunityId>)> {
         if self.overflowed {
             self.overflowed = false;
             self.due.extend(self.by_community.keys());
@@ -411,114 +570,248 @@ impl Router {
             self.hinted.clear();
             return None;
         }
+        if self
+            .found_at
+            .is_some_and(|at| now.duration_since(at) < WINDOW)
+        {
+            return None;
+        }
+        self.found_at = Some(now);
         Some((
             self.hinted.drain().collect(),
             self.by_community.keys().copied().collect(),
         ))
     }
 
-    /// What is due now, at most `COMMUNITIES_PER_WINDOW` communities, the rest left due.
-    fn take_counting(&mut self) -> Option<Counting> {
+    /// What is due now: the channels connections began to view; at most
+    /// `COMMUNITIES_PER_WINDOW` due communities not counted in the last [`TOLD_EVERY`], the rest
+    /// left due; and the DMs of due connections not counted in it.
+    fn take_counting(&mut self, now: Instant) -> Option<Counting> {
+        let rested =
+            |at: Option<&Instant>| at.is_none_or(|at| now.duration_since(*at) >= TOLD_EVERY);
         self.due
             .retain(|community| self.by_community.contains_key(community));
-        let communities: Vec<CommunityId> = self
+        let ready: Vec<CommunityId> = self
             .due
             .iter()
+            .filter(|community| rested(self.counted.get(community)))
             .copied()
             .take(COMMUNITIES_PER_WINDOW)
             .collect();
-        for community in &communities {
-            self.due.remove(community);
+        for community in &ready {
+            self.counted.insert(*community, now);
+            // One moved is counted once more, a while after.
+            if !self.again.remove(community) {
+                self.due.remove(community);
+            }
         }
-        let communities: Vec<(CommunityId, Vec<Reading>)> = communities
+        let mut communities: Vec<CommunityCounting> = ready
             .into_iter()
-            .map(|community| {
-                let readings = self.by_community[&community]
+            .map(|community| CommunityCounting {
+                community,
+                renew: true,
+                readings: self.by_community[&community]
                     .iter()
-                    .flat_map(|id| {
-                        let connection = &self.connections[id];
-                        connection
-                            .viewed
-                            .iter()
-                            .filter_map(move |viewed| match viewed.place {
-                                Place::Community {
-                                    community: of,
-                                    governing,
-                                } if of == community => Some(Reading {
-                                    connection: *id,
-                                    reader: connection.reader,
-                                    channel: viewed.channel,
-                                    governing,
-                                }),
-                                _ => None,
-                            })
-                    })
-                    .collect();
-                (community, readings)
+                    .flat_map(|id| self.community_readings(*id, community, None))
+                    .collect(),
             })
             .collect();
-        let direct: Vec<DirectReading> = self
+        let mut direct: Vec<DirectReading> = Vec::new();
+        let ready_direct: Vec<u64> = self
             .due_direct
-            .drain()
-            .filter_map(|id| self.connections.get(&id).map(|c| (id, c)))
-            .flat_map(|(id, connection)| {
-                connection
-                    .viewed
-                    .iter()
-                    .filter_map(move |viewed| match viewed.place {
-                        Place::Direct { dm, .. } => Some(DirectReading {
-                            connection: id,
-                            reader: connection.reader,
-                            channel: viewed.channel,
-                            dm,
-                        }),
-                        Place::Community { .. } => None,
-                    })
+            .iter()
+            .filter(|id| {
+                self.connections
+                    .get(id)
+                    .is_some_and(|connection| rested(connection.direct_counted.as_ref()))
             })
+            .copied()
             .collect();
+        for id in ready_direct {
+            if !self.again_direct.remove(&id) {
+                self.due_direct.remove(&id);
+            }
+            let connection = self.connections.get_mut(&id).expect("filtered above");
+            connection.direct_counted = Some(now);
+            direct.extend(Self::direct_readings(id, connection, None));
+        }
+        self.due_direct
+            .retain(|id| self.connections.contains_key(id));
+        for (id, channel) in std::mem::take(&mut self.fresh) {
+            let Some(connection) = self.connections.get(&id) else {
+                continue;
+            };
+            let Some(viewed) = connection.viewed.iter().find(|v| v.channel == channel) else {
+                continue;
+            };
+            match &viewed.place {
+                Place::Community { community, .. } => {
+                    let readings = self.community_readings(id, *community, Some(channel));
+                    match communities.iter_mut().find(|c| c.community == *community) {
+                        // Counted anew for everyone viewing it, this connection among them.
+                        Some(counting) if counting.renew => {}
+                        Some(counting) => counting.readings.extend(readings),
+                        None => communities.push(CommunityCounting {
+                            community: *community,
+                            renew: false,
+                            readings,
+                        }),
+                    }
+                }
+                Place::Direct { .. } => {
+                    direct.extend(Self::direct_readings(id, connection, Some(channel)));
+                }
+            }
+        }
         (!communities.is_empty() || !direct.is_empty()).then_some(Counting {
             communities,
             direct,
         })
     }
 
+    /// Connection `id`'s readings of `community`'s channels it views, or of `only` among them.
+    fn community_readings(
+        &self,
+        id: u64,
+        community: CommunityId,
+        only: Option<ChannelId>,
+    ) -> Vec<Reading> {
+        let Some(connection) = self.connections.get(&id) else {
+            return Vec::new();
+        };
+        connection
+            .viewed
+            .iter()
+            .filter(|viewed| only.is_none_or(|channel| channel == viewed.channel))
+            .filter_map(|viewed| match viewed.place {
+                Place::Community {
+                    community: of,
+                    governing,
+                } if of == community => Some(Reading {
+                    connection: id,
+                    reader: connection.reader,
+                    channel: viewed.channel,
+                    governing,
+                }),
+                Place::Community { .. } | Place::Direct { .. } => None,
+            })
+            .collect()
+    }
+
+    /// Connection `id`'s readings of the DMs it views, or of `only` among them.
+    fn direct_readings(
+        id: u64,
+        connection: &Connection,
+        only: Option<ChannelId>,
+    ) -> Vec<DirectReading> {
+        connection
+            .viewed
+            .iter()
+            .filter(|viewed| only.is_none_or(|channel| channel == viewed.channel))
+            .filter_map(|viewed| match viewed.place {
+                Place::Direct { dm, .. } => Some(DirectReading {
+                    connection: id,
+                    reader: connection.reader,
+                    channel: viewed.channel,
+                    dm,
+                }),
+                Place::Community { .. } => None,
+            })
+            .collect()
+    }
+
     /// Tells each connection still viewing the channel its count, where it differs from what
-    /// it was last told.
-    fn tell(&mut self, counts: Vec<Told>) {
+    /// it was last told and [`TOLD_EVERY`] has passed since; otherwise holds it, the latest
+    /// replacing the last, to tell when it has.
+    fn tell(&mut self, counts: Vec<Told>, now: Instant) {
         for Told {
-            connection,
+            connection: id,
             channel,
             online,
         } in counts
         {
-            let Some(connection) = self.connections.get_mut(&connection) else {
+            let Some(connection) = self.connections.get_mut(&id) else {
                 continue;
             };
-            if !connection.viewed.iter().any(|v| v.channel == channel)
-                || connection.told.get(&channel) == Some(&online)
-            {
+            if !connection.viewed.iter().any(|v| v.channel == channel) {
                 continue;
             }
-            let event = EphemeralEvent::ChannelOnline {
-                channel_id: channel,
-                online,
-            };
-            if connection.deliveries.try_send(event).is_ok() {
-                connection.told.insert(channel, online);
+            connection.held.insert(channel, online);
+            if Self::tell_held(connection, channel, now) {
+                self.holding.insert(id);
             }
         }
+    }
+
+    /// Tells what connections hold that has waited out [`TOLD_EVERY`], or found a full queue.
+    fn tell_waiting(&mut self, now: Instant) {
+        let holding: Vec<u64> = self.holding.drain().collect();
+        for id in holding {
+            let Some(connection) = self.connections.get_mut(&id) else {
+                continue;
+            };
+            let channels: Vec<ChannelId> = connection.held.keys().copied().collect();
+            let mut still = false;
+            for channel in channels {
+                still |= Self::tell_held(connection, channel, now);
+            }
+            if still {
+                self.holding.insert(id);
+            }
+        }
+    }
+
+    /// Tells `connection` the count it holds of `channel` if it may now, and answers whether it
+    /// still holds one.
+    fn tell_held(connection: &mut Connection, channel: ChannelId, now: Instant) -> bool {
+        let Some(&online) = connection.held.get(&channel) else {
+            return false;
+        };
+        match connection.told.get(&channel) {
+            Some(said) if said.online == online => {
+                connection.held.remove(&channel);
+                return false;
+            }
+            Some(said) if now.duration_since(said.at) < TOLD_EVERY => return true,
+            Some(_) | None => {}
+        }
+        let event = EphemeralEvent::ChannelOnline {
+            channel_id: channel,
+            online,
+        };
+        if connection.deliveries.try_send(event).is_err() {
+            return true;
+        }
+        connection.held.remove(&channel);
+        connection.told.insert(channel, Said { online, at: now });
+        false
     }
 }
 
 async fn route(
     state: GlobalServerContext,
     mut registrations: mpsc::UnboundedReceiver<Registration>,
+    mut moves: mpsc::Receiver<Moved>,
+    moves_lost: Arc<AtomicBool>,
 ) {
     let mut hints = crate::presence_feed::subscribe_hints(&state.bus).await;
     let mut router = Router::default();
-    let mut window = tokio::time::interval(WINDOW);
-    window.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut tick = tokio::time::interval(TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut working: Option<tokio::task::JoinHandle<crate::Result<Outcome>>> = None;
+    // Starts counting what is due, when nothing is in flight.
+    let count_due =
+        |router: &mut Router,
+         working: &mut Option<tokio::task::JoinHandle<crate::Result<Outcome>>>| {
+            if working.is_none()
+                && let Some(counting) = router.take_counting(Instant::now())
+            {
+                let state = state.clone();
+                *working = Some(tokio::spawn(async move {
+                    Ok(Outcome::Counted(count(&state, counting).await))
+                }));
+            }
+        };
     loop {
         tokio::select! {
             registration = registrations.recv() => {
@@ -527,6 +820,16 @@ async fn route(
                     return;
                 };
                 router.register(registration);
+                // A channel only now viewed is counted at once.
+                if !router.fresh.is_empty() {
+                    count_due(&mut router, &mut working);
+                }
+            },
+            moved = moves.recv() => {
+                let Some(moved) = moved else {
+                    return;
+                };
+                router.moved(moved);
             },
             message = hints.next() => {
                 let Some(message) = message else {
@@ -539,37 +842,33 @@ async fn route(
                     Err(e) => warn!("a presence hint could not be read: {e}"),
                 }
             },
-            _ = window.tick(), if working.is_none() => {
-                if let Some((users, communities)) = router.take_hinted() {
-                    let state = state.clone();
-                    working = Some(tokio::spawn(async move {
-                        find(&state, users, communities).await.map(Outcome::Found)
-                    }));
-                } else if let Some(counting) = router.take_counting() {
-                    let state = state.clone();
-                    working = Some(tokio::spawn(async move {
-                        Ok(Outcome::Counted(count(&state, counting).await))
-                    }));
+            _ = tick.tick() => {
+                let now = Instant::now();
+                if moves_lost.swap(false, Ordering::AcqRel) {
+                    router.moves_lost();
+                }
+                router.tell_waiting(now);
+                if working.is_none() {
+                    if let Some((users, communities)) = router.take_hinted(now) {
+                        let state = state.clone();
+                        working = Some(tokio::spawn(async move {
+                            find(&state, users, communities).await.map(Outcome::Found)
+                        }));
+                    } else {
+                        count_due(&mut router, &mut working);
+                    }
                 }
             },
             done = async { working.as_mut().expect("guarded").await }, if working.is_some() => {
                 working = None;
                 match done {
-                    Ok(Ok(Outcome::Found(communities))) => {
-                        router.due.extend(communities);
-                        // Counted at once rather than a window later; the next look for
-                        // hinted users still waits for the window.
-                        if let Some(counting) = router.take_counting() {
-                            let state = state.clone();
-                            working = Some(tokio::spawn(async move {
-                                Ok(Outcome::Counted(count(&state, counting).await))
-                            }));
-                        }
-                    }
-                    Ok(Ok(Outcome::Counted(counts))) => router.tell(counts),
+                    Ok(Ok(Outcome::Found(communities))) => router.due.extend(communities),
+                    Ok(Ok(Outcome::Counted(counts))) => router.tell(counts, Instant::now()),
                     Ok(Err(e)) => warn!(error = %e, "could not find the communities of presence hints"),
                     Err(e) => error!("counting who is online in viewed channels failed: {e}"),
                 }
+                // What came due meanwhile is counted at once rather than a tick later.
+                count_due(&mut router, &mut working);
             },
         }
     }
@@ -600,13 +899,11 @@ async fn find(
 /// counted at the next change.
 async fn count(state: &GlobalServerContext, counting: Counting) -> Vec<Told> {
     let mut told: Vec<Told> = futures_util::stream::iter(counting.communities)
-        .map(|(community, readings)| async move {
-            count_community(state, community, readings)
-                .await
-                .unwrap_or_else(|e| {
-                    warn!(error = %e, "could not count who is online in a community's channels");
-                    Vec::new()
-                })
+        .map(|counting| async move {
+            count_community(state, counting).await.unwrap_or_else(|e| {
+                warn!(error = %e, "could not count who is online in a community's channels");
+                Vec::new()
+            })
         })
         .buffer_unordered(AT_ONCE)
         .flat_map(futures_util::stream::iter)
@@ -621,10 +918,17 @@ async fn count(state: &GlobalServerContext, counting: Counting) -> Vec<Told> {
 
 async fn count_community(
     state: &GlobalServerContext,
-    community: CommunityId,
-    readings: Vec<Reading>,
+    CommunityCounting {
+        community,
+        renew,
+        readings,
+    }: CommunityCounting,
 ) -> crate::Result<Vec<Told>> {
-    let online: Arc<CommunityOnline> = renew_community_online(state, community).await?;
+    let online: Arc<CommunityOnline> = if renew {
+        renew_community_online(state, community).await?
+    } else {
+        community_online(state, community).await?
+    };
     let mut conn = state.connection_pool.get().await?;
     let pairs: Vec<(UserId, ChannelId)> = readings
         .iter()
@@ -759,7 +1063,16 @@ mod tests {
     }
 
     fn connected(router: &mut Router, id: u64, reader: UserId) -> mpsc::Receiver<EphemeralEvent> {
-        let (deliveries, received) = mpsc::channel(DELIVERY_QUEUE);
+        connected_with(router, id, reader, DELIVERY_QUEUE)
+    }
+
+    fn connected_with(
+        router: &mut Router,
+        id: u64,
+        reader: UserId,
+        queue: usize,
+    ) -> mpsc::Receiver<EphemeralEvent> {
+        let (deliveries, received) = mpsc::channel(queue);
         router.register(Registration::Add {
             id,
             reader,
@@ -768,24 +1081,67 @@ mod tests {
         received
     }
 
+    fn in_community(n: u128) -> Viewed {
+        Viewed {
+            channel: channel(n),
+            place: Place::Community {
+                community: community(n),
+                governing: channel(n),
+            },
+        }
+    }
+
+    fn view(router: &mut Router, id: u64, viewed: Vec<Viewed>) {
+        router.register(Registration::View { id, viewed });
+    }
+
+    fn told(online: u32) -> Told {
+        Told {
+            connection: 1,
+            channel: channel(10),
+            online,
+        }
+    }
+
+    fn counts(received: &mut mpsc::Receiver<EphemeralEvent>) -> Vec<u32> {
+        let mut counts = Vec::new();
+        while let Ok(event) = received.try_recv() {
+            let EphemeralEvent::ChannelOnline { online, .. } = event else {
+                panic!("not a count: {event:?}");
+            };
+            counts.push(online);
+        }
+        counts
+    }
+
+    fn seconds(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
     #[test]
     fn a_hinted_recipient_makes_their_dms_viewed_here_due() {
+        let now = Instant::now();
         let mut router = Router::default();
         let _received = connected(&mut router, 1, user(1));
-        router.register(Registration::View {
-            id: 1,
-            viewed: vec![Viewed {
+        view(
+            &mut router,
+            1,
+            vec![Viewed {
                 channel: channel(10),
                 place: Place::Direct {
                     dm: channel(10),
                     recipients: vec![user(1), user(2)],
                 },
             }],
-        });
+        );
+        let first = router.take_counting(now).expect("counted as it is viewed");
+        assert_eq!(first.direct.len(), 1);
         router.hint(vec![user(3)]);
         assert!(router.due_direct.is_empty());
         router.hint(vec![user(2)]);
-        let counting = router.take_counting().expect("the DM is due");
+        let counting = router
+            .take_counting(now)
+            .expect("the DM is due: it was never counted but for its first viewing");
         assert_eq!(counting.direct.len(), 1);
         assert_eq!(counting.direct[0].dm, channel(10));
     }
@@ -794,87 +1150,235 @@ mod tests {
     fn a_view_replaced_leaves_nothing_of_the_last_indexed() {
         let mut router = Router::default();
         let _received = connected(&mut router, 1, user(1));
-        let viewing = |id: u128| Viewed {
-            channel: channel(id),
-            place: Place::Community {
-                community: community(id),
-                governing: channel(id),
-            },
-        };
-        router.register(Registration::View {
-            id: 1,
-            viewed: vec![viewing(10)],
-        });
-        router.register(Registration::View {
-            id: 1,
-            viewed: vec![viewing(20)],
-        });
+        view(&mut router, 1, vec![in_community(10)]);
+        view(
+            &mut router,
+            1,
+            vec![
+                in_community(20),
+                Viewed {
+                    channel: channel(30),
+                    place: Place::Direct {
+                        dm: channel(30),
+                        recipients: vec![user(1), user(2)],
+                    },
+                },
+            ],
+        );
         assert!(!router.by_community.contains_key(&community(10)));
         assert!(router.by_community.contains_key(&community(20)));
+        assert!(router.by_dm.contains_key(&channel(30)));
         router.register(Registration::Remove(1));
         assert!(router.by_community.is_empty());
+        assert!(router.by_dm.is_empty());
+        assert!(router.by_recipient.is_empty());
         assert!(router.connections.is_empty());
     }
 
     #[test]
     fn too_many_hints_make_every_viewed_community_due() {
+        let now = Instant::now();
         let mut router = Router::default();
         let _received = connected(&mut router, 1, user(1));
-        router.register(Registration::View {
-            id: 1,
-            viewed: vec![Viewed {
-                channel: channel(10),
-                place: Place::Community {
-                    community: community(10),
-                    governing: channel(10),
-                },
-            }],
-        });
+        view(&mut router, 1, vec![in_community(10)]);
+        router.fresh.clear();
         router.hint((0..=MAX_HINTED as u128).map(|n| user(1_000 + n)).collect());
-        assert!(router.take_hinted().is_none());
-        let counting = router.take_counting().expect("the community is due");
+        assert!(router.take_hinted(now).is_none());
+        let counting = router.take_counting(now).expect("the community is due");
         assert_eq!(counting.communities.len(), 1);
-        assert_eq!(counting.communities[0].1.len(), 1);
+        assert_eq!(counting.communities[0].readings.len(), 1);
     }
 
-    #[tokio::test]
-    async fn a_count_is_told_once_until_it_changes() {
+    #[test]
+    fn hints_are_looked_for_once_a_window() {
+        let now = Instant::now();
+        let mut router = Router::default();
+        let _received = connected(&mut router, 1, user(1));
+        view(&mut router, 1, vec![in_community(10)]);
+        router.hint(vec![user(2)]);
+        assert!(router.take_hinted(now).is_some());
+        router.hint(vec![user(3)]);
+        assert!(router.take_hinted(now + WINDOW / 2).is_none());
+        assert!(router.take_hinted(now + WINDOW).is_some());
+    }
+
+    #[test]
+    fn a_burst_is_told_once_then_its_latest_as_the_window_ends() {
+        let now = Instant::now();
         let mut router = Router::default();
         let mut received = connected(&mut router, 1, user(1));
-        router.register(Registration::View {
-            id: 1,
-            viewed: vec![Viewed {
+        view(&mut router, 1, vec![in_community(10)]);
+        router.tell(vec![told(3)], now);
+        router.tell(vec![told(4)], now + seconds(1));
+        router.tell(vec![told(5)], now + seconds(2));
+        router.tell_waiting(now + TOLD_EVERY - seconds(1));
+        assert_eq!(counts(&mut received), [3]);
+        router.tell_waiting(now + TOLD_EVERY);
+        assert_eq!(counts(&mut received), [5]);
+        assert!(router.holding.is_empty());
+    }
+
+    #[test]
+    fn a_count_back_to_what_was_told_is_not_told_again() {
+        let now = Instant::now();
+        let mut router = Router::default();
+        let mut received = connected(&mut router, 1, user(1));
+        view(&mut router, 1, vec![in_community(10)]);
+        router.tell(vec![told(3)], now);
+        router.tell(vec![told(4)], now + seconds(1));
+        router.tell(vec![told(3)], now + seconds(2));
+        router.tell_waiting(now + TOLD_EVERY * 2);
+        assert_eq!(counts(&mut received), [3]);
+        // Nor is the same count told twice, however far apart.
+        router.tell(vec![told(3)], now + TOLD_EVERY * 3);
+        assert_eq!(counts(&mut received), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn a_change_once_the_window_has_passed_is_told_at_once() {
+        let now = Instant::now();
+        let mut router = Router::default();
+        let mut received = connected(&mut router, 1, user(1));
+        view(&mut router, 1, vec![in_community(10)]);
+        router.tell(vec![told(3)], now);
+        router.tell(vec![told(4)], now + TOLD_EVERY);
+        assert_eq!(counts(&mut received), [3, 4]);
+        // A channel no longer viewed is told nothing.
+        view(&mut router, 1, Vec::new());
+        router.tell(vec![told(5)], now + TOLD_EVERY * 3);
+        assert_eq!(counts(&mut received), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn a_count_that_finds_the_queue_full_is_told_at_the_next_tick() {
+        let now = Instant::now();
+        let mut router = Router::default();
+        let mut received = connected_with(&mut router, 1, user(1), 1);
+        view(&mut router, 1, vec![in_community(10), in_community(20)]);
+        router.tell(
+            vec![
+                told(3),
+                Told {
+                    connection: 1,
+                    channel: channel(20),
+                    online: 7,
+                },
+            ],
+            now,
+        );
+        assert_eq!(counts(&mut received), [3]);
+        router.tell_waiting(now + TICK);
+        assert_eq!(counts(&mut received), [7]);
+    }
+
+    #[test]
+    fn a_channel_begun_viewing_is_counted_at_once_from_what_is_held() {
+        let now = Instant::now();
+        let mut router = Router::default();
+        let mut first = connected(&mut router, 1, user(1));
+        view(&mut router, 1, vec![in_community(10)]);
+        let counting = router.take_counting(now).expect("its first viewing");
+        assert!(!counting.communities[0].renew);
+        router.moved(Moved::Community(community(10)));
+        let counting = router.take_counting(now).expect("moved");
+        assert!(counting.communities[0].renew);
+        // A second viewer, within the window the community was counted in, is counted at once
+        // and alone.
+        let mut second = connected(&mut router, 2, user(2));
+        view(&mut router, 2, vec![in_community(10)]);
+        let counting = router
+            .take_counting(now + seconds(1))
+            .expect("counted as it is viewed");
+        let [only] = counting.communities.as_slice() else {
+            panic!("one community");
+        };
+        assert!(!only.renew);
+        assert_eq!(only.readings.len(), 1);
+        assert_eq!(only.readings[0].connection, 2);
+        router.tell(
+            vec![Told {
+                connection: 2,
                 channel: channel(10),
-                place: Place::Community {
-                    community: community(10),
-                    governing: channel(10),
+                online: 4,
+            }],
+            now + seconds(1),
+        );
+        assert_eq!(counts(&mut second), [4]);
+        assert_eq!(counts(&mut first), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn a_due_community_waits_out_the_window_it_was_counted_in() {
+        let now = Instant::now();
+        let mut router = Router::default();
+        let _received = connected(&mut router, 1, user(1));
+        view(&mut router, 1, vec![in_community(10)]);
+        router.fresh.clear();
+        router.due.insert(community(10));
+        assert!(router.take_counting(now).is_some());
+        router.due.insert(community(10));
+        assert!(router.take_counting(now + seconds(3)).is_none());
+        let counting = router.take_counting(now + TOLD_EVERY).expect("rested");
+        assert!(counting.communities[0].renew);
+        assert!(router.take_counting(now + TOLD_EVERY * 3).is_none());
+    }
+
+    #[test]
+    fn a_moved_community_is_counted_now_and_again_a_window_later() {
+        let now = Instant::now();
+        let mut router = Router::default();
+        let _received = connected(&mut router, 1, user(1));
+        view(&mut router, 1, vec![in_community(10)]);
+        router.fresh.clear();
+        router.moved(Moved::Community(community(20)));
+        assert!(router.take_counting(now).is_none(), "not viewed here");
+        router.moved(Moved::Community(community(10)));
+        assert!(router.take_counting(now).is_some());
+        assert!(router.take_counting(now + seconds(5)).is_none());
+        assert!(router.take_counting(now + TOLD_EVERY).is_some());
+        assert!(router.take_counting(now + TOLD_EVERY * 3).is_none());
+    }
+
+    #[test]
+    fn a_dm_whose_people_changed_follows_its_new_ones() {
+        let now = Instant::now();
+        let mut router = Router::default();
+        let _received = connected(&mut router, 1, user(1));
+        view(
+            &mut router,
+            1,
+            vec![Viewed {
+                channel: channel(10),
+                place: Place::Direct {
+                    dm: channel(10),
+                    recipients: vec![user(1), user(2)],
                 },
             }],
+        );
+        router.fresh.clear();
+        router.moved(Moved::Direct {
+            dm: channel(10),
+            recipients: vec![user(1), user(3)],
         });
-        let told = |online| Told {
-            connection: 1,
-            channel: channel(10),
-            online,
-        };
-        router.tell(vec![told(3)]);
-        router.tell(vec![told(3)]);
-        router.tell(vec![told(4)]);
-        // A channel no longer viewed is told nothing.
-        router.register(Registration::View {
-            id: 1,
-            viewed: Vec::new(),
-        });
-        router.tell(vec![told(5)]);
-        let mut counts = Vec::new();
-        while let Ok(event) = received.try_recv() {
-            counts.push(event);
-        }
+        assert_eq!(router.take_counting(now).expect("moved").direct.len(), 1);
+        assert!(!router.by_recipient.contains_key(&user(2)));
+        router.hint(vec![user(3)]);
+        assert!(router.due_direct.contains(&1));
+        assert!(router.take_counting(now + seconds(1)).is_none());
+        assert!(router.take_counting(now + TOLD_EVERY).is_some());
+    }
+
+    #[test]
+    fn lost_moves_count_everything_viewed_here() {
+        let now = Instant::now();
+        let mut router = Router::default();
+        let _received = connected(&mut router, 1, user(1));
+        view(&mut router, 1, vec![in_community(10)]);
+        router.fresh.clear();
+        router.moves_lost();
         assert_eq!(
-            counts,
-            [3, 4].map(|online| EphemeralEvent::ChannelOnline {
-                channel_id: channel(10),
-                online,
-            })
+            router.take_counting(now).expect("lost").communities.len(),
+            1
         );
     }
 }

@@ -5,15 +5,16 @@
 //! `aspen-ul --data <data> --runtime <runtime>` does for Ultra Lite.
 //!
 //! Registers two accounts sharing a community, the first given the deployment's top role by
-//! `admin grant` with Ban users `admin allow`ed to it. Settings' search finds a section of Sign-in
-//! and security and opens that dialog on it, and a part of Email, where the account adds an
-//! address, verifies it by the code mailed to it (read from the Mailpit `MAILPIT` names, as
-//! `--example signin` reads it), chooses what it receives and when, sees a change made elsewhere,
-//! and removes the address. Enter does what each kind of dialog decides: it saves
-//! the profile editor (a form), makes a channel from the name typed in Add new (a form's field),
-//! and does nothing in the ban dialog (no form). With developer mode on, the other account's menu
+//! `admin grant` with Ban users `admin allow`ed to it while it runs. Settings' search finds a
+//! section of Sign-in and security and opens that dialog on it, and a part of Email, where the
+//! account adds an address, verifies it by the code mailed to it (read from the Mailpit `MAILPIT`
+//! names, as `--example signin` reads it), chooses what it receives and when, sees a change made
+//! elsewhere, and removes the address. Enter does what each kind of dialog decides: it saves the
+//! profile editor (a form), makes a channel from the name typed in Add new (a form's field), and
+//! does nothing in the ban dialog (no form). With developer mode on, the other account's menu
 //! copies their id and bans them from the deployment. The deployment must allow registration
-//! without an invite, and send mail. A development build only, since the address is plain HTTP at this machine.
+//! without an invite, and send mail. A development build only, since the address is plain HTTP at
+//! this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -30,18 +31,19 @@ use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::net::{Client, me as at_me};
 use aspen_client_io::Io;
 use aspen_gpui::settings::Section;
+use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::message_enum::User;
-use aspen_wire::{CommunityId, UserId};
+use aspen_wire::{ChannelId, CommunityId, UserId};
 use futures::executor::block_on;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+use support::admin::{TopRole, operator};
 use support::drive::{
-    click, click_label, find_with_role, linger, press, reveal, reveal_in_settings, save, shows_box,
-    sign_in, type_into,
+    click, click_label, find_with_role, linger, open_channel, press, reveal, reveal_in_settings,
+    save, shows_box, sign_in, type_into,
 };
 use support::mail::Mail;
 
@@ -152,18 +154,6 @@ fn in_view(window: &Window, scroller: &str, label: &str) -> bool {
         .is_some_and(|(shown, at)| shown.contains(&at.center()))
 }
 
-/// Runs the deployment's operator subcommand `args`, which must succeed.
-fn operator(command: &[String], args: &[&str]) {
-    let status = Command::new(&command[0])
-        .args(&command[1..])
-        .args(args)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .expect("running the operator command");
-    assert!(status.success(), "{args:?} failed: {status}");
-}
-
 struct Person {
     name: String,
     id: UserId,
@@ -205,9 +195,9 @@ fn main() {
         support::register(&io, &origin),
     );
     operator(&command, &["admin", "grant", &me]);
-    operator(&command, &["admin", "allow", "banUsers"]);
     let seeded = support::seed_community(&io, &origin, &me, &pal);
     let me = Person::signed_in(&io, &origin, me);
+    let _banning = TopRole::allowing(&command, &me.client, &[DeploymentPermission::BanUsers]);
     let pal = Person::signed_in(&io, &origin, pal);
     let community = block_on(me.client.call(operations::get_channel(&seeded.channel)))
         .expect("reading general")
@@ -227,8 +217,8 @@ fn main() {
     enter_saves_the_profile(&mut cx, window, &me, &directory);
     enter_makes_a_channel(&mut cx, window, &me, community, &directory);
     developer(&mut cx, window, &directory);
-    copy_id(&mut cx, window, &pal, &directory);
-    ban_from_deployment(&mut cx, window, &me, &pal, &directory);
+    copy_id(&mut cx, window, seeded.channel, &pal, &directory);
+    ban_from_deployment(&mut cx, window, seeded.channel, &me, &pal, &directory);
 }
 
 /// Settings' search finds a section of Sign-in and security, which lives in a dialog of its own:
@@ -565,9 +555,15 @@ fn developer(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &P
     });
 }
 
-/// Right-clicks `name` on their newest message shown in general, and waits for their menu.
-fn open_person_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
-    press_label(cx, window, "general");
+/// Right-clicks `name` on their newest message shown in `general`, and waits for their menu.
+fn open_person_menu(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    general: ChannelId,
+    name: &str,
+) {
+    // By its row: the open channel's heading is named "general" too.
+    open_channel(cx, window, general);
     let shown = tr::profile::show(name);
     let theirs = |window: &Window| {
         window
@@ -592,8 +588,14 @@ fn open_person_menu(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: 
 }
 
 /// With the ID wizard on, a person's menu ends in Copy user ID, which copies their id.
-fn copy_id(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pal: &Person, directory: &Path) {
-    open_person_menu(cx, window, &pal.name);
+fn copy_id(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    general: ChannelId,
+    pal: &Person,
+    directory: &Path,
+) {
+    open_person_menu(cx, window, general, &pal.name);
     let copy = tr::bots::copy_id(tr::bots::id_of::user());
     settle(cx, window, "Copy user ID", |window| shows(window, &copy));
     cx.update_window(window, |_, window, _| {
@@ -627,12 +629,13 @@ fn copy_id(cx: &mut HeadlessAppContext, window: AnyWindowHandle, pal: &Person, d
 fn ban_from_deployment(
     cx: &mut HeadlessAppContext,
     window: AnyWindowHandle,
+    general: ChannelId,
     me: &Person,
     pal: &Person,
     directory: &Path,
 ) {
     let ban = || block_on(me.client.call(operations::read_user_ban(&pal.id)));
-    open_person_menu(cx, window, &pal.name);
+    open_person_menu(cx, window, general, &pal.name);
     press_label(cx, window, &tr::deployments::ban());
     let reason = tr::members::ban_reason_label();
     settle(cx, window, "the ban dialog", |window| {

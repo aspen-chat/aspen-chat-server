@@ -260,9 +260,10 @@ impl GlobalServerContext {
             connection_pool.clone(),
             role == Role::Public,
         );
+        let channel_online: Arc<crate::channel_presence::live::OnlineFeed> = Arc::default();
         Ok(Self {
             channel_homes: crate::events::channel_homes(),
-            channel_online: Default::default(),
+            channel_online: channel_online.clone(),
             standing_backoff: Arc::new(tokio::sync::Mutex::new(
                 crate::federation::standing::StandingBackoff::new(&config.federation),
             )),
@@ -293,6 +294,7 @@ impl GlobalServerContext {
                     config.event_feed_shards,
                     config.event_retained_mib.saturating_mul(1 << 20),
                     crate::event_feed::StreamCaps::new(&config.limits),
+                    channel_online,
                 ),
                 Role::PrivateWorker => crate::event_feed::EventFeed::idle(),
             },

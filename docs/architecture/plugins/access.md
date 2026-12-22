@@ -81,7 +81,9 @@ chips straight.
 - The principal's joining and leaving publish its membership and role events.
 - Annotation changes publish their own events.
 - The operator's and the dashboard's changes announce on `aspen.plugins.changed`, and each API
-  server tells its open streams `pluginCatalogueChanged` once it has reloaded.
+  server tells its open streams `pluginCatalogueChanged` once it has reloaded. A client not
+  connected then learns of it from the next `ready`, whose `pluginCatalogue` names a revision other
+  than the one its catalogue was read at.
 - Removing a plugin deletes its annotations without events. Every client infers that from the
   catalogue it reads again on that frame.
 

@@ -1,6 +1,7 @@
 use crate::failure::failure_text;
 use crate::handoff::{self, Passkeys};
 use crate::icons::Icon;
+use crate::manage::field_label;
 use crate::signed_out::Go;
 use crate::spoken::heading;
 use aspen_client_api::{
@@ -544,7 +545,7 @@ pub(crate) fn title(id: &'static str, text: String) -> impl IntoElement {
 fn field(label: String, input: &Entity<InputState>) -> impl IntoElement {
     v_flex()
         .gap_1()
-        .child(div().text_sm().child(label.clone()))
+        .child(field_label(label.clone()))
         .child(Input::new(input).aria_label(label))
 }
 

@@ -365,6 +365,7 @@ pub(crate) fn ask_before_leaving(leaving: Leaving, window: &mut Window, cx: &mut
         #[cfg(debug_assertions)]
         crate::contained::breaking::built(QUESTION);
         dialog
+            .centered()
             .confirm()
             .title(tr::pending::leave_question())
             .description(tr::pending::leave_detail())

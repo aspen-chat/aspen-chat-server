@@ -265,6 +265,52 @@ impl Plugins {
         self.loaded.read().expect("plugin registry").clone()
     }
 
+    /// The revision of the catalogue clients read (`GET /plugins`) as `plugins` makes it, which
+    /// every API server that loaded the same plugins gives alike, so a client compares the one a
+    /// connection's `ready` names with the one it read and reads again only when they differ.
+    pub fn catalogue_revision(plugins: &[Arc<LoadedPlugin>]) -> String {
+        use sha2::Digest;
+        let mut hash = sha2::Sha256::new();
+        for plugin in plugins {
+            // Each part is framed by its length, so no two catalogues hash alike by moving a
+            // byte from one part into the next.
+            let LoadedPlugin {
+                id,
+                manifest: _,
+                granted,
+                mode,
+                settings: _,
+                principal,
+                revision,
+                digest,
+                pre: _,
+                assets: _,
+            } = plugin.as_ref();
+            let granted = granted
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            let mode = mode.to_string();
+            let parts: [&[u8]; 6] = [
+                id.as_bytes(),
+                &revision.timestamp_micros().to_be_bytes(),
+                digest,
+                mode.as_bytes(),
+                granted.as_bytes(),
+                &principal.map(|p| *p.0.as_bytes()).unwrap_or_default(),
+            ];
+            for part in parts {
+                hash.update((part.len() as u64).to_be_bytes());
+                hash.update(part);
+            }
+        }
+        hash.finalize()[..16]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
     /// The plugin `id`, if it is on.
     pub fn get(&self, id: &str) -> Option<Arc<LoadedPlugin>> {
         self.loaded().iter().find(|p| p.id == id).cloned()

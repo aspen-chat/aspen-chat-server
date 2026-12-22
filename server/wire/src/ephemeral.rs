@@ -87,9 +87,9 @@ pub enum EphemeralEvent {
     },
     /// How many people who may view a channel the connection views (`viewing`) are online, not
     /// away, as `GET /channels/{channel}/presence` counts them: the reader always among them.
-    /// Told when a change to the presence of someone who may view it changes the count, at
-    /// most once every two seconds; changes to who may view it are not told, so a client reads
-    /// the count again now and then.
+    /// Told at once for a channel the connection begins to view, then whenever presence,
+    /// membership, roles, or overrides change the count, at most once every ten seconds, the
+    /// latest count told as each ten seconds end.
     #[serde(rename_all = "camelCase")]
     ChannelOnline {
         /// The channel.

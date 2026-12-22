@@ -100,10 +100,14 @@ fn me(client: &Client) -> UserId {
 /// Makes the owner's community, which the app's user and the member join, with a voice channel,
 /// `Lounge`, and a role with Manage calls that the app's user holds.
 fn seed(owner: &Client, app: &Client, member: &Client) -> (CommunityId, ChannelId) {
-    let community = block_on(owner.call(operations::create_community(&request(json!({
-        "name": format!("Calls {}", fastrand::u16(..)),
-    })))))
+    let community = block_on(owner.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": format!("Calls {}", fastrand::u16(..)),
+        })),
+    )))
     .expect("making the community")
+    .record
     .id;
     for joiner in [app, member] {
         let invite =
@@ -111,6 +115,7 @@ fn seed(owner: &Client, app: &Client, member: &Client) -> (CommunityId, ChannelI
                 .expect("inviting");
         block_on(joiner.call(operations::join_community(
             &community,
+            &Default::default(),
             &request(json!({ "inviteCode": invite.code })),
         )))
         .expect("joining");

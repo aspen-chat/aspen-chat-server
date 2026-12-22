@@ -392,6 +392,9 @@ async fn handle_socket_conn(
         catch_up_follows: true,
         web_client_build: crate::web_client::build(&state.config).await,
         server_time: chrono::Utc::now(),
+        plugin_catalogue: Some(app::plugin::registry::Plugins::catalogue_revision(
+            &state.plugins.loaded(),
+        )),
     };
     if let Err(e) = send_json(socket, &ready).await {
         log_send_error(&e);
@@ -1008,11 +1011,12 @@ mod tests {
             catch_up_follows: true,
             web_client_build: None,
             server_time: since,
+            plugin_catalogue: Some("0f".into()),
         };
         assert_eq!(
             serde_json::to_string(&ready).unwrap(),
             format!(
-                r#"{{"type":"ready","userId":"{}","resumed":false,"replayComplete":true,"replayedSince":null,"catchUpFollows":true,"webClientBuild":null,"serverTime":"2026-10-29T12:00:00Z"}}"#,
+                r#"{{"type":"ready","userId":"{}","resumed":false,"replayComplete":true,"replayedSince":null,"catchUpFollows":true,"webClientBuild":null,"serverTime":"2026-10-29T12:00:00Z","pluginCatalogue":"0f"}}"#,
                 user.0
             )
         );
@@ -1024,6 +1028,7 @@ mod tests {
             catch_up_follows: true,
             web_client_build: None,
             server_time: since + chrono::Duration::milliseconds(61_250),
+            plugin_catalogue: None,
         };
         let json: serde_json::Value = serde_json::to_value(&short).unwrap();
         assert_eq!(json["replayComplete"], false);

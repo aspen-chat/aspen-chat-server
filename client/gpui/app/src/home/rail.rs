@@ -29,6 +29,7 @@ use crate::icons::{Icon, Weight};
 use crate::joining::invites::{offers_invites, open_invites};
 use crate::joining::{AddStep, open_add_community};
 use crate::layout::IconButton as _;
+use crate::manage::field_label;
 use crate::manage::menus::{self, LevelOf};
 use crate::manage::open_confirm;
 use crate::manage::settings::open_settings;
@@ -1295,12 +1296,7 @@ impl Render for RenameFolder {
             .child(
                 v_flex()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::folders::name_label()),
-                    )
+                    .child(field_label(tr::folders::name_label()))
                     .child(Input::new(&self.input).aria_label(tr::folders::name_label())),
             )
             .child(

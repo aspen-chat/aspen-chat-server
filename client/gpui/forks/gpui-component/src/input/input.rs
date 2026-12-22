@@ -4,7 +4,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, DefiniteLength, Edges, ElementId, Entity, Global, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Rems, RenderOnce, Role,
-    SharedString, StyleRefinement, Styled, TextAlign, TouchPhase, Window, div, px, relative,
+    SharedString, StyleRefinement, Styled, TextAlign, TouchPhase, Window, div, px, relative, rems,
 };
 
 use crate::button::{Button, ButtonRounded, ButtonVariants as _};
@@ -1015,8 +1015,14 @@ impl RenderOnce for Input {
                 this.input_px(self.size).input_py(self.size)
             })
             .input_h(self.size)
-            // Aspen fork: after the text size, which sets a line height of its own.
             .input_text_size(self.size)
+            // Aspen fork: a medium field's text is the size of the text around it, and one line of
+            // it as tall as the TypeScript client's.
+            .when(self.size == Size::Medium, |this| {
+                this.text_base()
+                    .when(!is_multi_line, |this| this.h(rems(2.625)))
+            })
+            // Aspen fork: after the text size, which sets a line height of its own.
             .line_height(LINE_HEIGHT)
             .items_center()
             .when(presentation.is_multi_line(), |this| {

@@ -9,6 +9,7 @@ use crate::dialogs::Enter;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::layout::BesideLarge as _;
+use crate::manage::field_label;
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use aspen_client_core::community_settings::{
     Layer, PermissionGroup, Preset, Reason, current_preset, explain, permission_name, preset_plan,
@@ -132,12 +133,7 @@ pub fn preset_choices<V: ChoosesPreset>(
         .map(|option| option.hint.clone());
     v_flex()
         .gap_2()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .child(tr::access::presets_label()),
-        )
+        .child(field_label(tr::access::presets_label()))
         .child(
             RadioGroup::vertical("access-presets")
                 .children(options.iter().enumerate().map(|(at, option)| {
@@ -159,12 +155,7 @@ pub fn preset_choices<V: ChoosesPreset>(
                     .role(Role::Group)
                     .aria_label(tr::access::roles_label())
                     .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(tr::access::roles_label()),
-                    )
+                    .child(field_label(tr::access::roles_label()))
                     .children(roles.iter().enumerate().map(|(at, (role, name))| {
                         let role = *role;
                         Checkbox::new(("access-role", at))
