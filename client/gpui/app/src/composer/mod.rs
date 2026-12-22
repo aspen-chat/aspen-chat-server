@@ -853,10 +853,13 @@ impl Render for Composer {
                             )
                             .when(empty, |field| {
                                 // The box's own placeholder would run past its end where it is too
-                                // long for one line; this one is cut short with an ellipsis.
+                                // long for one line; this one is cut short with an ellipsis, and
+                                // left to the box's to say.
                                 field.child(
                                     self.text.field(
                                         div()
+                                            .id("placeholder")
+                                            .aria_hidden(true)
                                             .absolute()
                                             .top_0()
                                             .bottom_0()
