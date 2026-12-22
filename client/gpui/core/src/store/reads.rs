@@ -149,7 +149,7 @@ impl RecordStore {
     }
 
     /// Records that the caller has read `channel` up to `message`, ahead of the server's
-    /// `channelRead`. A position only moves forward.
+    /// `channelRead`, whose count of the tags left it then takes. A position only moves forward.
     pub fn set_last_read(&mut self, channel: ChannelId, message: MessageId) {
         self.batch(|store| {
             if let Some(state) = store.read_states.get(&channel)
@@ -157,6 +157,7 @@ impl RecordStore {
             {
                 let mut state = state.clone();
                 state.last_read = message;
+                store.counts_awaited.insert(channel, message);
                 store.store_read_state(state);
             }
         });
@@ -258,6 +259,7 @@ impl RecordStore {
             if message.id > state.last_read {
                 self.touch_record(Touched::Read(channel));
                 state.last_read = message.id;
+                self.counts_awaited.insert(channel, message.id);
                 self.store_read_state(state);
             }
         } else if self.blocked.contains(&message.author) {

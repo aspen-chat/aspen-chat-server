@@ -134,6 +134,7 @@ impl RecordStore {
         for thread in threads {
             self.remove_channel(thread);
         }
+        self.counts_awaited.remove(&id);
         if self.read_states.shift_remove(&id).is_some() {
             self.touch(Topic::Read(id));
             self.touch(Topic::Unread);
