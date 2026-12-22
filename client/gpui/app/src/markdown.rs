@@ -17,6 +17,7 @@ use crate::person_menu;
 use crate::profile_card::Place;
 use crate::selectable::SelectableLine;
 use crate::sideways::Sideways;
+use crate::text_boxes::{BoxedText, TextBox};
 use crate::theme::ActiveTokens as _;
 use crate::tip::Tip as _;
 use aspen_client_core::i18n::{self, holds_right_to_left, reads_right_to_left, tr};
@@ -243,6 +244,7 @@ pub fn body_after(
                 room: None,
                 weight: FontWeight::NORMAL,
                 heading: None,
+                ink: cx.theme().foreground,
                 aligned: false,
                 after,
             };
@@ -420,6 +422,9 @@ struct Drawer<'a, 'b> {
     weight: FontWeight,
     /// The level of the heading the line drawn is, where it is one.
     heading: Option<usize>,
+    /// What the text is drawn in where nothing in it says: muted in a quote and in the footnotes,
+    /// as what holds them is.
+    ink: Hsla,
     /// Whether the line drawn is aligned by what holds it (a table's cell), rather than set right
     /// where it reads right to left as a paragraph is.
     aligned: bool,
@@ -566,14 +571,18 @@ impl Drawer<'_, '_> {
             }
             Block::Quote(blocks) => {
                 let (line, muted) = (theme.border, theme.muted_foreground);
+                let id = self.list_id("quote");
+                let ink = std::mem::replace(&mut self.ink, muted);
+                let quoted = self.blocks(blocks, false);
+                self.ink = ink;
                 div()
-                    .id(self.list_id("quote"))
+                    .id(id)
                     .role(Role::Blockquote)
                     .border_s(px(3.), self.cx)
                     .border_color(line)
                     .ps(rems(0.75), self.cx)
                     .text_color(muted)
-                    .child(self.blocks(blocks, false))
+                    .child(quoted)
                     .into_any_element()
             }
             Block::List(list) => self.list(list),
@@ -850,7 +859,8 @@ impl Drawer<'_, '_> {
             let theme = self.cx.theme();
             (theme.border, theme.muted_foreground)
         };
-        v_flex()
+        let ink = std::mem::replace(&mut self.ink, muted);
+        let footnotes = v_flex()
             .id(self.list_id("footnotes"))
             .role(Role::List)
             .pt_2()
@@ -868,7 +878,9 @@ impl Drawer<'_, '_> {
                     .child(div().flex_none().child(format!("{}.", at + 1)))
                     .child(self.blocks(&note.blocks, true).flex_1())
             }))
-            .into_any_element()
+            .into_any_element();
+        self.ink = ink;
+        footnotes
     }
 
     /// A line of text: its runs set as one piece, set right where it reads right to left, with
@@ -936,6 +948,8 @@ impl Drawer<'_, '_> {
         let mut runs = Vec::with_capacity(text.runs.len());
         // Where the concealed spoilers' runs lie in the text, by byte.
         let mut concealed_rooms: Vec<Range<usize>> = Vec::new();
+        // What is drawn behind the line's code, tags, and chips.
+        let mut boxes: Vec<TextBox> = Vec::new();
         // Where each run lies in `written`, by byte.
         let mut spans: Vec<Range<usize>> = Vec::with_capacity(text.runs.len());
         // Where what is read out of each run lies in `line.spoken`, by byte.
@@ -975,7 +989,6 @@ impl Drawer<'_, '_> {
             }
             spoken_spans.push(spoken..line.spoken.len());
             let written = &line.text;
-            let in_spoiler = text.spoilers.iter().any(|spoiler| spoiler.contains(&at));
             if let Piece::Mention {
                 kind: MentionKind::User,
                 id,
@@ -994,9 +1007,11 @@ impl Drawer<'_, '_> {
                 let marks = Marks {
                     link: in_link,
                     chip: chip.is_some(),
-                    in_spoiler,
                     hidden,
                 };
+                if !hidden {
+                    boxes.extend(self.run_box(run, start..written.len(), chip.is_some()));
+                }
                 let style = self.run_style(run, written.len() - start, marks);
                 let unseen = line
                     .unseen
@@ -1020,6 +1035,16 @@ impl Drawer<'_, '_> {
                 .map_or(start, |span| span.end);
             start..end
         };
+        // A spoiler's box lies under those of what it holds.
+        boxes.splice(
+            0..0,
+            text.spoilers
+                .iter()
+                .zip(&concealed)
+                .map(|(spoiler, concealed)| {
+                    TextBox::spoiler(range_of(spoiler), *concealed, self.cx.tokens())
+                }),
+        );
         // A concealed spoiler takes the click over a link inside it: revealing comes first.
         let mut clicks: Vec<(Range<usize>, Clicked)> = Vec::new();
         // What the keyboard reaches of the line, each by the runs it is drawn over.
@@ -1196,14 +1221,20 @@ impl Drawer<'_, '_> {
         };
         let selectable = |text: AnyElement| {
             let id = ElementId::NamedInteger("selectable-text".into(), index as u64);
-            drawing.selectable(
+            let text = drawing.selectable(
                 id,
                 &written,
                 &layout,
                 copied_as,
                 concealed_rooms.clone(),
                 text,
-            )
+            );
+            if boxes.is_empty() {
+                text
+            } else {
+                // Under the text's selection, which the text draws itself.
+                BoxedText::new(layout.clone(), boxes.clone(), text).into_any_element()
+            }
         };
         let plain = glyphs.is_empty() && parts.is_empty() && saved.is_none() && !unspoken;
         if plain && self.heading.is_none() && !right_to_left {
@@ -1556,13 +1587,26 @@ impl Drawer<'_, '_> {
         }
     }
 
+    /// What is drawn behind `run`, which lies at `range`: inline code, a tag counted, and a link
+    /// drawn as a `chip`.
+    fn run_box(&self, run: &Run, range: Range<usize>, chip: bool) -> Option<TextBox> {
+        let tokens = self.cx.tokens();
+        let tag = if let Piece::Mention { kind, id, .. } = &run.piece {
+            self.counts(*kind, id)
+        } else {
+            false
+        };
+        if chip || tag {
+            Some(TextBox::chip(range, tokens))
+        } else if matches!(run.piece, Piece::Code(_)) {
+            Some(TextBox::code(range, tokens))
+        } else {
+            None
+        }
+    }
+
     fn run_style(&self, run: &Run, len: usize, marks: Marks) -> TextRun {
-        let Marks {
-            link,
-            chip,
-            in_spoiler,
-            hidden,
-        } = marks;
+        let Marks { link, chip, hidden } = marks;
         let theme = self.cx.theme();
         let Style {
             emphasis,
@@ -1589,11 +1633,7 @@ impl Drawer<'_, '_> {
         if emphasis {
             font.style = FontStyle::Italic;
         }
-        let mut color = theme.foreground;
-        let mut background = None;
-        if code {
-            background = Some(theme.muted);
-        }
+        let mut color = self.ink;
         if link {
             color = theme.link;
         }
@@ -1602,7 +1642,6 @@ impl Drawer<'_, '_> {
             let tokens = self.cx.tokens();
             font.weight = FontWeight::MEDIUM;
             color = tokens.accent_strong.into();
-            background = Some(tokens.accent_soft.into());
         }
         // A tag counted is in the colour of whom it tags, where they have one (`UserMention`).
         if mention && let Piece::Mention { kind, id, .. } = &run.piece {
@@ -1611,20 +1650,16 @@ impl Drawer<'_, '_> {
         if after {
             color = self.cx.tokens().ink_faint.into();
         }
-        if in_spoiler {
-            background = Some(theme.muted);
-        }
-        // A concealed spoiler is a solid block. Its text is in no colour, not the block's: an
-        // emoji is drawn in its own colours in a run of any other.
+        // A concealed spoiler is a solid block ([`TextBox::spoiler`]). Its text is in no colour,
+        // not the block's: an emoji is drawn in its own colours in a run of any other.
         if hidden {
             color = transparent_black();
-            background = Some(theme.muted_foreground);
         }
         TextRun {
             len,
             font,
             color,
-            background_color: background,
+            background_color: None,
             // An emoji's room is drawn over by its picture, which no line crosses.
             underline: (link && !chip && !hidden && !emoji).then(|| UnderlineStyle {
                 thickness: px(1.),
@@ -1645,7 +1680,6 @@ struct Marks {
     link: bool,
     /// A link drawn as a chip ([`Chip`]).
     chip: bool,
-    in_spoiler: bool,
     hidden: bool,
 }
 
@@ -1729,7 +1763,7 @@ fn skeleton_runs(chip: TextRun, skeleton: Range<usize>, cx: &App) -> Vec<TextRun
     .map(|(room, block)| TextRun {
         len: room.len(),
         color: block.unwrap_or(chip.color),
-        background_color: block.or(chip.background_color),
+        background_color: block,
         ..chip.clone()
     })
     .collect()

@@ -149,13 +149,20 @@ pub fn script_runs(text: &str) -> Vec<(Range<usize>, String)> {
         .collect()
 }
 
-/// Where UAX #14 allows a line to break, with dictionaries for the scripts that set no spaces
-/// between words (Thai, Lao, Khmer, Myanmar), as ICU (and so Chromium) breaks them. Each is the
-/// byte a line may start at, without the text's start and end.
+/// Where a line may break as Chromium breaks it: where UAX #14 allows, with dictionaries for the
+/// scripts that set no spaces between words (Thai, Lao, Khmer, Myanmar), as ICU breaks them, but
+/// after a slash only before what is not a letter or a mark of ASCII, as Chromium's own table of
+/// ASCII pairs has it, so an address is not broken at its slashes. Each is the byte a line may
+/// start at, without the text's start and end.
 pub fn line_breaks(text: &str) -> Vec<usize> {
     LineSegmenter::new_dictionary(LineBreakOptions::default())
         .segment_str(text)
         .filter(|&index| index != 0 && index != text.len())
+        .filter(|&index| {
+            let slash_before = text.as_bytes()[index - 1] == b'/';
+            let ascii_after = text.as_bytes()[index].is_ascii_graphic();
+            !(slash_before && ascii_after)
+        })
         .collect()
 }
 

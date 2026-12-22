@@ -58,12 +58,7 @@ const BLUR_SIGMA: f32 = 1.5;
 const THRESHOLD: f32 = 0.15;
 /// The pairs known to differ, each with why GPUI is left drawing it as it does. The comparison
 /// fails on a pair listed here that no longer differs, so the list stays true.
-const KNOWN: [(&str, &str); 11] = [
-    ("long-url", BREAKS_AFTER_SLASH),
-    ("long-url.selected", BREAKS_AFTER_SLASH),
-    ("long-url.chosen", BREAKS_AFTER_SLASH),
-    ("long-url.chosen.selected", BREAKS_AFTER_SLASH),
-    ("long-url.typescript", BREAKS_AFTER_SLASH),
+const KNOWN: [(&str, &str); 6] = [
     ("latin-stacked-marks.typescript", MARKS_FROM_THE_SYSTEM),
     ("mongolian-suffix", SUFFIX_APART),
     ("mongolian-suffix.selected", SUFFIX_APART),
@@ -71,10 +66,6 @@ const KNOWN: [(&str, &str); 11] = [
     ("mongolian-suffix.chosen.selected", SUFFIX_APART),
     ("mongolian-suffix.typescript", SUFFIX_APART),
 ];
-/// GPUI breaks the URL after a slash before a letter, where UAX #14 allows a break and the
-/// wrapping check in `tests/text`, against ICU4X, holds that it does; Chromium allows none there,
-/// so it breaks inside a word instead (`overflow-wrap: anywhere`).
-const BREAKS_AFTER_SLASH: &str = "Chromium breaks no line after a slash before a letter";
 /// Fontsource's slices of Inclusive Sans and Noto Sans hold no combining circumflex, breve, or
 /// overlay (U+0302, U+0306, U+0335 to U+0338), so Chromium given the TypeScript client's
 /// stylesheets draws those marks from the system's Noto Sans. GPUI draws Inclusive Sans whole,

@@ -123,7 +123,9 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     width and of a measured length at the window's scale, as `Window::pixel_snap` does for an
     authored length, so a height that must equal a sum of laid out lengths can add them up.
   - `LineWrapper::break_indices` finds break opportunities with ICU4X's dictionary segmenter, so
-    Thai, Lao, Khmer, and Myanmar break between words; upstream's breaks them only at spaces.
+    Thai, Lao, Khmer, and Myanmar break between words; upstream's breaks them only at spaces. It
+    allows none after a slash before a letter or a mark of ASCII, as Chromium does, so an address
+    moves whole to the next line and is cut only where it is longer than one; UAX #14 allows one.
   - In the accessibility tree a frame writes (`Interactivity::write_a11y_info`): a control pressed
     on mouse down rather than on click (a button, link, check box, tab, menu item, option, and the
     like, `pressed_like_a_button`) offers the Click action, which GPUI answers by pressing it at its

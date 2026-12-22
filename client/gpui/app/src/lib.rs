@@ -117,6 +117,7 @@ mod spoken;
 mod step_slider;
 mod system_contrast;
 pub mod system_text_size;
+mod text_boxes;
 pub mod theme;
 mod threads;
 mod tip;

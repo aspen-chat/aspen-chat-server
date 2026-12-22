@@ -429,9 +429,11 @@ def audit(tree, expect):
     for node, ancestors in walk(tree):
         if not ancestors:
             continue
-        role = node["role"]
         name = node["name"].strip()
         states = set(node["states"])
+        # A combo box typed into is a field its list belongs to, typed into rather than pressed.
+        typed_combo_box = node["role"] == "combo box" and "editable" in states
+        role = "entry" if typed_combo_box else node["role"]
         enabled = "sensitive" in states
         in_landmark = any(
             is_landmark(a) or a["role"] in CONTAINERS_OF_CONTENT or "live" in a["attributes"]

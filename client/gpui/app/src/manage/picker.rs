@@ -422,7 +422,7 @@ impl Render for MemberPicker {
                     )
                     .child(
                         Input::new(&self.input)
-                            .role(Role::ComboBox)
+                            .role(Role::EditableComboBox)
                             .expanded(self.open)
                             .aria_label(self.label.clone())
                             .suffix(Icon::CaretDown.sized(14.).text_color(cx.tokens().ink_muted)),

@@ -652,7 +652,8 @@ fn rows(text: &str, wrapped: &WrappedLine) -> Vec<Vec<Glyph>> {
 
 /// GPUI wraps text as a browser does. At each width, each row holds the next run of the text in
 /// logical order, whole clusters of it; a row ends only where UAX #14 (with ICU's dictionaries for
-/// Thai, Lao, Khmer, and Myanmar) allows a break, or within a word no row could hold, between its
+/// Thai, Lao, Khmer, and Myanmar, and none after a slash before ASCII, as Chromium has it:
+/// `reference::line_breaks`) allows a break, or within a word no row could hold, between its
 /// graphemes; every row fits the width, spaces at its end aside; and each row's clusters are drawn
 /// in the order UAX #9 reorders that row to.
 #[test]

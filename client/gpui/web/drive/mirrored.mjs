@@ -30,6 +30,7 @@ const ROLES = {
   DateTimeInput: "textbox",
   Dialog: "dialog",
   Document: "document",
+  EditableComboBox: "combobox",
   EmailInput: "textbox",
   Form: "form",
   Grid: "grid",
@@ -97,7 +98,7 @@ const READ = new Set([
 ]);
 
 /** The roles kept as one element, whatever the app builds in them. */
-const WHOLE = /Input$|^Slider$/;
+const WHOLE = /Input$|^EditableComboBox$|^Slider$/;
 
 /** What a DevTools node says under an attribute, whose names and values it lists in turn. */
 function attribute({ attributes = [] }, wanted) {

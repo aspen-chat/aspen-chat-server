@@ -513,9 +513,16 @@ impl LineWrapper {
 
     /// The byte offsets in `text` at which a line break is allowed (UAX #14). Aspen fork: with
     /// ICU4X's dictionaries for the scripts that set no spaces between words (Thai, Lao, Khmer,
-    /// Myanmar), as browsers break them; without, those break only at spaces.
+    /// Myanmar), as browsers break them; without, those break only at spaces. And none after a
+    /// slash with a letter or a mark of ASCII after it, where UAX #14 allows one and browsers do
+    /// not, so an address moves whole to the next line and is cut only where it is longer than one.
     pub(crate) fn break_indices(text: &str) -> impl Iterator<Item = usize> {
-        icu_segmenter::LineSegmenter::new_dictionary(Default::default()).segment_str(text)
+        icu_segmenter::LineSegmenter::new_dictionary(Default::default())
+            .segment_str(text)
+            .filter(|&at| {
+                let after_slash = text[..at].ends_with('/');
+                !(after_slash && text[at..].starts_with(|next: char| next.is_ascii_graphic()))
+            })
     }
 
     #[inline(always)]
@@ -1044,7 +1051,8 @@ mod tests {
         let mut wrapper = build_wrapper();
         for (text, fitting_prefix, expected_index) in [
             ("aaa required!", "aaa required", 4),
-            ("aaa foo/bar", "aaa foo/", 8),
+            // Aspen fork: no break after a slash before a letter ([`LineWrapper::break_indices`]).
+            ("aaa foo/bar", "aaa foo/", 4),
             ("aaa (hello)", "aaa (hello", 4),
             ("aaa αβγδε", "aaa αβγδ", 4),
             ("aaa a\u{a0}b", "aaa a\u{a0}", 4),
@@ -1914,6 +1922,17 @@ mod tests {
             "Text that fits exactly should not be modified: '{}'",
             result
         );
+    }
+
+    /// Aspen fork: [`LineWrapper::break_indices`].
+    #[test]
+    fn test_aspen_an_address_is_not_broken_at_its_slashes() {
+        let breaks = |text: &str| -> Vec<usize> { LineWrapper::break_indices(text).collect() };
+        assert_eq!(breaks("see https://a.test/b/c now"), [0, 4, 23, 26]);
+        assert_eq!(breaks("either/or"), [0, 9]);
+        // A slash before text of another script, or before a space, still allows a break.
+        assert_eq!(breaks("a/\u{6f22}"), [0, 2, 5]);
+        assert_eq!(breaks("a/ b"), [0, 3, 4]);
     }
 
     #[test]
