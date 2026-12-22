@@ -311,25 +311,23 @@ impl CodeShown {
 
     /// Asks how the code stands, each read waiting for it to move on from what was last heard:
     /// claiming it, when this device asked to be signed in, or whether it was scanned, when it
-    /// offers its account. Two reads begin at least `POLL_INTERVAL` apart, so a deployment that
-    /// answers at once is asked no faster.
+    /// offers its account. The reads are [`paced`].
     fn poll(&mut self, cx: &mut Context<Self>) {
         self.polling = Some(cx.spawn(async move |shown, cx| {
-            loop {
+            let executor = cx.background_executor().clone();
+            paced(&executor, async || {
                 let Ok(Some(asking)) = shown.update(cx, |shown, _| shown.asking()) else {
-                    break;
+                    return false;
                 };
-                let (answer, ()) =
-                    futures::join!(asking.ask(), cx.background_executor().timer(POLL_INTERVAL));
+                let answer = asking.ask().await;
                 let going = shown.update(cx, |shown, cx| {
                     let going = shown.heard(answer);
                     cx.notify();
                     going
                 });
-                if !matches!(going, Ok(true)) {
-                    break;
-                }
-            }
+                matches!(going, Ok(true))
+            })
+            .await;
         }));
     }
 
@@ -512,6 +510,19 @@ impl CodeShown {
             .icon(Icon::ArrowClockwise.sized(16.))
             .label(tr::device_link::new_code())
             .on_click(cx.listener(|shown, _, window, cx| shown.make(window, cx)))
+    }
+}
+
+/// Runs `step` until it answers false, each run beginning at least `POLL_INTERVAL` after the one
+/// before it began, so a deployment that answers a read at once, as one that predates waiting
+/// does, is asked no faster. A run's answer takes effect as it ends; only the next run waits.
+async fn paced(executor: &BackgroundExecutor, mut step: impl AsyncFnMut() -> bool) {
+    loop {
+        let next = executor.timer(POLL_INTERVAL);
+        if !step().await {
+            break;
+        }
+        next.await;
     }
 }
 
@@ -1085,35 +1096,39 @@ impl Taking {
     }
 
     /// Claims until the device offering its account confirms this one, each claim waiting for
-    /// the code to move on from what was last heard, and beginning at least `POLL_INTERVAL`
-    /// after the one before.
+    /// the code to move on from what was last heard. The claims are [`paced`].
     fn wait(&mut self, verifier: String, window: &mut Window, cx: &mut Context<Self>) {
         let (client, id) = (self.client.clone(), self.id.clone());
         self._working = Some(cx.spawn_in(window, async move |taking, cx| {
+            let executor = cx.background_executor().clone();
             // This device took the code, so it stands scanned.
             let mut heard = Some(DeviceLinkStatus::Scanned);
-            loop {
-                let (claimed, ()) = futures::join!(
-                    client.claim_device_link(&id, &verifier, None, heard),
-                    cx.background_executor().timer(POLL_INTERVAL)
-                );
-                match claimed {
+            paced(&executor, async || {
+                match client.claim_device_link(&id, &verifier, None, heard).await {
                     // The session is stored, and the root shows the app in this screen's place.
-                    Ok(DeviceLinkClaimed::SignedIn) => break,
-                    Ok(DeviceLinkClaimed::Waiting) => heard = Some(DeviceLinkStatus::Waiting),
-                    Ok(DeviceLinkClaimed::Scanned { .. }) => {
-                        heard = Some(DeviceLinkStatus::Scanned)
+                    Ok(DeviceLinkClaimed::SignedIn) => false,
+                    Ok(DeviceLinkClaimed::Waiting) => {
+                        heard = Some(DeviceLinkStatus::Waiting);
+                        true
                     }
-                    Ok(DeviceLinkClaimed::ConfirmAccount(_)) => heard = None,
+                    Ok(DeviceLinkClaimed::Scanned { .. }) => {
+                        heard = Some(DeviceLinkStatus::Scanned);
+                        true
+                    }
+                    Ok(DeviceLinkClaimed::ConfirmAccount(_)) => {
+                        heard = None;
+                        true
+                    }
                     Err(error) => {
                         let _ = taking.update(cx, |taking, cx| {
                             taking.taken = Taken::Failed(failure_text(&error, client.base_url()));
                             cx.notify();
                         });
-                        break;
+                        false
                     }
                 }
-            }
+            })
+            .await;
         }));
     }
 
@@ -1270,5 +1285,76 @@ impl Render for Taking {
                 .into_any_element(),
         };
         div().id("device-link-taken").child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::paced;
+    use aspen_client_core::device_link::POLL_INTERVAL;
+    use gpui_kit::TestAppContext;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    /// A read answered at once is followed by the next only once `POLL_INTERVAL` has passed since
+    /// it began, and a read held longer than that, as a long-poll is, is followed at once.
+    #[gpui_kit::test]
+    fn reads_begin_a_poll_interval_apart_and_a_held_read_is_followed_at_once(
+        cx: &mut TestAppContext,
+    ) {
+        const MILLI: Duration = Duration::from_millis(1);
+        let executor = cx.executor();
+        let began: Rc<RefCell<Vec<Instant>>> = Rc::default();
+        let ended: Rc<RefCell<Vec<Instant>>> = Rc::default();
+        cx.spawn({
+            let (executor, began, ended) = (executor.clone(), began.clone(), ended.clone());
+            async move |_| {
+                paced(&executor, async || {
+                    let run = began.borrow().len();
+                    began.borrow_mut().push(executor.now());
+                    if run == 1 {
+                        executor.timer(3 * POLL_INTERVAL).await;
+                    }
+                    ended.borrow_mut().push(executor.now());
+                    run < 2
+                })
+                .await;
+            }
+        })
+        .detach();
+
+        cx.run_until_parked();
+        let start = began.borrow()[0];
+        assert_eq!(*ended.borrow(), vec![start]);
+        executor.advance_clock(POLL_INTERVAL - MILLI);
+        cx.run_until_parked();
+        assert_eq!(
+            began.borrow().len(),
+            1,
+            "a read answered at once is not followed early"
+        );
+        executor.advance_clock(MILLI);
+        cx.run_until_parked();
+        assert_eq!(began.borrow().len(), 2);
+        assert_eq!(began.borrow()[1] - start, POLL_INTERVAL);
+
+        executor.advance_clock(3 * POLL_INTERVAL);
+        cx.run_until_parked();
+        assert_eq!(ended.borrow()[1] - began.borrow()[1], 3 * POLL_INTERVAL);
+        assert_eq!(began.borrow().len(), 3);
+        assert_eq!(
+            began.borrow()[2],
+            ended.borrow()[1],
+            "a read held past the interval is followed at once"
+        );
+
+        executor.advance_clock(10 * POLL_INTERVAL);
+        cx.run_until_parked();
+        assert_eq!(
+            began.borrow().len(),
+            3,
+            "a read answering false ends the reads"
+        );
     }
 }
