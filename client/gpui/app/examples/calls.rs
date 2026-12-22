@@ -42,6 +42,7 @@ use aspen_gpui::calls::live::{
 };
 use aspen_gpui::calls::source_picker;
 use aspen_gpui::settings::Section;
+use aspen_wire::ChannelId;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
@@ -49,8 +50,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
-    chosen, click_label, click_within, double_click, in_scope, linger, press, save, settle,
-    settle_on, show_section, shows_within, sign_in, sign_in_at, within,
+    chosen, click_label, click_within, double_click, in_scope, linger, lists, open_channel, press,
+    save, settle, settle_on, show_section, shows_within, sign_in, sign_in_at, within,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, CallStatus};
@@ -207,26 +208,30 @@ fn camera_tile_shaped(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name
 /// Where one pane shows at a time, the channel list holding the call bar is not beside the call,
 /// so the bar shows under the call from the moment the channel is pressed, and the call screen
 /// leaves Leave Call to it: `name` joins Lounge in a window of their own too narrow for both.
-fn one_pane(cx: &mut HeadlessAppContext, io: &Io, origin: &str, name: &str, screens: &Path) {
+fn one_pane(
+    cx: &mut HeadlessAppContext,
+    io: &Io,
+    origin: &str,
+    name: &str,
+    channel: ChannelId,
+    screens: &Path,
+) {
     let narrow = sign_in_at(cx, io, origin, name, NARROW);
     settle_on(
         cx,
         narrow,
         "the channel list or the way back to it",
         |window| {
-            window.try_find_by_label("Lounge").is_some()
-                || window.try_find_by_label(&tr::back_to_channels()).is_some()
+            lists(window, channel) || window.try_find_by_label(&tr::back_to_channels()).is_some()
         },
     );
     let at_a_channel = cx
-        .update_window(narrow, |_, window, _| {
-            window.try_find_by_label("Lounge").is_none()
-        })
+        .update_window(narrow, |_, window, _| !lists(window, channel))
         .unwrap();
     if at_a_channel {
         click_label(cx, narrow, &tr::back_to_channels());
     }
-    click_label(cx, narrow, "Lounge");
+    open_channel(cx, narrow, channel);
     settle_on(cx, narrow, "the call bar under the call", |window| {
         in_scope(window, "main", &tr::voice::call_bar_label()).is_some()
     });
@@ -419,7 +424,9 @@ fn main() {
         cx.set_global(CallDevices(listed.clone()));
     });
     let window = sign_in(&mut cx, &io, &origin, &first);
-    shows(&mut cx, window, "Lounge");
+    settle_on(&mut cx, window, "Lounge's row", |window| {
+        lists(window, channel)
+    });
     save(&mut cx, window, &screens, "01-voice-channel");
 
     // The second account joins first, from an engine of its own, speaking a tone.
@@ -444,7 +451,7 @@ fn main() {
     save(&mut cx, window, &screens, "02-someone-speaking");
 
     // Pressing the channel joins its call and shows its screen.
-    click_label(&mut cx, window, "Lounge");
+    open_channel(&mut cx, window, channel);
     shows(&mut cx, window, &tr::voice::connected());
     // Connecting plays the call's joining sound.
     settle(&mut cx, window, |_| app_cues.get() >= HEARD);
@@ -723,14 +730,16 @@ fn main() {
     #[cfg(target_os = "linux")]
     h264::notice_without_library(&mut cx, window, &io, &origin, &first, channel, &screens);
 
-    one_pane(&mut cx, &io, &origin, &first, &screens);
+    one_pane(&mut cx, &io, &origin, &first, channel, &screens);
     println!("calls driver passed");
 }
 
 /// H.264 in a call on Linux, through the OpenH264 the app is given.
 #[cfg(target_os = "linux")]
 mod h264 {
-    use super::{Latest, click_label, gone, settle, shows, sidebar_gone, sidebar_shows};
+    use super::{
+        Latest, click_label, gone, open_channel, settle, shows, sidebar_gone, sidebar_shows,
+    };
     use crate::support::{self, drive::save};
     use aspen_client_api::operations;
     use aspen_client_core::i18n::tr;
@@ -873,7 +882,7 @@ mod h264 {
             library.set(None);
             found
         });
-        click_label(cx, window, "Lounge");
+        open_channel(cx, window, channel);
         shows(cx, window, &tr::voice::connected());
         let (third, sender) = h264_camera(cx, window, io, origin, owner, channel, library.clone());
         shows(cx, window, &tr::voice::unplayable_camera(&third, "H.264"));

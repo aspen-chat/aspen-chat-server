@@ -20,8 +20,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use support::drive::{
-    Kept, Refusing, answer_yes, click_label, hover_newest, linger, open, press, save, settle,
-    shows_box, type_into, type_into_box,
+    Kept, Refusing, answer_yes, click_channel, click_label, hover_newest, linger, open, press,
+    save, settle, shows_box, type_into, type_into_box,
 };
 
 /// Checks the notice `id`, which replaced a screen with focus on it, has the focus: on nothing, a
@@ -245,7 +245,7 @@ fn main() {
     assert_eq!(newest()[0].id, sent.id, "the reply is gone");
     save(&mut cx, window, &directory, "deleted");
 
-    click_label(&mut cx, window, "random");
+    click_channel(&mut cx, window, "random");
     settle(&mut cx, window, |window| shows_box(window, "random"));
     linger(&mut cx, window, Duration::from_secs(1));
     save(&mut cx, window, &directory, "empty-channel");

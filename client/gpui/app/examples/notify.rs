@@ -45,7 +45,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::drive::{
-    click_label, linger, reveal_in_settings, save, settle, settle_on, shows_box, sign_in,
+    click_label, linger, listed_channel, reveal_in_settings, save, settle, settle_on, shows_box,
+    sign_in,
 };
 
 /// A sound measures at least this while it plays; the chime, the quietest, at about 0.05.
@@ -339,7 +340,7 @@ fn main() {
         &mut cx,
         window,
         "general unmarked in do not disturb",
-        |window| !shows(window, &general_unread) && shows(window, "general"),
+        |window| !shows(window, &general_unread) && listed_channel(window, "general").is_some(),
     );
     save(&mut cx, window, &directory, "do-not-disturb");
     activate(&mut cx, elsewhere);

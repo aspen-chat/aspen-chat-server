@@ -52,7 +52,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use support::drive::{click, linger, save, sign_in_at, within};
+use support::drive::{click, linger, save, shows_channel, sign_in_at, within};
 
 const CALENDAR: &str = "com.aspen-chat.calendar";
 const WORD_FILTER: &str = "com.aspen-chat.wordfilter";
@@ -958,7 +958,7 @@ fn conversation(
         .find(|channel| channel.plugin_type.as_deref() == Some(kind.plugin_type.as_str()))
         .unwrap()
         .id;
-    shows(cx, window, "events");
+    shows_channel(cx, window, "events");
     linger(cx, window, Duration::from_secs(2));
     save(cx, window, directory, "calendar-channel");
     println!("made a calendar channel from Add new");

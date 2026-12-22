@@ -41,7 +41,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
     click, click_community_tab, click_label, click_within, linger, no_close_only_buttons, press,
-    save, settle, sign_in,
+    save, settle, shows_channel, sign_in,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, EndedReason};
@@ -227,7 +227,7 @@ fn main() {
         cx.set_global(CallSources(source_picker::fake_sources()));
     });
     let window = sign_in(&mut cx, &io, &origin, app_name);
-    shows(&mut cx, window, "Lounge");
+    shows_channel(&mut cx, window, "Lounge");
 
     // The member joins first, speaking a tone and sending a camera.
     let member_state = Arc::new(Latest::default());
