@@ -271,8 +271,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     glyph's place, as the web's blanks what waits for a face on its way.
   - `Window::debug_a11y_tree_json` says where each node is (`bounds`, in physical pixels), so the
     web build's driver finds a control drawn on the canvas, which controls are `disabled`, so a
-    driver or a test does not take one for a control that works, and what is `modal`. 0.3.0's JSON
-    leaves all three out.
+    driver or a test does not take one for a control that works, and what is `modal`, and lists the
+    frame's stops of Tab that have no node (`unexposed_tab_stops`, each by its element id and, in a
+    debug build, where it was made), which the client's `a11y` driver fails on: Tab comes to one and
+    a screen reader, finding nothing focused, says only the window. 0.3.0's JSON leaves all four
+    out, and only logs a focused element that has no node.
   - How far a box scrolls (`Interactivity::clamp_scroll_position`, the `ScrollHandle`'s
     `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
     its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
@@ -1270,8 +1273,8 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
 ## `gpui-component`
 
 - **Upstream:** [longbridge/gpui-kit](https://github.com/longbridge/gpui-kit), `crates/component`,
-  version 1.0.0 as published on crates.io (commit `9c586e3a`): gpui-kit's components, which
-  `gpui-kit` re-exports as `gpui_kit::component`. Apache-2.0, `LICENSE-APACHE`.
+  version 1.0.0 as published on crates.io (the commit `forks/gpui-kit.commit` names): gpui-kit's
+  components, which `gpui-kit` re-exports as `gpui_kit::component`. Apache-2.0, `LICENSE-APACHE`.
 - **Imported in:** the commit "GPUI client: import gpui-component 1.0.0 to fork": the published
   manifest, build script, sources, tests, locales, README, and licence, without cargo's
   `Cargo.toml.orig` and `.cargo_vcs_info.json` or its `Cargo.lock`.
@@ -1474,25 +1477,14 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
 ### Running its tests
 
 Its unit tests read assets, themes, and fixtures from elsewhere in the gpui-kit repository and do
-not compile here. Run them with the fork's sources and gpui-base's laid over a checkout of gpui-kit
-at `9c586e3a`, whose own `gpui` the forks here replace, with the client's toolchain:
+not compile here. `forks/kit-tests.sh` runs them, the whole set, with this fork's sources and
+gpui-base's laid over a checkout of gpui-kit at the commit `forks/gpui-kit.commit` names, whose own
+`gpui` the forks here replace, with the client's toolchain; CI's forks' tests run it too. It takes a
+checkout from `ASPEN_GPUI_KIT_DIR`, and fetches one where none is there:
 
 ```sh
-forks="$PWD/client/gpui/forks"
-rsync -rlD --checksum --delete "$forks/gpui-base/src/" <gpui-kit>/crates/base/src/
-rsync -rlD --checksum --delete "$forks/gpui-component/src/" <gpui-kit>/crates/component/src/
-cp "$forks/gpui-component/locales/ui.yml" <gpui-kit>/crates/component/locales/
-patches=()
-for fork in gpui gpui_renderer_wgpu gpui_platform_linux cosmic-text harfrust accesskit_atspi_common; do
-  patches+=(--config "patch.crates-io.$fork.path=\"$forks/$fork\"")
-done
-(cd <gpui-kit> && cargo +1.100.0 "${patches[@]}" test -p gpui-component --features test-support \
-  --lib -- --skip a_press_on_the_bar_itself_still_moves_the_window)
+ASPEN_GPUI_KIT_DIR=<gpui-kit> client/gpui/forks/kit-tests.sh
 ```
-
-The whole set runs, since the assertion on unnamed icon-only buttons reaches every test that draws
-one. The test skipped expects the panic of a test window that cannot be moved, which the `gpui`
-fork's can.
 
 ## `gpui_platform_linux`
 
@@ -1515,12 +1507,20 @@ fork's can.
   - On both, a window opened unshown makes no first map (Wayland's first commit) until it is shown,
     and reads as hidden until then.
 
+  A Wayland toplevel also carries the icon `WindowParams::icon` gives it, over xdg-toplevel-icon-v1
+  (staging, `wayland-protocols`' `staging` feature) where the compositor has it, as X11 carries it
+  in `_NET_WM_ICON` (`wayland/window_icon.rs`): the pixels premultiplied into a `wl_shm` buffer at
+  scale 1, kept with the icon for as long as the window lives. An unmapped toplevel forgets its icon
+  with its other attributes, so it is given again in `give_attributes`. A compositor without the
+  protocol finds the icon by the app id, in the launcher entry of that name, as upstream's windows
+  always are. The `gpui` fork's `WindowOptions::icon` and `WindowParams::icon` say so.
+
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, `harfrust`, and `accesskit_atspi_common` forks, so it builds on what the client
   builds, all marked.
 
 - **Upstream's own fix:** none. Drop this fork when a GPUI release can hide a window and show it
-  again on Linux, and call that from `aspen_gpui::background`.
+  again on Linux, called from `aspen_gpui::background`, and gives a Wayland window its icon.
 
 ### Running its tests
 
@@ -1542,10 +1542,12 @@ checking what the service was asked to show and the response the app receives. I
 `dbus-daemon`, as upstream's power profile test does, and shares that test's `TestBus` and the
 display mode tests' `run_scenario_in` (made visible to the crate, each marked).
 
-Hiding and showing need a compositor, which no unit test has: run the desktop app in a nested
-`kwin_wayland --virtual --xwayland`, on Wayland and on X11 (with `WAYLAND_DISPLAY` unset), close its
-window, and show it again from the tray, checking that it comes back drawn, titled, and as large as
-it was.
+Hiding and showing need a compositor, which no unit test has. On Wayland the desktop shell check
+(`client/gpui/desktop/linux/shell/check.py`) hides the window and shows it again in a nested KWin,
+from the tray, a second launch, and a start at sign-in, and reads from the app's Wayland requests
+that the icon is given at 128 px and given again each time the window shows. On X11, run the desktop
+app in a nested `kwin_wayland --virtual --xwayland` with `WAYLAND_DISPLAY` unset, close its window,
+and show it again from the tray, checking that it comes back drawn, titled, and as large as it was.
 
 ## `gpui_platform_web`
 

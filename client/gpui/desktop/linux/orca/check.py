@@ -20,8 +20,9 @@ on the way back. Each kind of message, posted through the API, must be said in t
 a hidden spoiler's never. Settings are gone through again in a language written right to left.
 Whatever libatspi warns of, which is what the app sent that it could not take, is a fault too.
 
-Everything runs in a sandbox of its own (`sandbox.py`): no window opens on the desktop it is started
-from, no key reaches it, no sound is made, and an Orca already running is neither heard nor touched.
+Everything runs in a sandbox of its own (`nested/sandbox.py`), on a desktop of its own there
+(`nested/desktop.py`): no window opens on the desktop it is started from, no key reaches it, no sound
+is made, and an Orca already running is neither heard nor touched.
 
 What it needs is in `NEEDS`. Where something is missing it says what, and exits 0 having checked
 nothing, unless `ASPEN_ORCA_REQUIRED` is set, which makes that a failure.
@@ -43,7 +44,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parent / "nested")]
 import people  # noqa: E402
 import sandbox  # noqa: E402
 
@@ -100,7 +101,8 @@ def main() -> int:
     run.mkdir(parents=True, exist_ok=True)
     world = people.make(given.origin.rstrip("/"))
     (run / "world.json").write_text(json.dumps(dataclasses.asdict(world)))
-    inside = [sys.executable, str(sandbox.DRIVER / "check.py"), INSIDE, str(app), *given.screens]
+    inside = [sys.executable, str(sandbox.LINUX / "orca" / "check.py"), INSIDE, str(app)]
+    inside += given.screens
     # The app finds its helpers beside it, and its fonts in the repository it was built in.
     built_in = next((at for at in app.parents if (at / ".git").exists()), HERE.parents[4])
     command = sandbox.command(run, sorted({HERE.parents[4], built_in, app.parent}), inside)
@@ -162,7 +164,8 @@ class Check:
     # Messages are many, and each kind has a check of its own (`messages`).
     MOST_MESSAGES = 8
     MOST_STOPS = 160
-    # What is dragged by a pointer: the keys that move a row are pressed on the row.
+    # What is dragged by a pointer, no stop of Tab on the screen or in its row: the keys that move
+    # a row are pressed on the row.
     NOT_STOPS = ("button 'Drag ",)
 
     def arrows(self, stop) -> set[str]:
@@ -193,7 +196,12 @@ class Check:
         listed = row.role == "list item" or (
             row.role == "article" and self.session.parent_role() == "list item"
         )
-        controls = self.session.controls_beneath() if listed else {}
+        beneath = self.session.controls_beneath() if listed else {}
+        controls = {
+            path: control
+            for path, control in beneath.items()
+            if not control.startswith(self.NOT_STOPS)
+        }
         if not controls:
             return set()
         came: set[str] = set()

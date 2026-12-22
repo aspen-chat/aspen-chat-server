@@ -2562,13 +2562,32 @@ impl Interactivity {
             window.set_focus_handle(focus_handle, cx);
 
             if window.a11y.is_active() {
+                // Aspen fork: a stop of Tab with no node is told of, for audits to fail on.
+                let describe = |id: Option<&GlobalElementId>| {
+                    let id = id.and_then(|id| id.last()).map(|id| format!("{id:?}"));
+                    let at = self.source_location().map(ToString::to_string);
+                    match (id, at) {
+                        (Some(id), Some(at)) => format!("{id} at {at}"),
+                        (Some(id), None) => id,
+                        (None, Some(at)) => format!("an element with no id at {at}"),
+                        (None, None) => "an element with no id".to_owned(),
+                    }
+                };
                 if let Some(global_id) = global_id {
                     let node_id = global_id.accesskit_node_id();
                     window.a11y.set_focusable(node_id, focus_handle.id);
+                    if focus_handle.tab_stop && !window.a11y.nodes.has_node(node_id) {
+                        window
+                            .a11y
+                            .note_unexposed_stop(|| describe(Some(global_id)));
+                    }
                     if focus_handle.is_focused(window) {
                         window.a11y.set_focus(node_id);
                     }
-                } else if focus_handle.is_focused(window) {
+                } else if focus_handle.tab_stop {
+                    window.a11y.note_unexposed_stop(|| describe(None));
+                }
+                if global_id.is_none() && focus_handle.is_focused(window) {
                     // Focusable, but with no element id it can't have an
                     // accessibility node, so screen readers fall back to the
                     // whole window.
@@ -5175,6 +5194,67 @@ mod tests {
         assert_eq!(strip.role(), accesskit::Role::Group);
         assert!(strip.is_hidden());
         assert!(!holding("Read text").is_hidden());
+    }
+
+    struct StopsView {
+        handles: [FocusHandle; 4],
+    }
+
+    impl Render for StopsView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let [named, bare, anonymous, passed] = &self.handles;
+            div()
+                .size_full()
+                .child(
+                    div()
+                        .id("named")
+                        .role(accesskit::Role::Button)
+                        .aria_label("Named")
+                        .track_focus(&named.clone().tab_stop(true)),
+                )
+                .child(div().id("bare").track_focus(&bare.clone().tab_stop(true)))
+                .child(div().track_focus(&anonymous.clone().tab_stop(true)))
+                .child(div().id("passed").track_focus(&passed.clone().tab_stop(false)))
+        }
+    }
+
+    /// Aspen fork: a stop of Tab that has no node, for want of a role or of an element id, is
+    /// listed in the tree's debug dump, where an audit fails on it; one with a node is not, and
+    /// neither is what takes focus but is no stop.
+    #[gpui::test]
+    fn test_aspen_a11y_dump_lists_stops_without_a_node(cx: &mut TestAppContext) {
+        let window = AnyWindowHandle::from(cx.add_window(|_, cx| StopsView {
+            handles: std::array::from_fn(|_| cx.focus_handle()),
+        }));
+        let callbacks = Rc::new(RefCell::new(None));
+        cx.update_window(window, |_, window, _| {
+            let callbacks = callbacks.clone();
+            assert!(window.attach_a11y_adapter(move |given| {
+                *callbacks.borrow_mut() = Some(given);
+                Box::new(|_| {})
+            }));
+        })
+        .unwrap();
+        assert!((callbacks.borrow().as_ref().unwrap().activation)().is_some());
+        cx.run_until_parked();
+        let dump = cx
+            .update_window(window, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                window.debug_a11y_tree_json()
+            })
+            .unwrap()
+            .expect("a dump of the frame's tree");
+        let dump: serde_json::Value = serde_json::from_str(&dump).unwrap();
+        let unexposed: Vec<&str> = dump["unexposed_tab_stops"]
+            .as_array()
+            .expect("the stops with no node")
+            .iter()
+            .map(|stop| stop.as_str().unwrap())
+            .collect();
+        assert_eq!(unexposed.len(), 2, "{unexposed:?}");
+        assert!(unexposed[0].starts_with("Name(\"bare\")"), "{unexposed:?}");
+        assert!(unexposed[1].starts_with("an element with no id"), "{unexposed:?}");
     }
 
     struct FarClickView {

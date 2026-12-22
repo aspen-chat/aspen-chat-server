@@ -320,7 +320,7 @@ impl Home {
         let stop = self
             .list
             .rows
-            .stop(&keys, current.as_deref(), window)
+            .stop(&keys, current.as_deref(), window, cx)
             .map(str::to_owned);
         let count = listed.len();
         let rows: Vec<AnyElement> = listed

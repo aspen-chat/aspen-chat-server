@@ -12,7 +12,8 @@
 //! `ASPEN_WEBRTC_REQUIRED` is set), the activity feed, saved messages, the question a dialog asks
 //! before losing what was typed, several accounts (Settings listing them, adding one, and the
 //! switcher's menu), and a community's channels and a DM, each alone in a window too narrow for two
-//! panes), audits each by the rules in `support/atspi_audit.py`, and saves its tree and a picture
+//! panes), audits each by the rules in `support/atspi_audit.py`, and by the window's own list of
+//! the stops of Tab it has no node for (`unexposed_stops`), and saves its tree and a picture
 //! of it. It holds the tree through libatspi's cache too, as Orca does, and checks that what leaves
 //! and comes back (the member list, a dialog, a channel) is live there, and that a message focus is
 //! on is named by its words, but for a hidden spoiler's. In a channel and in a DM it goes through the
@@ -198,6 +199,32 @@ fn keys_reach_all(
                 stop.role, stop.name
             ));
         }
+    }
+}
+
+/// A stop of Tab the tree has no node for, which no reading of the tree shows: Tab comes to it
+/// and a screen reader, finding nothing focused, says only the window. The window lists them in
+/// its tree's dump (the gpui fork's `A11y::note_unexposed_stop`).
+#[cfg(target_os = "linux")]
+fn unexposed_stops(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    auditor: &mut atspi::Auditor,
+    screen: &str,
+) {
+    let dump = cx
+        .update_window(window, |_, window, _| window.debug_a11y_tree_json())
+        .unwrap()
+        .expect("the window's tree, its accessibility being on");
+    let dump: Value = serde_json::from_str(&dump).unwrap();
+    let stops = dump["unexposed_tab_stops"]
+        .as_array()
+        .expect("the dump lists the stops with no node");
+    for stop in stops {
+        auditor.violations.push(format!(
+            "{screen}: tab-stop: {}: Tab comes to it and it has no node, for want of a role",
+            stop.as_str().unwrap()
+        ));
     }
 }
 
@@ -582,6 +609,7 @@ fn main() {
         |cx: &mut HeadlessAppContext, auditor: &mut atspi::Auditor, screen: &str, expect: Value| {
             settle(cx, window, |_| true);
             save(cx, window, &directory, screen);
+            unexposed_stops(cx, window, auditor, screen);
             auditor.audit(&directory, screen, expect)
         };
 

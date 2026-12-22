@@ -951,7 +951,9 @@ mod tests {
     #[gpui::test]
     fn pointer_open_and_outside_dismiss_use_the_base_popup_host(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
-            gpui_base::GlobalState::init(cx);
+            // Aspen fork: all of gpui-base's globals, as `crate::init` sets them up for an app;
+            // its popover keeps a focus trap.
+            gpui_base::init(cx);
             cx.set_global(Theme::default());
             init(cx);
         });
@@ -993,7 +995,9 @@ mod tests {
     #[gpui::test]
     fn default_open_is_forwarded_to_the_base_popover(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
-            gpui_base::GlobalState::init(cx);
+            // Aspen fork: all of gpui-base's globals, as `crate::init` sets them up for an app;
+            // its popover keeps a focus trap.
+            gpui_base::init(cx);
             cx.set_global(Theme::default());
             init(cx);
         });
@@ -1039,7 +1043,9 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         cx.update(|cx| {
-            gpui_base::GlobalState::init(cx);
+            // Aspen fork: all of gpui-base's globals, as `crate::init` sets them up for an app;
+            // its popover keeps a focus trap.
+            gpui_base::init(cx);
             cx.set_global(Theme::default());
             init(cx);
         });

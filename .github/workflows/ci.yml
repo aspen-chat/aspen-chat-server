@@ -600,12 +600,19 @@ jobs:
           cargo clippy --locked --target wasm32-unknown-unknown --workspace --exclude aspen-desktop
           --exclude aspen-browser --features aspen-web/automation -- -D warnings
       - run: cargo test --locked --workspace
+      # gpui-component's tests run over a checkout of the gpui-kit its fork was imported from
+      # (`forks/kit-tests.sh`), kept between runs by the commit it is fetched at.
+      - uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/../gpui-kit
+          key: gpui-kit-${{ hashFiles('client/gpui/forks/gpui-kit.commit') }}
       # Each fork is a workspace of its own, its tests run from its directory against the client's
       # lockfile, to which cargo adds the fork's dev-dependencies (`forks/README.md`). They build
       # into the client's target directory, which already holds most of what they need.
       - name: The forks' tests
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/client/gpui/target
+          ASPEN_GPUI_KIT_DIR: ${{ github.workspace }}/../gpui-kit
         run: |
           cp Cargo.lock forks/gpui_renderer_wgpu/
           (cd forks/gpui_renderer_wgpu && cargo test --test variable_weight --test colr --test app_faces)
@@ -619,6 +626,7 @@ jobs:
           (cd forks/gpui-base && cargo test --features test-support --lib -- input:: popover:: motion:: \
             reduce_motion:: slider:: arrival:: tooltip:: a11y_disabled:: shield:: tabs:: \
             reveal_tab_focus:: text_selection::)
+          forks/kit-tests.sh
           cp Cargo.lock forks/markdown/
           (cd forks/markdown && cargo test)
           cp Cargo.lock forks/gpui_platform_android/

@@ -58,6 +58,8 @@ pub(crate) struct A11yDebug {
     last_tree_update: Option<TreeUpdate>,
     last_gpui_focus: Option<NodeId>,
     last_active_descendant: Option<NodeId>,
+    /// Aspen fork: the frame's stops of Tab with no node (`A11y::note_unexposed_stop`).
+    last_unexposed_stops: Vec<String>,
     /// Monotonic counter incremented on each captured frame, so a re-dump makes
     /// it obvious whether the tree actually refreshed.
     frame_number: u64,
@@ -74,11 +76,13 @@ impl A11yDebug {
         gpui_focus: Option<NodeId>,
         active_descendant: Option<NodeId>,
         window_title: Option<&SharedString>,
+        unexposed_stops: &[String],
         frame: FrameDebugInfo,
     ) {
         self.last_tree_update = Some(update.clone());
         self.last_gpui_focus = gpui_focus;
         self.last_active_descendant = active_descendant;
+        self.last_unexposed_stops = unexposed_stops.to_vec();
         self.frame_number += 1;
         self.last_frame = Some(CapturedFrame {
             rendered_at: jiff::Zoned::now()
@@ -159,6 +163,7 @@ impl A11yDebug {
             "gpui_focus": self.last_gpui_focus.and_then(|id| ephemeral.get(&id).cloned()),
             "active_descendant_focus": self.last_active_descendant.and_then(|id| ephemeral.get(&id).cloned()),
             "frame": frame,
+            "unexposed_tab_stops": self.last_unexposed_stops,
             "nodes": nodes,
         });
         Some(serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string()))

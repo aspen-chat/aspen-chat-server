@@ -2817,10 +2817,10 @@ once it is and as it arrives after. A headless window is not active until a driv
   gets the strip whatever the choice, as Chromium draws a frame of its own for the Electron app
   there. The strip is hidden from assistive technology, window buttons and all (see Accessibility).
   The kit's overlays start below it (the `gpui-component` fork's `set_title_bar_height`), so a
-  dialog leaves it undimmed, and a menu drawn over it takes a press there, which moves no window;
-  `--example shell` checks both, and each choice with the desktop drawing its decorations or none.
-  It is 32 pixels tall at the normal zoom and never under 28 on screen. Settings' Appearance offers
-  the choice on Linux.
+  dialog leaves it undimmed, and a menu or a popover drawn over it takes a press there, which moves
+  no window; `--example shell` checks them, and each choice with the desktop drawing its decorations
+  or none. It is 32 pixels tall at the normal zoom and never under 28 on screen. Settings'
+  Appearance offers the choice on Linux.
 - **The zoom** (`app::zoom`, as [Preferences](preferences.md) describes the Electron app's): the
   whole window drawn larger or smaller as a browser zooms a page, through the `gpui` fork's
   `Window::set_zoom`, which draws at the display's scale times the zoom so the layout reflows and
@@ -2866,24 +2866,25 @@ once it is and as it arrives after. A headless window is not active until a driv
   app's id, `aspen-gpui` (`APP_ID` in `desktop/src/main.rs`), or in the Flatpak `$FLATPAK_ID`, as
   its Wayland app id and X11 class, which names its desktop entries and the tray item too: the
   desktop matches the window to its entry by it, and on Wayland the window asks for the XDG
-  activation token that lets the tray and a second launch raise it only under one. On X11 it also
-  carries the 128 px PNG of `packages/desktop/build/icons/` as its icon (`window_icon`); on Wayland
-  its icon is its desktop entry's. Opening at sign-in is the XDG autostart entry
-  `aspen-gpui.desktop` (`desktop/src/autostart.rs`, the same text as the Electron app's with its own
-  icon, `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the Electron
-  app's, and starting the app with `--background`, which opens its window hidden. Settings shows
-  both choices, the second read back from the entry and offered only in a release build outside
-  Flatpak. On macOS the Dock keeps the app instead (`background::Keeper::Dock`): closing the window
-  always hides it, as a Mac app's window closes without quitting, with nothing told and no choice
-  offered, and the Dock's icon shows it again (GPUI's `on_reopen`, which AppKit asks for once no
-  window is visible). Opening at sign-in there is the app's login item (`desktop/src/login_item.rs`,
-  `SMAppService.mainAppService`, macOS 13 and later), which System Settings' Login Items lists by
-  the bundle's name, offered in any app bundle and read back from the system, so one the reader
-  turned off there reads as off; turning it on where the reader had turned it off there opens Login
-  Items, where only they can allow it. A launch at sign-in is told apart, while the app finishes
-  launching, by the Apple event that opened it (`keyAELaunchedAsLogInItem`, as the Electron app's
-  `wasOpenedAtLogin`), and opens the window hidden in the Dock. Windows has neither hiding nor a
-  tray yet, so its window closes.
+  activation token that lets the tray and a second launch raise it only under one. It also carries
+  the 128 px PNG of `packages/desktop/build/icons/` as its icon (`window_icon`): X11's
+  `_NET_WM_ICON`, and on Wayland xdg-toplevel-icon-v1 where the compositor has it (KWin does; the
+  `gpui_platform_linux` fork), elsewhere its desktop entry's. Opening at sign-in is the XDG
+  autostart entry `aspen-gpui.desktop` (`desktop/src/autostart.rs`, the same text as the Electron
+  app's with its own icon, `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside
+  the Electron app's, and starting the app with `--background`, which opens its window hidden.
+  Settings shows both choices, the second read back from the entry and offered only in a release
+  build outside Flatpak. On macOS the Dock keeps the app instead (`background::Keeper::Dock`):
+  closing the window always hides it, as a Mac app's window closes without quitting, with nothing
+  told and no choice offered, and the Dock's icon shows it again (GPUI's `on_reopen`, which AppKit
+  asks for once no window is visible). Opening at sign-in there is the app's login item
+  (`desktop/src/login_item.rs`, `SMAppService.mainAppService`, macOS 13 and later), which System
+  Settings' Login Items lists by the bundle's name, offered in any app bundle and read back from the
+  system, so one the reader turned off there reads as off; turning it on where the reader had turned
+  it off there opens Login Items, where only they can allow it. A launch at sign-in is told apart,
+  while the app finishes launching, by the Apple event that opened it (`keyAELaunchedAsLogInItem`,
+  as the Electron app's `wasOpenedAtLogin`), and opens the window hidden in the Dock. Windows has
+  neither hiding nor a tray yet, so its window closes.
 - **The log file** (`desktop/src/file_log.rs`, as [the desktop log](desktop-log.md) describes the
   Electron app's): `aspen.log` in the profile's `logs/` directory (`~/Library/Logs/Aspen GPUI` on
   macOS), rolled to `aspen.old.log` at 256 KiB, each entry stamped in UTC to the millisecond, cut at
@@ -2899,6 +2900,26 @@ that kept one, Settings' slider, the keys, and Ctrl with the wheel. `app/example
 drives running in the background through a shell of its own: closing, the first hide's notice, the
 tray's menu in English and in a right-to-left language, its Mute through a call and a moderator's
 mute, opening at sign-in, and the sending guard while an upload is held back by a slow proxy.
+
+`desktop/linux/shell/check.py` runs the release app itself, with the desktop shell's own services
+(`desktop/src/`), on a Linux desktop of its own, in the sandbox the Orca check runs in
+(`desktop/linux/nested/`). The check is that desktop's panel, a StatusNotifierWatcher the tray item
+registers with, its notification server, which keeps what it is asked to show, and its speakers: a
+PipeWire, with WirePlumber and its PulseAudio server, whose two speakers are null sinks whose
+monitors it records. Its sockets are in the sandbox's own `/run`, so nothing outside reaches it, nor
+it anything outside. KWin's scripts say which of the app's windows are mapped, and close one as its
+title bar's button does. It signs in by keys, then starts the panel, as one that starts after the
+app at sign-in, and fails where a behaviour is missing: the icon registered in each size with its
+tooltip and its menu in the app's words; closing hiding the window with the app running on, told
+once; the icon, Show, and Hide; a second launch with an `aspen://app/…` link ending, the window
+shown and the channel open; the chime of a DM recorded on the speaker chosen for notifications and
+nothing on the default; signing in, and the deployment lost and found again at once through a relay
+the check cuts, playing nothing, and lost past the grace playing disconnected and then reconnected
+on that speaker; Settings writing, removing, and reading back the autostart entry, and the app
+started by that entry's `Exec` hidden; the window's icon given to KWin, and given again when the
+window shows, as its Wayland requests say; Quit Aspen ending the app and taking its icon away, and
+SIGTERM ending it as a quit does. It takes about a minute. Where something it needs is missing it
+says what and checks nothing, which `ASPEN_SHELL_REQUIRED` makes a failure.
 
 ### A screen that fails to draw
 
@@ -3608,28 +3629,30 @@ named, every one that works pressable and reached from the keyboard, none that i
 pressable, images named, headings and labels not empty, dialogs named, list items in lists, every
 landmark saying its kind, one main landmark, a heading of level 1 titling the page (but on the age
 gate, which as the TypeScript client's has none), named regions named by their headings, no content
-outside landmarks, no duplicate ids, menus named, and exactly one polite live region. A screen may
-expect more: a named node of a role, a landmark's kind, or a heading's level, as a DM or a channel
-alone on one pane is titled by a heading of level 1 (`layout::pane_heading_level`) and of level 2
-beside the sidebar, whose title is the page's. It audits each of Settings' sections, and holds that
-their list says of each its name, whether it is chosen, and its place, that the panel is named by
-its tab, and the levels of the headings within. It presses Settings' announce switch through AT-SPI,
-as a screen reader would, and checks that a message posted by someone else is heard and the reader's
-own is not, and that nothing is heard while the setting is off. It checks the conversation's tree,
-and that of community settings' Emoji tab, is the same in every palette, scheme, and contrast, whose
-colours `theme.rs`'s tests hold to WCAG's contrast. In a channel and among the DMs it goes through
-the whole window with Tab, and through each list of links or tabs with Up and Down, and fails on any
-control that takes focus and a press and that none of them came to, but for the handles rows are
-dragged by, whose keys are the row's. With the title bar Linux's window draws where the app
-decorates it, it audits the conversation again and checks nothing of the strip, its window buttons
-included, is in the tree: the strip is hidden from assistive technology (`title_bar::strip`, through
-the `gpui` fork's `aria_hidden`), as the web client's is, since the window's title says what it
-shows. A violation the kit causes and this client does not fork is listed in its `KNOWN`, with the
-reason, and the run fails when one is no longer found.
+outside landmarks, no duplicate ids, menus named, exactly one polite live region, and no stop of Tab
+the tree has no node for (one with no role, which a screen reader comes to and says only the window
+of), which the window's dump lists (the `gpui` fork). A screen may expect more: a named node of a
+role, a landmark's kind, or a heading's level, as a DM or a channel alone on one pane is titled by a
+heading of level 1 (`layout::pane_heading_level`) and of level 2 beside the sidebar, whose title is
+the page's. It audits each of Settings' sections, and holds that their list says of each its name,
+whether it is chosen, and its place, that the panel is named by its tab, and the levels of the
+headings within. It presses Settings' announce switch through AT-SPI, as a screen reader would, and
+checks that a message posted by someone else is heard and the reader's own is not, and that nothing
+is heard while the setting is off. It checks the conversation's tree, and that of community
+settings' Emoji tab, is the same in every palette, scheme, and contrast, whose colours `theme.rs`'s
+tests hold to WCAG's contrast. In a channel and among the DMs it goes through the whole window with
+Tab, and through each list of links or tabs with Up and Down, and fails on any control that takes
+focus and a press and that none of them came to, but for the handles rows are dragged by, whose keys
+are the row's. With the title bar Linux's window draws where the app decorates it, it audits the
+conversation again and checks nothing of the strip, its window buttons included, is in the tree: the
+strip is hidden from assistive technology (`title_bar::strip`, through the `gpui` fork's
+`aria_hidden`), as the web client's is, since the window's title says what it shows. A violation the
+kit causes and this client does not fork is listed in its `KNOWN`, with the reason, and the run
+fails when one is no longer found.
 
 `desktop/linux/orca/check.py` listens instead of reading: it runs the release app and Orca in a
-sandbox of their own (`sandbox.py`: a nested KWin with nothing on screen, a session bus and an
-AT-SPI bus, and no sound or input device), presses keys through KWin's emulated input as a person
+sandbox of their own (`nested/sandbox.py`: a nested KWin with nothing on screen, a session bus and
+an AT-SPI bus, and no sound or input device), presses keys through KWin's emulated input as a person
 would, and keeps what Orca presents, which it hands over D-Bus (`reader.py`). It needs no list of
 cases: on each screen it goes round with Tab and Shift+Tab, and through each list, menu, tab list,
 and radio group with the arrows, into each row of a list whose controls are stops only while focus

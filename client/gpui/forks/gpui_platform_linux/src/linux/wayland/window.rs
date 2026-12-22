@@ -33,7 +33,7 @@ use wayland_protocols::{
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
-use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
+use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind, window_icon::WindowIcon};
 use crate::linux::{Globals, Output, PendingActivation, WaylandClientStatePtr, get_window};
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
@@ -314,6 +314,15 @@ impl WaylandSurfaceState {
                 decoration_manager.get_toplevel_decoration(&toplevel, &globals.qh, surface.id())
             });
 
+        // Aspen fork: the icon, given again whenever the window maps.
+        let icon = params.icon.as_deref().and_then(|image| {
+            let (width, height) = image.dimensions();
+            WindowIcon::new(width, height, image.as_raw(), globals)
+        });
+        if let Some(icon) = &icon {
+            icon.give(&toplevel);
+        }
+
         Ok(WaylandSurfaceState::Xdg(WaylandXdgSurfaceState {
             xdg_surface,
             toplevel,
@@ -321,6 +330,7 @@ impl WaylandSurfaceState {
             dialog,
             parent: xdg_parent,
             min_size,
+            icon,
         }))
     }
 }
@@ -334,6 +344,8 @@ pub struct WaylandXdgSurfaceState {
     parent: Option<xdg_toplevel::XdgToplevel>,
     /// Aspen fork: the minimum size the toplevel was given, in logical pixels.
     min_size: Option<(i32, i32)>,
+    /// Aspen fork: the toplevel's icon, where it was given one and the compositor takes it.
+    icon: Option<WindowIcon>,
 }
 
 impl WaylandXdgSurfaceState {
@@ -348,6 +360,9 @@ impl WaylandXdgSurfaceState {
         }
         if let Some(app_id) = &state.app_id {
             toplevel.set_app_id(app_id.clone());
+        }
+        if let Some(icon) = &self.icon {
+            icon.give(toplevel);
         }
         if self.parent.is_some() {
             toplevel.set_parent(self.parent.as_ref());
@@ -581,11 +596,14 @@ impl WaylandSurfaceState {
                 dialog,
                 parent: _,
                 min_size: _,
+                icon,
             }) => {
                 // drop the dialog before toplevel so compositor can explicitly unapply it's effects
                 if let Some(dialog) = dialog {
                     dialog.destroy();
                 }
+                // Aspen fork: the icon and its buffer go with the window.
+                drop(icon.take());
 
                 // The role object (toplevel) must always be destroyed before the xdg_surface.
                 // See https://wayland.app/protocols/xdg-shell#xdg_surface:request:destroy

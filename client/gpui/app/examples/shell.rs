@@ -228,8 +228,9 @@ fn decorated_by_app(cx: &mut HeadlessAppContext, window: AnyWindowHandle, drawn:
 /// gone where the reader keeps the desktop's title bar and the desktop draws it; where the
 /// desktop draws none (GNOME, or a compositor that leaves decorating to the app), the strip is
 /// drawn whatever the choice, as Chromium draws a frame of its own for the Electron app there.
-/// A dialog's backdrop starts below the strip, and a menu drawn over the strip takes a press on it,
-/// which moves no window.
+/// A dialog's backdrop starts below the strip, and a menu or a popover drawn over the strip takes a
+/// press on it, which moves no window. A tooltip never does: none is hoverable, so the pointer
+/// leaving its trigger for it takes it away.
 fn title_strip(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
     // A headless window starts as one the desktop decorates.
     assert_eq!(
@@ -386,6 +387,63 @@ fn title_strip(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: 
     );
     cx.simulate_window_resize(window, support::drive::WINDOW);
     shows(cx, window, &names(UserOnlineStatus::Online));
+
+    // A popover reaching over the strip takes a press there too: Edit profile's emoji picker,
+    // open in a window too short for it, lies over the strip, with the dialog below the strip.
+    // A press on the picker's ground stays in it, and one on its skin tone offers the tones.
+    click_label(cx, window, &tr::profile::edit());
+    shows(cx, window, &tr::profile::pick_status_emoji());
+    // The strip beside a dialog still moves the window.
+    let moves = cx.window_moves_started(window);
+    press_with_drift(cx, window, bare);
+    assert_eq!(
+        cx.window_moves_started(window),
+        moves + 1,
+        "a press on the strip beside a dialog did not move the window"
+    );
+    click_label(cx, window, &tr::profile::pick_status_emoji());
+    shows(cx, window, &tr::emoji_search());
+    cx.simulate_window_resize(window, size(px(1100.), px(420.)));
+    let picker_over_strip = |window: &mut Window| {
+        let strip = window.try_find(aspen_gpui::title_bar::STRIP_ID)?.bounds();
+        let picker = window.try_find("emoji-popover")?.bounds();
+        let search = window.try_find_by_label(&tr::emoji_search())?.bounds();
+        let tone = window.try_find(("skin-tone", 0usize))?.bounds();
+        let shared = strip.intersect(&tone);
+        // The picker's own ground right of the tone, away from the window's edges, which resize
+        // it, and from the search field and the tone, which take a press themselves.
+        let ground = point((tone.right() + picker.right()) / 2., shared.center().y);
+        (shared.size.height > px(4.) && picker.contains(&ground) && !search.contains(&ground))
+            .then_some((ground, shared.center()))
+    };
+    settle(cx, window, |window| picker_over_strip(window).is_some());
+    save(cx, window, directory, "title-strip-popover-over");
+    let (ground, tone) = cx
+        .update_window(window, |_, window, _| picker_over_strip(window))
+        .unwrap()
+        .expect("the emoji picker's skin tone over the strip");
+    let moves = cx.window_moves_started(window);
+    press_with_drift(cx, window, ground);
+    press_with_drift(cx, window, tone);
+    assert_eq!(
+        cx.window_moves_started(window),
+        moves,
+        "a press on the popover over the strip moved the window"
+    );
+    settle(cx, window, |window| {
+        window.find_all(("skin-tone", 5usize)).len() == 1
+    });
+    support::drive::press(cx, window, "escape");
+    settle(cx, window, |window| {
+        window.try_find("emoji-popover").is_none()
+    });
+    cx.simulate_window_resize(window, support::drive::WINDOW);
+    support::drive::press(cx, window, "escape");
+    settle(cx, window, |window| {
+        window
+            .try_find_by_label(&tr::profile::pick_status_emoji())
+            .is_none()
+    });
     decorated_by_app(cx, window, false);
 }
 

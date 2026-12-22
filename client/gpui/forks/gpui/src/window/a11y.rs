@@ -152,6 +152,10 @@ pub(crate) struct A11y {
     /// Aspen fork: the nodes claiming to be the active descendant while a focus is focused
     /// (`aria_active_descendant_of`), weighed at the frame's end, once its focus is known.
     descendant_claims: Vec<(NodeId, FocusId)>,
+    /// Aspen fork: the stops of Tab drawn this frame that have no node, each as
+    /// [`A11y::note_unexposed_stop`] was told of it. Tab comes to them and a screen reader,
+    /// finding nothing focused, says the window instead.
+    unexposed_stops: Vec<String>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The window's title, used to label the root node so assistive
@@ -181,6 +185,7 @@ impl A11y {
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
             descendant_claims: Vec::new(),
+            unexposed_stops: Vec::new(),
             node_bounds: FxHashMap::default(),
             action_listeners: FxHashMap::default(),
             window_title,
@@ -229,6 +234,13 @@ impl A11y {
 
     pub(crate) fn set_focusable(&mut self, node_id: NodeId, focus_id: FocusId) {
         self.focus_ids.insert(node_id, focus_id);
+    }
+
+    /// Aspen fork: tells of a stop of Tab drawn with no node, by what `describe` says of the
+    /// element: one with no role, or no element id, which the tree leaves out. The frame's list
+    /// of them is in [`crate::Window::debug_a11y_tree_json`], for audits to fail on.
+    pub(crate) fn note_unexposed_stop(&mut self, describe: impl FnOnce() -> String) {
+        self.unexposed_stops.push(describe());
     }
 
     /// Report `node_id` as the currently-focused node, if it is present in the
@@ -307,6 +319,7 @@ impl A11y {
             focus: self.nodes.focus,
             active_descendant: self.nodes.active_descendant,
             descendant_claims: self.descendant_claims.len(),
+            unexposed_stops: self.unexposed_stops.len(),
         }
     }
 
@@ -320,6 +333,7 @@ impl A11y {
             focus,
             active_descendant,
             descendant_claims,
+            unexposed_stops,
         } = checkpoint;
         let nodes = &mut self.nodes;
         let undone: Vec<NodeId> = nodes
@@ -343,12 +357,14 @@ impl A11y {
         nodes.focus = focus;
         nodes.active_descendant = active_descendant;
         self.descendant_claims.truncate(descendant_claims);
+        self.unexposed_stops.truncate(unexposed_stops);
     }
 
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
         self.focus_ids.clear();
         self.descendant_claims.clear();
+        self.unexposed_stops.clear();
         self.node_bounds.clear();
         self.action_listeners.clear();
         self.nodes.begin_frame(self.window_title.as_ref());
@@ -363,6 +379,7 @@ impl A11y {
             self.nodes.focus,
             self.nodes.active_descendant,
             self.window_title.as_ref(),
+            &self.unexposed_stops,
             frame,
         );
         #[cfg(debug_assertions)]
@@ -386,6 +403,7 @@ pub(crate) struct A11yCheckpoint {
     focus: Option<NodeId>,
     active_descendant: Option<NodeId>,
     descendant_claims: usize,
+    unexposed_stops: usize,
 }
 
 /// Builder API for synthetic children. See the docs for

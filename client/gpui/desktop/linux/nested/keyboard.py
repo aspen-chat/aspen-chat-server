@@ -63,7 +63,8 @@ KEY_SECONDS = 0.012
 
 
 class Keyboard:
-    def __init__(self, bus: dbus.Bus):
+    def __init__(self, bus: dbus.Bus, client: str):
+        """A keyboard for the client KWin knows as `client`."""
         self.ei = ctypes.CDLL("libei.so.1")
         for name, (result, arguments) in FUNCTIONS.items():
             function = getattr(self.ei, name)
@@ -75,7 +76,7 @@ class Keyboard:
         # 1 asks for a keyboard and nothing else. KWin takes the keyboard away with the cookie.
         descriptor, self.cookie = server.connectToEIS(dbus.Int32(1))
         self.context = self.ei.ei_new_sender(None)
-        self.ei.ei_configure_name(self.context, b"aspen-orca-check")
+        self.ei.ei_configure_name(self.context, client.encode())
         if self.ei.ei_setup_backend_fd(self.context, descriptor.take()) != 0:
             raise RuntimeError("KWin's emulated input server refused the connection")
         self.device = None

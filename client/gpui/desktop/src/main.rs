@@ -317,9 +317,10 @@ fn fonts_found() -> Result<serde_json::Value, String> {
     }))
 }
 
-/// The icon X11 reads from the window (`_NET_WM_ICON`): the canopy mark's 128 px export, which
-/// the window switcher and task bar scale down. Wayland finds a window's icon through its app id
-/// and the launcher entry of that name instead.
+/// The window's icon: the canopy mark's 128 px export, which the window switcher and task bar
+/// scale down. X11 reads it from the window (`_NET_WM_ICON`), and Wayland from xdg-toplevel-icon-v1
+/// where the compositor has it (the `gpui_platform_linux` fork); a compositor without it finds the
+/// icon through the app id and the launcher entry of that name.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
     const PNG: &[u8] = include_bytes!("../../../packages/desktop/build/icons/128x128.png");

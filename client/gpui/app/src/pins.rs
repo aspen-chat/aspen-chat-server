@@ -11,6 +11,7 @@ use crate::layout::IconButton as _;
 use crate::listed::{self, Bodies, Listed, OnDemand, RowAction, RowStops, Run};
 use crate::message_actions;
 use crate::navigate::Navigate;
+use crate::spoken::said;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::place::channel_place;
@@ -151,15 +152,12 @@ impl Render for Pins {
             }
             Some(pinned) if pinned.is_empty() => {
                 stops.update(cx, |stops, cx| stops.drew(Vec::new(), window, cx));
-                div()
-                    .id("pins-none")
-                    .test_support()
+                said("pins-none", tr::pins::none())
                     .track_focus(stops.read(cx).nothing())
-                    .aria_label(tr::pins::none())
                     .px_1()
                     .text_sm()
                     .text_color(tokens.ink_muted)
-                    .child(tr::pins::none())
+                    .test_support()
                     .into_any_element()
             }
             Some(pinned) => {

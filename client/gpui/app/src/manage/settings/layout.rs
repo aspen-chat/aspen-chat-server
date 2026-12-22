@@ -375,7 +375,10 @@ impl Render for Layout {
         let key_names: Vec<String> = keys.iter().map(|(key, _)| key.clone()).collect();
         self.rows.retain(&key_names);
         self.glides.order(key_names.iter().cloned());
-        let stop = self.rows.stop(&key_names, None, window).map(str::to_owned);
+        let stop = self
+            .rows
+            .stop(&key_names, None, window, cx)
+            .map(str::to_owned);
         let manage_categories = self
             .sync
             .store()

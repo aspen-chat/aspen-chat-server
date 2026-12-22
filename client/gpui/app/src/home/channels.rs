@@ -591,7 +591,7 @@ impl Home {
         let stop = self
             .list
             .rows
-            .stop(&keys, current.as_deref(), window)
+            .stop(&keys, current.as_deref(), window, cx)
             .map(str::to_owned);
         let label = match &group.heading {
             Some(heading) => tr::category_channels_label(&heading.name),
