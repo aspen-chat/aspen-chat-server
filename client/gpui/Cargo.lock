@@ -861,6 +861,7 @@ dependencies = [
 name = "aspen_gpui"
 version = "0.1.0"
 dependencies = [
+ "accesskit_macos 0.26.3",
  "accesskit_unix 0.22.1",
  "anyhow",
  "ashpd 0.13.13",

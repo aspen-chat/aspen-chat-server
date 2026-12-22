@@ -213,6 +213,11 @@ ttf-parser = "0.25"
 # whose Core Text drawing the seam check holds to the shaping (`tests/text/seam.rs`).
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_platform_apple = { version = "0.3.0", features = ["font-kit"] }
+# The adapter GPUI's macOS windows hand their accessibility tree to, which the `ax` example hands
+# its headless window's to, reading back the NSAccessibility objects it makes (MIT OR Apache-2.0),
+# the version GPUI's own macOS platform takes; and the arrays and numbers those objects answer.
+accesskit_macos = "=0.26.3"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSValue"] }
 
 # The adapter GPUI's Linux windows hand their accessibility tree to, which the `a11y` example
 # hands its headless window's to, to read it back through AT-SPI (MIT OR Apache-2.0). The
