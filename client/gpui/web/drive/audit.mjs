@@ -87,13 +87,18 @@ function hidden(nodes) {
 }
 
 /** The controls the app says are disabled that offer something to do, those it says work that offer
- *  nothing, and those a pointer can press that the keyboard cannot reach, each as a sentence. What
- *  is hidden from assistive technology is left out: the app hides only what stands beside another
- *  way to the same thing (an author's picture beside their name), which the keyboard reaches. */
+ *  nothing, those a pointer can press that the keyboard cannot reach, and anything hidden from
+ *  assistive technology that takes focus, each as a sentence. A hidden node is judged by the last
+ *  alone (axe's aria-hidden-focus, in the tree): it may be pressed by the pointer and nothing else.
+ *  Whether a hidden control has another way to the same thing, which the keyboard reaches, is the
+ *  hiding code's to answer, and its call site says which way that is. */
 export async function contradictions(app) {
   const { nodes } = await app.tree();
   const unsaid = hidden(nodes);
-  return nodes
+  const focused = nodes
+    .filter(({ key, aria }) => unsaid.has(key) && (aria.on_action ?? []).includes("Focus"))
+    .map(({ role, name }) => `hidden: ${role} ${JSON.stringify(name ?? "")} takes focus`);
+  const judged = nodes
     .filter(({ role, key }) => OPERATED.has(role) && !unsaid.has(key))
     .flatMap(({ role, name, aria }) => {
       const actions = aria.on_action ?? [];
@@ -109,6 +114,7 @@ export async function contradictions(app) {
         ? [`disabled: ${said} offers ${offers.join(", ")}`]
         : [`action: ${said} says it works and offers nothing`];
     });
+  return [...focused, ...judged];
 }
 
 /** Holds the screen `what` to all of it, saving a picture of it. */

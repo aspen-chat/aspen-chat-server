@@ -8,6 +8,10 @@
 //! [`Bodies`] keeps what the reader did to the bodies a view lists (spoilers revealed, players
 //! started, the gallery open), as a conversation keeps its own.
 
+mod stops;
+
+pub use stops::{RowStops, item, stop_at};
+
 use crate::attachments::{self, MediaAction, MediaDrawing, MessageMenu, OnMedia};
 use crate::avatar::{AvatarSize, avatar};
 use crate::blocking::hidden_message;
@@ -522,6 +526,10 @@ pub struct Listed<'a> {
     pub unread: bool,
     /// The width its pictures and cards are drawn within.
     pub column: f32,
+    /// Its focus among its list's rows (`RowStops::focus_of`), where the list is one stop of Tab
+    /// and the row's link and actions are stops only while focus is in it; `None` where they are
+    /// stops always, or else the row itself is.
+    pub focus: Option<FocusHandle>,
 }
 
 /// The unread mark before an entry or a message: a dot, named for assistive technology.
@@ -538,12 +546,13 @@ pub fn unread_mark(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A "Go to message" link, which runs `on_go` and then goes to `destination`. It is named by
-/// `said`, what it leads to, before its own words: to a screen reader it stands alone, and is all
-/// that is said of what it stands beside as the reader moves from one to the next.
+/// A "Go to message" link, which runs `on_go` and then goes to `destination`. Where it stands
+/// alone, it is named by `said`, what it leads to, before its own words, as that is all a screen
+/// reader says of what it stands beside as the reader moves from one to the next; in a row that
+/// is itself a stop (`Listed::focus`), whose name says the message, it is named by its words.
 pub fn go_link(
     id: SharedString,
-    said: String,
+    said: Option<String>,
     destination: Destination,
     on_go: Option<Run>,
     navigate: &Navigate,
@@ -554,7 +563,7 @@ pub fn go_link(
         .id(id)
         .test_support()
         .role(Role::Link)
-        .aria_label(joined([said, tr::pins::jump()]))
+        .aria_label(joined(said.into_iter().chain([tr::pins::jump()])))
         .tab_index(0)
         .flex_none()
         .px_1()
@@ -685,7 +694,7 @@ pub fn row(
                     |destination| {
                         go_link(
                             SharedString::from(format!("go-{id}")),
-                            label.clone(),
+                            listed.focus.is_none().then(|| label.clone()),
                             destination,
                             listed.on_go.clone(),
                             navigate,
@@ -698,14 +707,22 @@ pub fn row(
     let frame = h_flex()
         .id(SharedString::from(format!("listed-{id}")))
         .test_support()
-        .role(Role::ListItem)
-        .aria_label(label)
-        // A message with nothing to go by is a stop of the Tab key itself, as the way to every
-        // other is: otherwise the keyboard would reach nothing that says it.
-        .when(listed.go.is_none() && listed.message.is_some(), |row| {
-            row.tab_index(0)
-                .focus_visible(|row| row.bg(tokens.surface_hover))
+        .role(if listed.focus.is_some() {
+            Role::Article
+        } else {
+            Role::ListItem
         })
+        .aria_label(label)
+        .when_some(listed.focus.clone(), |row, focus| stop_at(row, &focus, cx))
+        // Outside such a list, a message with nothing to go by is a stop of the Tab key itself,
+        // as the way to every other is: otherwise the keyboard would reach nothing that says it.
+        .when(
+            listed.focus.is_none() && listed.go.is_none() && listed.message.is_some(),
+            |row| {
+                row.tab_index(0)
+                    .focus_visible(|row| row.bg(tokens.surface_hover))
+            },
+        )
         .flex_row_dir(cx)
         .items_start()
         .w_full()
@@ -714,7 +731,15 @@ pub fn row(
         .py_1p5()
         .rounded_md()
         .hover(|row| row.bg(tokens.surface_hover))
-        .child(div().flex_none().pt_0p5().child(picture))
+        // The author is said in the row's name.
+        .child(
+            div()
+                .id(SharedString::from(format!("listed-picture-{id}")))
+                .aria_hidden(true)
+                .flex_none()
+                .pt_0p5()
+                .child(picture),
+        )
         .child(
             v_flex()
                 .flex_1()
@@ -729,8 +754,13 @@ pub fn row(
                 )
                 .child(body),
         );
+    let stop = listed.focus.is_some();
+    let in_list = move |row: AnyElement| match stop {
+        true => item(SharedString::from(format!("listed-item-{id}")), row),
+        false => row,
+    };
     let Some(message) = listed.message else {
-        return frame.into_any_element();
+        return in_list(frame.into_any_element());
     };
     // Nothing to copy of what is hidden.
     let text: SharedString = if blocked {
@@ -751,44 +781,43 @@ pub fn row(
     .into();
     let (actions, go, on_go, navigate) =
         (listed.actions, listed.go, listed.on_go, navigate.clone());
-    frame
-        .named_context_menu(tr::message_actions_label(), move |menu, _, _| {
-            let copy = |text: SharedString, copied: String| {
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
-                    window.push_notification(Notification::new().message(copied.clone()), cx);
-                }
-            };
-            let (on_go, navigate) = (on_go.clone(), navigate.clone());
-            let menu = menu.when_some(go.clone(), move |menu, destination| {
+    let frame = frame.named_context_menu(tr::message_actions_label(), move |menu, _, _| {
+        let copy = |text: SharedString, copied: String| {
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+                window.push_notification(Notification::new().message(copied.clone()), cx);
+            }
+        };
+        let (on_go, navigate) = (on_go.clone(), navigate.clone());
+        let menu = menu.when_some(go.clone(), move |menu, destination| {
+            menu.item(
+                PopupMenuItem::new(tr::pins::jump())
+                    .icon(Icon::ArrowBendDownRight.along_text())
+                    .on_click(move |_, window, cx| {
+                        if let Some(on_go) = &on_go {
+                            on_go(window, cx);
+                        }
+                        navigate(destination.clone(), window, cx)
+                    }),
+            )
+        });
+        actions
+            .iter()
+            .fold(menu, |menu, action| menu.item(action.item()))
+            .when(!text.is_empty(), |menu| {
                 menu.item(
-                    PopupMenuItem::new(tr::pins::jump())
-                        .icon(Icon::ArrowBendDownRight.along_text())
-                        .on_click(move |_, window, cx| {
-                            if let Some(on_go) = &on_go {
-                                on_go(window, cx);
-                            }
-                            navigate(destination.clone(), window, cx)
-                        }),
+                    PopupMenuItem::new(tr::copy_message_text())
+                        .icon(Icon::Copy)
+                        .on_click(copy(text.clone(), tr::copied_message_text())),
                 )
-            });
-            actions
-                .iter()
-                .fold(menu, |menu, action| menu.item(action.item()))
-                .when(!text.is_empty(), |menu| {
-                    menu.item(
-                        PopupMenuItem::new(tr::copy_message_text())
-                            .icon(Icon::Copy)
-                            .on_click(copy(text.clone(), tr::copied_message_text())),
-                    )
-                })
-                .item(
-                    PopupMenuItem::new(tr::reports::copy_link())
-                        .icon(Icon::Link)
-                        .on_click(copy(link.clone(), tr::reports::copied_link())),
-                )
-        })
-        .into_any_element()
+            })
+            .item(
+                PopupMenuItem::new(tr::reports::copy_link())
+                    .icon(Icon::Link)
+                    .on_click(copy(link.clone(), tr::reports::copied_link())),
+            )
+    });
+    in_list(frame.into_any_element())
 }
 
 /// What stands in for a listed message while it is read, sized like one, inside a

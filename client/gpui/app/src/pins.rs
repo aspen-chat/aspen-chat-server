@@ -8,7 +8,7 @@
 
 use crate::icons::Icon;
 use crate::layout::IconButton as _;
-use crate::listed::{self, Bodies, Listed, OnDemand, RowAction, Run};
+use crate::listed::{self, Bodies, Listed, OnDemand, RowAction, RowStops, Run};
 use crate::message_actions;
 use crate::navigate::Navigate;
 use crate::theme::ActiveTokens as _;
@@ -46,6 +46,8 @@ pub struct Pins {
     /// Closes the popover the list is in, as going to a pin does.
     close: Option<Run>,
     scroll: ScrollHandle,
+    /// The keyboard's way through the rows, made as the list is first drawn.
+    stops: Option<Entity<RowStops>>,
     _bodies: Subscription,
 }
 
@@ -63,6 +65,7 @@ impl Pins {
             heading: String::new(),
             close: None,
             scroll: ScrollHandle::new(),
+            stops: None,
             _bodies: observed,
         }
     }
@@ -122,6 +125,10 @@ impl Render for Pins {
         let Some(channel) = self.channel else {
             return div().into_any_element();
         };
+        let stops = self
+            .stops
+            .get_or_insert_with(|| cx.new(|cx| RowStops::new(window, cx)))
+            .clone();
         let store = self.sync.store();
         let may_pin = store
             .channel_access(channel)
@@ -142,17 +149,22 @@ impl Render for Pins {
                     .children((0..3).map(listed::row_skeleton))
                     .into_any_element()
             }
-            Some(pinned) if pinned.is_empty() => div()
-                .id("pins-none")
-                .test_support()
-                .aria_label(tr::pins::none())
-                .px_1()
-                .text_sm()
-                .text_color(tokens.ink_muted)
-                .child(tr::pins::none())
-                .into_any_element(),
+            Some(pinned) if pinned.is_empty() => {
+                stops.update(cx, |stops, cx| stops.drew(Vec::new(), window, cx));
+                div()
+                    .id("pins-none")
+                    .test_support()
+                    .track_focus(stops.read(cx).nothing())
+                    .aria_label(tr::pins::none())
+                    .px_1()
+                    .text_sm()
+                    .text_color(tokens.ink_muted)
+                    .child(tr::pins::none())
+                    .into_any_element()
+            }
             Some(pinned) => {
                 let place = channel_place(&store, channel, None);
+                let mut drawn = Vec::new();
                 let rows: Vec<AnyElement> = pinned
                     .into_iter()
                     .filter_map(|id| {
@@ -168,6 +180,9 @@ impl Render for Pins {
                                 }),
                             }
                         });
+                        let key = SharedString::from(id.to_string());
+                        let focus = stops.update(cx, |stops, cx| stops.focus_of(&key, cx));
+                        drawn.push(key);
                         let listed = Listed {
                             id,
                             message,
@@ -178,6 +193,7 @@ impl Render for Pins {
                             actions: unpin.into_iter().collect(),
                             unread: false,
                             column: width - BESIDE_BODY,
+                            focus: Some(focus),
                         };
                         Some(listed::row(
                             listed,
@@ -189,11 +205,14 @@ impl Render for Pins {
                         ))
                     })
                     .collect();
-                v_flex()
+                stops.update(cx, |stops, cx| stops.drew(drawn, window, cx));
+                RowStops::moves(&stops, v_flex())
                     .id("pins-rows")
                     .role(Role::List)
                     .aria_label(self.heading.clone())
                     .gap_1()
+                    // Said as focus comes into the list, not from row to row.
+                    .aria_description(tr::heard::moving())
                     .children(rows)
                     .into_any_element()
             }

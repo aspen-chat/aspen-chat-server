@@ -376,7 +376,7 @@ impl Render for Personal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let column = f32::from(self.scroll.bounds().size.width).clamp(240., 768.) - 64.;
         let content = match self.page {
-            Page::Saved => self.saved_page(column, cx),
+            Page::Saved => self.saved_page(column, window, cx),
             Page::Activity => self.activity_page(column, window, cx),
         };
         div()

@@ -741,51 +741,60 @@ and holds the view by the row at its top and an offset into it. It does what the
   row shows its actions as the pointer does, and Shift+F10 or the Menu key opens its menu. A row
   whose actions are not drawn holds an unseen button, "Show message actions", which pressed or given
   focus hands it to the first of them (`ActionsStandIn`), so a screen reader moving through the
-  messages without moving focus finds them in every row. The rows of pins, search results, saved
-  messages, and activity are others (`listed::row`), whose link to the message and actions are stops
-  always. The actions' focus handles are the conversation's (`message_actions::ActionsFocus`), kept
-  while the bar is put away, so focus can be handed to a button before it is drawn, and a dialog one
-  of them opened gives focus back to it on closing, the bar drawn again for it; a press gives a
-  gpui-kit button no focus, so Add reaction and View reactions take it as they are pressed. A
-  message being edited offers none, and a system notice, a row like the rest, has neither actions
-  nor menu. Each row is an article named by the whole message, since a row focus is on is said by
-  its name alone (`heard::Heard`, made from the records by `heard::Teller`): who wrote it, whether
-  or not the row shows them; whom it answers; its words (`markdown::words`: without marks, a custom
-  emoji by name, a tag and a link within Aspen as they are shown, and a hidden spoiler as "hidden
-  spoiler", never its words); what it carries (files with their descriptions, a poll, a card,
-  reactions), that it tags the reader, is edited, pinned, or has replies; a poll's line beneath its
-  choices as its card draws it (the votes cast, how it is answered, and "Closes in …" or "Closed");
-  and last when it was sent. A notice, a call, and a closed blocked run are named by all they say.
-  The name follows what the message says (`conversation::hearing`), read again on a change of a
-  record it was read from and, for what changes with time alone (a poll's time left), at the moment
-  its text next changes (`Heard::until`), but for the row focus is in, whose name keeps still while
-  the message says the same, reactions and the marks after its words left to be heard when the row
-  is next come to: Orca reads a focused name again, whole, each time it changes. Every message the
-  window holds is told to assistive technology, drawn or not: a message out of view is an article of
-  the same name with its text within it, made from the store as the tree is written
-  (`Conversation::unseen_row`, the gpui fork's `List::unseen_items`) and laid out as nothing, with
-  no height, along the edge of the list it lies past. A channel opening or a page landing tells of
-  them over the frames that follow, the nearest to what is on screen first, so a full window takes
-  about a dozen; one told of stays told of. Focusing one, or asking for it to be scrolled to, brings
-  its row into view as a row key does (`Conversation::reach_row`), and it is drawn from then on; a
-  closed blocked run is told as the one line it draws. On a computer, the time a grouped message
-  does not show appears while the pointer is over the row or focus is in it, after what the message
-  ends with (`MessageItem`'s `trailing`), and keeps its room unseen the rest of the time
-  (`markdown::GroupTime`'s `visible`), so showing it moves nothing: after the last word of its text,
-  faint and held together by no-break spaces, as the edited mark is (`markdown::AfterMark::Time`),
-  drawn in no colour and offering no tooltip while unseen, and not read out either way; or after the
-  saved mark beside the poll, plugin card, files, or last link card that ends it, level with the
-  block's top, or under the block where the line has no room, drawn `invisible` while unseen; or
-  beside the code block or table that ends it, level with its foot, or under the block (see How a
-  message's text is drawn). Where it would reach under the actions it is drawn just below them,
-  measured from where the actions were last drawn (`message_end::Trail`, `trailingDrop`), a move of
-  where it is drawn (`relative` and `top`) that changes no layout. The rows driver holds this:
-  hovering a grouped poll, its time beside the card under the actions and then under the card, moves
-  neither its row nor the row above, and its time beside a short code block and a short table and
-  under a long code block. A concealed spoiler is a button over its words
-  (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a click reveals, and its words are not
-  read out until then. The list is a scroll view with a scroll bar; Page Up and Page Down, and
-  assistive technology's scrolling, move it a screen at a time.
+  messages without moving focus finds them in every row. The lists of pins, saved messages, and
+  activity are moved through alike (`listed::RowStops`): each is one stop of Tab, at the row focus
+  was last in, Up and Down move between rows from the controls in them too, Home and End from the
+  rows themselves, and what is in a row is a stop only while focus is in it, so Tab goes into a
+  row's link to the message and actions and past the last of them out of the list. Each list is
+  described with how to move, as the channel's messages are, and each row is an article in an item
+  of the list, which a screen reader says by its name alone, not by everything it holds: a message
+  by the message (`listed::row`), and an activity entry for a channel or thread by what its head
+  says, whether it is unread, where it is, and its count. Up and Down in a thread entry's message
+  box are the box's own. A row that leaves with focus hands it to the row after it, or before it, or
+  to what says the list is empty. A search result is one link and nothing more, so its list is moved
+  through by Tab alone. The actions' focus handles are the conversation's
+  (`message_actions::ActionsFocus`), kept while the bar is put away, so focus can be handed to a
+  button before it is drawn, and a dialog one of them opened gives focus back to it on closing, the
+  bar drawn again for it; a press gives a gpui-kit button no focus, so Add reaction and View
+  reactions take it as they are pressed. A message being edited offers none, and a system notice, a
+  row like the rest, has neither actions nor menu. Each row is an article named by the whole
+  message, since a row focus is on is said by its name alone (`heard::Heard`, made from the records
+  by `heard::Teller`): who wrote it, whether or not the row shows them; whom it answers; its words
+  (`markdown::words`: without marks, a custom emoji by name, a tag and a link within Aspen as they
+  are shown, and a hidden spoiler as "hidden spoiler", never its words); what it carries (files with
+  their descriptions, a poll, a card, reactions), that it tags the reader, is edited, pinned, or has
+  replies; a poll's line beneath its choices as its card draws it (the votes cast, how it is
+  answered, and "Closes in …" or "Closed"); and last when it was sent. A notice, a call, and a
+  closed blocked run are named by all they say. The name follows what the message says
+  (`conversation::hearing`), read again on a change of a record it was read from and, for what
+  changes with time alone (a poll's time left), at the moment its text next changes
+  (`Heard::until`), but for the row focus is in, whose name keeps still while the message says the
+  same, reactions and the marks after its words left to be heard when the row is next come to: Orca
+  reads a focused name again, whole, each time it changes. Every message the window holds is told to
+  assistive technology, drawn or not: a message out of view is an article of the same name with its
+  text within it, made from the store as the tree is written (`Conversation::unseen_row`, the gpui
+  fork's `List::unseen_items`) and laid out as nothing, with no height, along the edge of the list
+  it lies past. A channel opening or a page landing tells of them over the frames that follow, the
+  nearest to what is on screen first, so a full window takes about a dozen; one told of stays told
+  of. Focusing one, or asking for it to be scrolled to, brings its row into view as a row key does
+  (`Conversation::reach_row`), and it is drawn from then on; a closed blocked run is told as the one
+  line it draws. On a computer, the time a grouped message does not show appears while the pointer
+  is over the row or focus is in it, after what the message ends with (`MessageItem`'s `trailing`),
+  and keeps its room unseen the rest of the time (`markdown::GroupTime`'s `visible`), so showing it
+  moves nothing: after the last word of its text, faint and held together by no-break spaces, as the
+  edited mark is (`markdown::AfterMark::Time`), drawn in no colour and offering no tooltip while
+  unseen, and not read out either way; or after the saved mark beside the poll, plugin card, files,
+  or last link card that ends it, level with the block's top, or under the block where the line has
+  no room, drawn `invisible` while unseen; or beside the code block or table that ends it, level
+  with its foot, or under the block (see How a message's text is drawn). Where it would reach under
+  the actions it is drawn just below them, measured from where the actions were last drawn
+  (`message_end::Trail`, `trailingDrop`), a move of where it is drawn (`relative` and `top`) that
+  changes no layout. The rows driver holds this: hovering a grouped poll, its time beside the card
+  under the actions and then under the card, moves neither its row nor the row above, and its time
+  beside a short code block and a short table and under a long code block. A concealed spoiler is a
+  button over its words (`custom_emoji::EmojiText`'s keys) that Enter, Space, or a click reveals,
+  and its words are not read out until then. The list is a scroll view with a scroll bar; Page Up
+  and Page Down, and assistive technology's scrolling, move it a screen at a time.
 - **A blocked person's words are hidden everywhere.** `RecordStore::silenced` says whose: anyone the
   reader blocked, on this deployment or another the account uses. Their messages are runs, as below,
   and wherever else one would be shown it is "1 blocked message" with its author and time kept, and
@@ -3622,14 +3631,15 @@ sandbox of their own (`sandbox.py`: a nested KWin with nothing on screen, a sess
 AT-SPI bus, and no sound or input device), presses keys through KWin's emulated input as a person
 would, and keeps what Orca presents, which it hands over D-Bus (`reader.py`). It needs no list of
 cases: on each screen it goes round with Tab and Shift+Tab, and through each list, menu, tab list,
-and radio group with the arrows, and fails on a stop Orca says nothing at or says without the
-control's name, its description, or the text drawn in it; it moves each slider and fails when what
-Orca says of it is not the value drawn beside it; it leaves each screen and goes round again on
-coming back; and it walks Settings again under `ar-XB`. Each kind of message is posted through the
-API, reached by End, Up, and Down, and must be said in its words, a hidden spoiler's never. A
-warning libatspi logs fails the screen it came on, since it is how a cache gone out of step with the
-app shows. Signing in must leave the focus on something, and Return on a control that opens
-something must be heard.
+and radio group with the arrows, into each row of a list whose controls are stops only while focus
+is in the row with Tab, failing on a control there Tab does not come to, and fails on a stop Orca
+says nothing at or says without the control's name, its description, or the text drawn in it; it
+moves each slider and fails when what Orca says of it is not the value drawn beside it; it leaves
+each screen and goes round again on coming back; and it walks Settings again under `ar-XB`. Each
+kind of message is posted through the API, reached by End, Up, and Down, and must be said in its
+words, a hidden spoiler's never. A warning libatspi logs fails the screen it came on, since it is
+how a cache gone out of step with the app shows. Signing in must leave the focus on something, and
+Return on a control that opens something must be heard.
 
 ### In a browser
 
