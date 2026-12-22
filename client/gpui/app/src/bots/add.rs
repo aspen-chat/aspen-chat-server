@@ -7,8 +7,7 @@
 use super::follow;
 use crate::avatar::{AvatarSize, avatar};
 use crate::failure::failure_text;
-use crate::manage::field_label;
-use crate::manage::{failed, hint};
+use crate::manage::{failed, hint, labelled_setting, setting_label};
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::navigate::Navigate;
 use crate::profile_card::badge;
@@ -212,7 +211,7 @@ impl BotAddScreen {
                 .role(Role::Group)
                 .aria_label(tr::bots::add_permissions())
                 .gap_2()
-                .child(field_label(tr::bots::add_permissions()))
+                .child(setting_label(tr::bots::add_permissions()))
                 .child(hint(tr::bots::add_permissions_hint(), cx).text_xs())
                 .children(self.suggested.iter().map(|&permission| {
                     let may_give = grantable(access.as_ref(), permission);
@@ -236,29 +235,24 @@ impl BotAddScreen {
             .role(Role::Form)
             .aria_label(tr::bots::add())
             .gap_4()
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(field_label(tr::bots::add_community()))
-                    .child(
-                        h_flex().child(
-                            dropdown("bot-add-community", tr::bots::add_community(), chosen_name)
-                                .named_menu(tr::bots::add_community(), move |menu, _, _| {
-                                    places.iter().fold(menu, |menu, (id, name)| {
-                                        let (view, id) = (view.clone(), *id);
-                                        menu.item(PopupMenuItem::new(name.clone()).on_click(
-                                            move |_, _, cx| {
-                                                let _ = view.update(cx, |view, cx| {
-                                                    view.chosen = Some(id);
-                                                    cx.notify();
-                                                });
-                                            },
-                                        ))
-                                    })
-                                }),
-                        ),
-                    ),
-            )
+            // The whole form's width, as the TypeScript client's select is.
+            .child(labelled_setting(
+                tr::bots::add_community().into(),
+                dropdown("bot-add-community", tr::bots::add_community(), chosen_name).named_menu(
+                    tr::bots::add_community(),
+                    move |menu, _, _| {
+                        places.iter().fold(menu, |menu, (id, name)| {
+                            let (view, id) = (view.clone(), *id);
+                            menu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
+                                let _ = view.update(cx, |view, cx| {
+                                    view.chosen = Some(id);
+                                    cx.notify();
+                                });
+                            }))
+                        })
+                    },
+                ),
+            ))
             .children(permissions)
             .children(failed("bot-add-error", self.error.clone(), cx))
             .child(

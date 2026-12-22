@@ -95,10 +95,15 @@ pub(crate) fn labelled(label: SharedString, field: impl IntoElement) -> Div {
 
 /// A setting's label over what chooses it, in the ink of the text around it.
 pub(crate) fn labelled_setting(label: SharedString, choice: impl IntoElement) -> Div {
-    v_flex()
-        .gap_1()
-        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
-        .child(choice)
+    v_flex().gap_1().child(setting_label(label)).child(choice)
+}
+
+/// The label of a setting or of a group of them, in the ink of the text around it.
+pub(crate) fn setting_label(label: impl Into<SharedString>) -> Div {
+    div()
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .child(label.into())
 }
 
 /// A muted line of help.
