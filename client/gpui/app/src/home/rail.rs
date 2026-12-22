@@ -430,19 +430,20 @@ impl Home {
     }
 
     fn rail_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(focused) = self.rail.rows.focused(window) else {
-            return;
-        };
         let keys: Vec<String> = self.rail_rows().iter().map(Row::key).collect();
-        let Some(at) = keys.iter().position(|key| *key == focused) else {
+        let Some((at, within)) =
+            self.rail
+                .rows
+                .focus_in(keys.iter().map(String::as_str), window, cx)
+        else {
             return;
         };
+        let focused = &keys[at];
         let carrying = self.rail.rows.carrying(window);
-        match row_key(&event.keystroke, at, keys.len(), carrying) {
+        match row_key(&event.keystroke, at, keys.len(), carrying, within) {
             Some(RowKey::Focus(to)) => self.rail.rows.focus(&keys[to], window, cx),
             Some(RowKey::Move(step)) => {
-                if let Some(layout) = self.rail_change(|units| step_in_rail(units, &focused, step))
-                {
+                if let Some(layout) = self.rail_change(|units| step_in_rail(units, focused, step)) {
                     self.save_rail(layout, true, window, cx);
                     self.rail.rows.moved(step, cx);
                 }

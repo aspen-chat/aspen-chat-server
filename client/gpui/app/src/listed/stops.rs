@@ -4,7 +4,7 @@
 //! controls in them too, and what is in a row is a stop only while focus is in it, so Tab goes from
 //! a row into its controls and past the last of them out of the list.
 
-use crate::home::rows::{RowKey, row_key};
+use crate::home::rows::{RowKey, Within, row_key};
 use crate::theme::ActiveTokens as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -144,11 +144,13 @@ impl RowStops {
         else {
             return false;
         };
-        let on_row = self.handles[&self.order[at]].is_focused(window);
-        if !on_row && !matches!(event.keystroke.key.as_str(), "up" | "down") {
-            return false;
-        }
-        let Some(RowKey::Focus(to)) = row_key(&event.keystroke, at, self.order.len(), false) else {
+        let within = match self.handles[&self.order[at]].is_focused(window) {
+            true => Within::Row,
+            false => Within::Control,
+        };
+        let Some(RowKey::Focus(to)) =
+            row_key(&event.keystroke, at, self.order.len(), false, within)
+        else {
             return false;
         };
         self.handles[&self.order[to]].focus(window, cx);

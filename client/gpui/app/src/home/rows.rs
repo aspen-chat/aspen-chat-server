@@ -1,8 +1,11 @@
-//! Moving through a list's rows from the keyboard, as a grid list does in the TypeScript client:
-//! the list is one stop of the Tab key, at the row focused last or the row selected, and the
-//! arrow keys, Home, and End move among its rows. Alt with an arrow moves the row itself, where
-//! the list lets the reader arrange it, and so do the arrows alone while its drag handle has
-//! picked it up (`Rows::pick_up`). The Menu key and Shift+F10 open a row's menu wherever focus is
+//! Moving through a list's rows from the keyboard, as through a channel's messages: the list is
+//! one stop of the Tab key, at the row focus is in or was last in, else the row selected, and the
+//! arrow keys, Home, and End move among its rows. What is in a row is a stop of Tab only while
+//! focus is in the row (the `gpui` fork's `tab_stops_while_focused`), so Tab goes from a row into
+//! its controls and past the last of them out of the list, and Up and Down move to the row before
+//! or after from a control too ([`row_key`]). Alt with an arrow moves the row itself, where the
+//! list lets the reader arrange it, and so do the arrows alone while its drag handle has picked it
+//! up (`Rows::pick_up`). The Menu key and Shift+F10 open a row's menu wherever focus is
 //! (`named_menu::bind_menu_key`).
 
 use crate::announce::announce;
@@ -27,11 +30,32 @@ pub enum RowKey {
     PutDown,
 }
 
-/// What `keystroke` asks of the row at `at` among `count` rows, `carrying` when that row is
-/// picked up; `None` for a key the list leaves to others.
-pub fn row_key(keystroke: &Keystroke, at: usize, count: usize, carrying: bool) -> Option<RowKey> {
+/// Where focus is in a row of a list, which decides what a key pressed there asks of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Within {
+    /// On the row itself.
+    Row,
+    /// On a control in the row, which keeps every key but plain Up and Down for itself.
+    Control,
+}
+
+/// What `keystroke`, pressed `within` the row at `at` among `count` rows, asks of it, `carrying`
+/// when that row is picked up; `None` for a key the list leaves to others. From a control in the
+/// row only plain Up and Down are the list's, which move to the row before or after.
+pub fn row_key(
+    keystroke: &Keystroke,
+    at: usize,
+    count: usize,
+    carrying: bool,
+    within: Within,
+) -> Option<RowKey> {
     let modifiers = &keystroke.modifiers;
     if modifiers.control || modifiers.platform || modifiers.shift || count == 0 {
+        return None;
+    }
+    if within == Within::Control
+        && (modifiers.alt || !matches!(keystroke.key.as_str(), "up" | "down"))
+    {
         return None;
     }
     if carrying && !modifiers.alt {
@@ -80,12 +104,22 @@ impl Rows {
         self.handles.retain(|key, _| keys.contains(key));
     }
 
-    /// The key of the row focused, if a row of the list is.
-    pub fn focused(&self, window: &Window) -> Option<String> {
-        self.handles
-            .iter()
-            .find(|(_, handle)| handle.is_focused(window))
-            .map(|(key, _)| key.clone())
+    /// The row among `keys` focus is in, by its index, and where in it focus is.
+    pub fn focus_in<'a>(
+        &self,
+        keys: impl IntoIterator<Item = &'a str>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(usize, Within)> {
+        keys.into_iter().enumerate().find_map(|(at, key)| {
+            let handle = self.handles.get(key)?;
+            let within = if handle.is_focused(window) {
+                Within::Row
+            } else {
+                Within::Control
+            };
+            handle.contains_focused(window, cx).then_some((at, within))
+        })
     }
 
     pub fn focus(&self, key: &str, window: &mut Window, cx: &mut App) {
@@ -131,8 +165,9 @@ impl Rows {
     }
 
     /// The row the Tab key stops at among `keys`: the one focus is in, on the row or on a
-    /// control in it, so Shift+Tab from its controls comes back to it; else `selected` when it is
-    /// drawn; else the row focus was last in, when it is drawn; else the first.
+    /// control in it, so Shift+Tab from its controls comes back to it; else the row focus was last
+    /// in, when it is drawn, so Shift+Tab from past the list comes back to where the reader was;
+    /// else `selected` when it is drawn; else the first.
     ///
     /// A row picked up whose focus has gone elsewhere is put down unannounced, so the arrows move
     /// among the rows again when focus comes back to it.
@@ -146,17 +181,15 @@ impl Rows {
         if !self.carrying(window) {
             self.carried = None;
         }
-        let within = keys.iter().find(|key| {
-            self.handles
-                .get(key.as_str())
-                .is_some_and(|handle| handle.contains_focused(window, cx))
-        });
+        let within = self
+            .focus_in(keys.iter().map(String::as_str), window, cx)
+            .map(|(at, _)| &keys[at]);
         if let Some(within) = within {
             self.last = Some(within.clone());
         }
         within
-            .or_else(|| keys.iter().find(|key| Some(key.as_str()) == selected))
             .or_else(|| keys.iter().find(|key| Some(*key) == self.last.as_ref()))
+            .or_else(|| keys.iter().find(|key| Some(key.as_str()) == selected))
             .or_else(|| keys.first())
             .map(String::as_str)
     }
@@ -193,6 +226,7 @@ pub fn drag_handle(
 
 #[cfg(test)]
 mod tests {
+    use super::Within::{Control, Row};
     use super::{RowKey, row_key};
     use aspen_client_core::reorder::Step;
     use gpui_kit::Keystroke;
@@ -203,42 +237,77 @@ mod tests {
 
     #[test]
     fn arrows_move_focus_within_the_list_and_alt_moves_the_row() {
-        assert_eq!(row_key(&key("down"), 0, 3, false), Some(RowKey::Focus(1)));
-        assert_eq!(row_key(&key("down"), 2, 3, false), Some(RowKey::Focus(2)));
-        assert_eq!(row_key(&key("up"), 0, 3, false), Some(RowKey::Focus(0)));
-        assert_eq!(row_key(&key("end"), 0, 3, false), Some(RowKey::Focus(2)));
-        assert_eq!(row_key(&key("home"), 2, 3, false), Some(RowKey::Focus(0)));
         assert_eq!(
-            row_key(&key("alt-up"), 1, 3, false),
+            row_key(&key("down"), 0, 3, false, Row),
+            Some(RowKey::Focus(1))
+        );
+        assert_eq!(
+            row_key(&key("down"), 2, 3, false, Row),
+            Some(RowKey::Focus(2))
+        );
+        assert_eq!(
+            row_key(&key("up"), 0, 3, false, Row),
+            Some(RowKey::Focus(0))
+        );
+        assert_eq!(
+            row_key(&key("end"), 0, 3, false, Row),
+            Some(RowKey::Focus(2))
+        );
+        assert_eq!(
+            row_key(&key("home"), 2, 3, false, Row),
+            Some(RowKey::Focus(0))
+        );
+        assert_eq!(
+            row_key(&key("alt-up"), 1, 3, false, Row),
             Some(RowKey::Move(Step::Up))
         );
         assert_eq!(
-            row_key(&key("alt-down"), 1, 3, false),
+            row_key(&key("alt-down"), 1, 3, false, Row),
             Some(RowKey::Move(Step::Down))
         );
-        assert_eq!(row_key(&key("shift-down"), 1, 3, false), None);
-        assert_eq!(row_key(&key("left"), 1, 3, false), None);
-        assert_eq!(row_key(&key("down"), 0, 0, false), None);
+        assert_eq!(row_key(&key("shift-down"), 1, 3, false, Row), None);
+        assert_eq!(row_key(&key("left"), 1, 3, false, Row), None);
+        assert_eq!(row_key(&key("down"), 0, 0, false, Row), None);
     }
 
     #[test]
     fn a_row_picked_up_moves_with_the_arrows_until_put_down() {
         assert_eq!(
-            row_key(&key("up"), 1, 3, true),
+            row_key(&key("up"), 1, 3, true, Row),
             Some(RowKey::Move(Step::Up))
         );
         assert_eq!(
-            row_key(&key("down"), 1, 3, true),
+            row_key(&key("down"), 1, 3, true, Row),
             Some(RowKey::Move(Step::Down))
         );
         assert_eq!(
-            row_key(&key("alt-down"), 1, 3, true),
+            row_key(&key("alt-down"), 1, 3, true, Row),
             Some(RowKey::Move(Step::Down))
         );
         for put_down in ["enter", "space", "escape"] {
-            assert_eq!(row_key(&key(put_down), 1, 3, true), Some(RowKey::PutDown));
+            assert_eq!(
+                row_key(&key(put_down), 1, 3, true, Row),
+                Some(RowKey::PutDown)
+            );
         }
-        assert_eq!(row_key(&key("home"), 1, 3, true), None);
-        assert_eq!(row_key(&key("escape"), 1, 3, false), None);
+        assert_eq!(row_key(&key("home"), 1, 3, true, Row), None);
+        assert_eq!(row_key(&key("escape"), 1, 3, false, Row), None);
+    }
+
+    #[test]
+    fn from_a_control_in_a_row_only_up_and_down_are_the_lists() {
+        assert_eq!(
+            row_key(&key("down"), 1, 3, false, Control),
+            Some(RowKey::Focus(2))
+        );
+        assert_eq!(
+            row_key(&key("up"), 1, 3, false, Control),
+            Some(RowKey::Focus(0))
+        );
+        for kept in [
+            "home", "end", "alt-up", "alt-down", "left", "enter", "space",
+        ] {
+            assert_eq!(row_key(&key(kept), 1, 3, false, Control), None, "{kept}");
+        }
     }
 }

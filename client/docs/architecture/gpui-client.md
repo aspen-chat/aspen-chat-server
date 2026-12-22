@@ -1340,9 +1340,14 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   a confirmation, for anyone but its owner. Each row is wrapped in an element of its own that holds
   its menu (`home::with_menu`), since the row itself is registered for UI queries (`test_support`),
   which leaves it unstyleable.
-- **Keys.** Up, Down, Home, and End move between the rows of a list (the rail, and each category's
-  channels), each list one stop of the Tab key at its chosen row; Alt with Up or Down moves the row,
-  across the end of its category into the next.
+- **Keys.** Each list (the rail, each category's channels, the DMs, and community settings' Layout)
+  is moved through as a channel's messages are (`home::rows`): one stop of the Tab key, at the row
+  focus is in or was last in, else the chosen one; Up, Down, Home, and End move between its rows, Up
+  and Down from the controls in a row too; and a row's controls (a channel's or a DM's options,
+  Layout's Rename and Delete, a category heading's lock and options) are stops of Tab only while
+  focus is in that row, so Tab goes from a row into them and past the last of them out of the list,
+  and Shift+Tab comes back to the row. Enter on a row opens its channel. Alt with Up or Down moves
+  the row, across the end of its category into the next.
 - **The panes' widths**, the channel list's (`CHANNEL_LIST`), the member list's (`MEMBER_LIST`), and
   the thread panel's (`THREAD_PANEL`), are device preferences (`spec/preference_vectors.json`), each
   set by dragging the pane's edge toward the channel (`home::pane::Edge`) or from the keyboard on
@@ -3646,15 +3651,17 @@ headings within. It presses Settings' announce switch through AT-SPI, as a scree
 checks that a message posted by someone else is heard and the reader's own is not, and that nothing
 is heard while the setting is off. It checks the conversation's tree, and that of community
 settings' Emoji tab, is the same in every palette, scheme, and contrast, whose colours `theme.rs`'s
-tests hold to WCAG's contrast. In a channel and among the DMs it goes through the whole window with
-Tab, and through each list of links or tabs with Up and Down, and fails on any control that takes
-focus and a press and that none of them came to, but for the handles rows are dragged by, whose keys
-are the row's. With the title bar Linux's window draws where the app decorates it, it audits the
-conversation again and checks nothing of the strip, its window buttons included, is in the tree: the
-strip is hidden from assistive technology (`title_bar::strip`, through the `gpui` fork's
-`aria_hidden`), as the web client's is, since the window's title says what it shows. A violation the
-kit causes and this client does not fork is listed in its `KNOWN`, with the reason, and the run
-fails when one is no longer found.
+tests hold to WCAG's contrast. In a channel, among the DMs, and on community settings' Layout tab it
+goes through the whole window with Tab (through an open dialog alone, which keeps Tab within it),
+through each list of links or items with Up and Down and each list of tabs with the arrows of its
+axis, and with Tab into each row of them and Shift+Tab back to it, and fails on any control that
+takes focus and a press and that none of them came to, but for the handles rows are dragged by,
+whose keys are the row's, and on a row Shift+Tab does not come back to. With the title bar Linux's
+window draws where the app decorates it, it audits the conversation again and checks nothing of the
+strip, its window buttons included, is in the tree: the strip is hidden from assistive technology
+(`title_bar::strip`, through the `gpui` fork's `aria_hidden`), as the web client's is, since the
+window's title says what it shows. A violation the kit causes and this client does not fork is
+listed in its `KNOWN`, with the reason, and the run fails when one is no longer found.
 
 `desktop/linux/orca/check.py` listens instead of reading: it runs the release app and Orca in a
 sandbox of their own (`nested/sandbox.py`: a nested KWin with nothing on screen, a session bus and

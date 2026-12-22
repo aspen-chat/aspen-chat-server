@@ -190,10 +190,11 @@ class Check:
 
     def into_row(self, row) -> set[str]:
         """Goes with Tab through the controls of `row`, a row of a list that holds them as stops
-        only while focus is in it, as a person reaches them, then back to `row` with Shift+Tab, and
-        answers what Tab came to; fails on a control in it Tab did not come to. The messages of a
-        channel, articles of no list, are gone through by `messages`."""
-        listed = row.role == "list item" or (
+        only while focus is in it (an item, or a link of the channel list), as a person reaches
+        them, then back to `row` with Shift+Tab, and answers what Tab came to; fails on a control
+        in it Tab did not come to. The messages of a channel, articles of no list, are gone through
+        by `messages`."""
+        listed = row.role in ("list item", "link") or (
             row.role == "article" and self.session.parent_role() == "list item"
         )
         beneath = self.session.controls_beneath() if listed else {}

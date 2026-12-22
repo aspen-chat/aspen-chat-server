@@ -22,7 +22,7 @@ use crate::failure::failure_text;
 use crate::gallery::Gallery;
 use crate::heard::{Heard, Teller};
 use crate::hold::{self, Hold};
-use crate::home::rows::{RowKey, row_key};
+use crate::home::rows::{RowKey, Within, row_key};
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing, OnPlayCard, OnRevealCard};
 use crate::listed::Asked;
@@ -1740,12 +1740,15 @@ impl Conversation {
                 return;
             }
         }
+        let within = match in_control {
+            true => Within::Control,
+            false => Within::Row,
+        };
         if let Some(at) = on_row
             && !keystroke.modifiers.alt
             && !rewriting
-            && (!in_control || matches!(keystroke.key.as_str(), "up" | "down"))
             && let Some(place) = rows.iter().position(|row| *row == at)
-            && let Some(RowKey::Focus(to)) = row_key(keystroke, place, rows.len(), false)
+            && let Some(RowKey::Focus(to)) = row_key(keystroke, place, rows.len(), false, within)
         {
             self.move_to_row(rows[to], at, true, window, cx);
             cx.stop_propagation();

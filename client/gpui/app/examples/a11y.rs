@@ -144,10 +144,13 @@ fn right_click(cx: &mut HeadlessAppContext, window: AnyWindowHandle, element: El
     .unwrap();
 }
 
-/// Goes through the whole of `screen` with Tab, and through each list of links and of tabs a stop is
-/// in with Down and Up, and keeps a violation for each control on it that takes focus and a press
-/// and that none of those keys came to: a person without a pointer cannot use it. The handle a row
-/// is dragged by is left out, as the keys that move a row are pressed on the row (`rows::drag_handle`).
+/// Goes through the whole of `screen` with Tab (within an open modal, which keeps Tab in it),
+/// through each list of links and items a stop is in with Down and Up, through each list of tabs
+/// with the arrows its axis takes, and with Tab into each of those links and items, whose controls
+/// are stops only while focus is in it (`home::rows`), and keeps a violation for each control on it
+/// that takes focus and a press and that none of those keys came to: a person without a pointer
+/// cannot use it. The handle a row is dragged by is left out, as the keys that move a row are
+/// pressed on the row (`rows::drag_handle`).
 #[cfg(target_os = "linux")]
 fn keys_reach_all(
     cx: &mut HeadlessAppContext,
@@ -171,14 +174,22 @@ fn keys_reach_all(
         if !tabbed.insert(at.clone()) {
             break;
         }
-        if matches!(at.role.as_str(), "link" | "page tab") {
-            for key in ["down", "up"] {
-                for _ in 0..MOST {
-                    reached.insert(at.clone());
-                    match step(cx, auditor, key) {
-                        Some(next) if next != at => at = next,
-                        Some(_) | None => break,
-                    }
+        // A row's list runs down and stops at its ends; a tab list runs either way its axis does,
+        // wrapping, so it is walked until it comes round again.
+        let (keys, wraps): (&[&str], bool) = match at.role.as_str() {
+            "link" | "list item" => (&["down", "up"], false),
+            "page tab" => (&["right", "left", "down", "up"], true),
+            _ => (&[], false),
+        };
+        for key in keys {
+            for _ in 0..MOST {
+                reached.insert(at.clone());
+                if !wraps {
+                    into_row(cx, window, auditor, screen, &at, &mut reached);
+                }
+                match step(cx, auditor, key) {
+                    Some(next) if next != at && !(wraps && reached.contains(&next)) => at = next,
+                    Some(_) | None => break,
                 }
             }
         }
@@ -226,6 +237,44 @@ fn unexposed_stops(
             stop.as_str().unwrap()
         ));
     }
+}
+
+/// Goes with Tab from `row`, which focus is on, through the controls in it, keeping each in
+/// `reached`, and back to `row` with Shift+Tab.
+#[cfg(target_os = "linux")]
+fn into_row(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    auditor: &mut atspi::Auditor,
+    screen: &str,
+    row: &atspi::Stop,
+    reached: &mut BTreeSet<atspi::Stop>,
+) {
+    /// More controls than any row has.
+    const MOST: usize = 8;
+    let step = |cx: &mut HeadlessAppContext, auditor: &mut atspi::Auditor, key: &str| {
+        press(cx, window, key);
+        linger(cx, window, Duration::from_millis(60));
+        auditor.stops().1
+    };
+    let mut tabs = 0;
+    while tabs < MOST {
+        let at = step(cx, auditor, "tab");
+        tabs += 1;
+        if at.as_ref() == Some(row) || !auditor.focus_within(row) {
+            break;
+        }
+        reached.extend(at);
+    }
+    for _ in 0..tabs {
+        if step(cx, auditor, "shift-tab").as_ref() == Some(row) {
+            return;
+        }
+    }
+    auditor.violations.push(format!(
+        "{screen}: tab-stop: {} {:?}: Shift+Tab from its controls never came back to it",
+        row.role, row.name
+    ));
 }
 
 /// Every node of `tree` whose role is `role`.
@@ -1253,6 +1302,10 @@ fn main() {
         .unwrap();
         linger(&mut cx, window, Duration::from_secs(1));
         let tree = audit(&mut cx, &mut auditor, screen, json!({}));
+        // The Layout tab's rows, each a stop of Tab only while focus is in it.
+        if screen == "community-layout" {
+            keys_reach_all(&mut cx, window, &mut auditor, screen);
+        }
         // The Emoji tab, whose emoji are pictures with names and controls, in each appearance.
         if screen == "community-emoji" {
             same_in_every_appearance(&mut cx, window, &mut auditor, &directory, screen, tree);

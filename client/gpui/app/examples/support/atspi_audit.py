@@ -317,13 +317,29 @@ def reach(pid, role, at, focus):
 # Keyboard focus -------------------------------------------------------------------------------
 
 
+def modal(app):
+    """The open modal (a dialog, an open popover) that Tab is kept within: of several, the last in
+    the tree's order, which is the one drawn over the rest, whether within one or beside it; None
+    when there is none."""
+    last, waiting = None, [app]
+    while waiting:
+        node = waiting.pop()
+        states = node.get_state_set()
+        if states.contains(Atspi.StateType.MODAL) and states.contains(Atspi.StateType.SHOWING):
+            last = node
+        children = range(node.get_child_count())
+        waiting.extend(filter(None, map(node.get_child_at_index, reversed(children))))
+    return last
+
+
 def stops(pid):
     """What the keyboard ought to reach in the window: every enabled control on screen that can take
     focus and be pressed, each by the path that is its own for as long as it is in the tree, and the
     one with focus. A message is one, and what is in it left out, whose controls are stops only
-    while focus is in it."""
+    while focus is in it. While a modal is open, only what is in it, which keeps Tab within."""
     found, focused = [], None
-    waiting = [find_application(pid)]
+    app = find_application(pid)
+    waiting = [modal(app) or app]
     while waiting:
         node = waiting.pop()
         states = node.get_state_set()
@@ -340,6 +356,22 @@ def stops(pid):
             children = range(node.get_child_count())
             waiting.extend(filter(None, map(node.get_child_at_index, reversed(children))))
     return {"stops": found, "focused": focused}
+
+
+def focus_within(pid, path):
+    """Whether keyboard focus is on the node at `path` or on one beneath it."""
+    waiting = [find_application(pid)]
+    while waiting:
+        node = waiting.pop()
+        focused = node.get_state_set().contains(Atspi.StateType.FOCUSED)
+        if focused and node.get_role_name() != "frame":
+            while node is not None:
+                if node.path == path:
+                    return True
+                node = node.get_parent()
+            return False
+        waiting.extend(filter(None, map(node.get_child_at_index, range(node.get_child_count()))))
+    return False
 
 
 def walk(node, ancestors=()):
@@ -644,6 +676,8 @@ def main():
                     reply({"reached": reach(pid, request["role"], at, focus)})
                 elif request["cmd"] == "stops":
                     reply(stops(pid))
+                elif request["cmd"] == "within":
+                    reply({"within": focus_within(pid, request["path"])})
                 elif request["cmd"] == "hold":
                     held, before = hold(pid)
                     reply({"held": len(held)})

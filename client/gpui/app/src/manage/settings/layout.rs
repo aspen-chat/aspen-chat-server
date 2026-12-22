@@ -211,14 +211,14 @@ impl Layout {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(focused) = self.rows.focused(window) else {
-            return;
-        };
-        let Some(at) = keys.iter().position(|(key, _)| *key == focused) else {
+        let Some((at, within)) =
+            self.rows
+                .focus_in(keys.iter().map(|(key, _)| key.as_str()), window, cx)
+        else {
             return;
         };
         let carrying = self.rows.carrying(window);
-        match row_key(&event.keystroke, at, keys.len(), carrying) {
+        match row_key(&event.keystroke, at, keys.len(), carrying, within) {
             Some(RowKey::Focus(to)) => self.rows.focus(&keys[to].0, window, cx),
             Some(RowKey::Move(step)) => {
                 if self.step(keys[at].1, step, window, cx) {
@@ -414,6 +414,7 @@ impl Render for Layout {
                     .role(Role::ListItem)
                     .aria_label(s.name.clone())
                     .track_focus(&focus)
+                    .tab_stops_while_focused(&focus)
                     .items_center()
                     .gap_1p5()
                     .px_2()

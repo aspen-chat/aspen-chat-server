@@ -395,13 +395,14 @@ impl Home {
                     .id("dm-rows")
                     .gap(px(2.))
                     .on_key_down(cx.listener(move |home, event: &KeyDownEvent, window, cx| {
-                        let Some(focused) = home.list.rows.focused(window) else {
+                        let Some((at, within)) =
+                            home.list
+                                .rows
+                                .focus_in(keys.iter().map(String::as_str), window, cx)
+                        else {
                             return;
                         };
-                        let Some(at) = keys.iter().position(|key| *key == focused) else {
-                            return;
-                        };
-                        match row_key(&event.keystroke, at, keys.len(), false) {
+                        match row_key(&event.keystroke, at, keys.len(), false, within) {
                             Some(RowKey::Focus(to)) => home.list.rows.focus(&keys[to], window, cx),
                             // DMs keep the order of their latest messages, and none is picked up.
                             Some(RowKey::Move(_) | RowKey::PutDown) | None => return,
@@ -540,6 +541,7 @@ impl Home {
             .test_support()
             .group(row_group)
             .track_focus(focus)
+            .tab_stops_while_focused(focus)
             .role(Role::Link)
             .aria_label(accessible_name.clone())
             .when(card.is_some(), |row| {

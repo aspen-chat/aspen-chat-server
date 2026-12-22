@@ -253,14 +253,16 @@ impl Home {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(focused) = self.list.rows.focused(window) else {
+        let Some((at, within)) =
+            self.list
+                .rows
+                .focus_in(keys.iter().map(String::as_str), window, cx)
+        else {
             return;
         };
-        let Some(at) = keys.iter().position(|key| *key == focused) else {
-            return;
-        };
+        let focused = &keys[at];
         let carrying = self.list.rows.carrying(window);
-        match row_key(&event.keystroke, at, keys.len(), carrying) {
+        match row_key(&event.keystroke, at, keys.len(), carrying, within) {
             Some(RowKey::Focus(to)) => self.list.rows.focus(&keys[to], window, cx),
             Some(RowKey::PutDown) => self.list.rows.put_down(cx),
             Some(RowKey::Move(step)) => {
@@ -282,7 +284,7 @@ impl Home {
                 let channel = all
                     .iter()
                     .flat_map(|(_, channels)| channels)
-                    .find(|channel| row_key_of(**channel) == focused)
+                    .find(|channel| row_key_of(**channel) == *focused)
                     .copied();
                 if let Some(arranged) =
                     channel.and_then(|channel| step_channel(&all, channel, step))
@@ -791,21 +793,30 @@ impl Home {
                     ),
             )
             .children(bell)
-            .children(self.category_access_button(
-                category,
-                &heading.name,
-                group.clone(),
-                focused,
-                tokens.ink_faint,
-            ))
-            .child(self.options_button(
-                key.clone(),
-                &heading.name,
-                group,
-                focused,
-                self.category_menu(category, &heading.name),
-                cx,
-            ));
+            // Its controls are stops of Tab only while focus is on the heading or among them, as a
+            // channel row's are.
+            .child(
+                h_flex_dir(cx)
+                    .id(ElementId::Name(format!("{key}-controls").into()))
+                    .items_center()
+                    .gap_1()
+                    .tab_stops_while_focused(&focus)
+                    .children(self.category_access_button(
+                        category,
+                        &heading.name,
+                        group.clone(),
+                        focused,
+                        tokens.ink_faint,
+                    ))
+                    .child(self.options_button(
+                        key.clone(),
+                        &heading.name,
+                        group,
+                        focused,
+                        self.category_menu(category, &heading.name),
+                        cx,
+                    )),
+            );
         with_menu(
             format!("{key}-heading"),
             tr::mute::options(&heading.name),
@@ -994,6 +1005,7 @@ impl Home {
             .test_support()
             .group(row_group)
             .track_focus(focus)
+            .tab_stops_while_focused(focus)
             .role(Role::Link)
             .aria_label(accessible_name.clone())
             .aria_selected(listed.current)

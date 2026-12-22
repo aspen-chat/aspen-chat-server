@@ -125,6 +125,7 @@ fn main() {
     the_category_menu(&mut cx, window, &owner, &seeds, &directory);
     moving_a_channel_by_keyboard(&mut cx, window, &owner, &seeds);
     carrying_a_channel_by_its_handle(&mut cx, window, &owner, &seeds);
+    tabbing_into_a_channel_row(&mut cx, window, &owner, &seeds);
     arranging_the_rail(&mut cx, window, &owner, &seeds, &directory);
     carrying_a_community_by_its_handle(&mut cx, window, &owner, &seeds, &directory);
     resizing_the_pane(&mut cx, window, &directory);
@@ -635,6 +636,64 @@ fn carrying_a_channel_by_its_handle(
         top_level(),
         expected,
         "Down after Enter moves focus, not the channel"
+    );
+}
+
+/// Whether focus is on the element named `label` itself, or on the channel row named `label`.
+fn focus_on(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) -> bool {
+    cx.update_window(window, |_, window, _| {
+        let row = option_starting(window, label);
+        let found = row.or_else(|| window.try_find_by_label(label));
+        found.is_some_and(|found| found.focused_itself() == Some(true))
+    })
+    .unwrap()
+}
+
+/// A channel's row is the list's one stop of Tab, and its options are a stop only while focus is
+/// in it, as a channel's messages are: Tab goes from the row to its options and on out of the
+/// list, past the next row and its options, Shift+Tab comes back to the row, and Down from the
+/// options goes to the next row.
+fn tabbing_into_a_channel_row(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    owner: &Client,
+    seeds: &Seeds,
+) {
+    let names = top_level(owner, seeds);
+    let at = names
+        .iter()
+        .position(|name| name == "random")
+        .expect("random is outside every category");
+    let next = names.get(at + 1).expect("a channel follows random").clone();
+    let step = |cx: &mut HeadlessAppContext, key: &str| {
+        press(cx, window, key);
+        linger(cx, window, Duration::from_millis(300));
+    };
+    click_option(cx, window, "random");
+    linger(cx, window, Duration::from_millis(300));
+    assert!(focus_on(cx, window, "random"), "a pressed row holds focus");
+    step(cx, "tab");
+    assert!(
+        focus_on(cx, window, &tr::mute::options("random")),
+        "Tab from a row goes to its options"
+    );
+    step(cx, "tab");
+    for passed in [next.clone(), tr::mute::options(&next)] {
+        assert!(
+            !focus_on(cx, window, &passed),
+            "Tab from a row's options went on to {passed}, not out of the list"
+        );
+    }
+    step(cx, "shift-tab");
+    assert!(
+        focus_on(cx, window, "random"),
+        "Shift+Tab from past the list comes back to the row it was in"
+    );
+    step(cx, "tab");
+    step(cx, "down");
+    assert!(
+        focus_on(cx, window, &next),
+        "Down from a row's options goes to the next row"
     );
 }
 

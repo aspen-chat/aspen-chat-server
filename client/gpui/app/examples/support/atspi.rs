@@ -220,8 +220,8 @@ impl Auditor {
         within(&self.dump()).cloned()
     }
 
-    /// What the keyboard ought to reach in the window and the one of them focus is on, `None` while
-    /// it is on none of them.
+    /// What the keyboard ought to reach in the window, or in the modal open in it, and the one of
+    /// them focus is on, `None` while it is on none of them.
     pub fn stops(&mut self) -> (Vec<Stop>, Option<Stop>) {
         let answer = self.ask(json!({ "cmd": "stops" }));
         let stops = answer["stops"].as_array().unwrap().iter().map(Stop::of);
@@ -230,6 +230,11 @@ impl Auditor {
             stops.collect(),
             (!focused.is_null()).then(|| Stop::of(focused)),
         )
+    }
+
+    /// Whether keyboard focus is on `stop` or on something beneath it.
+    pub fn focus_within(&mut self, stop: &Stop) -> bool {
+        self.ask(json!({ "cmd": "within", "path": stop.path }))["within"] == true
     }
 
     /// Sets the contrast the stand-in desktop portal asks for, telling whoever listens.
