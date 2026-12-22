@@ -45,6 +45,14 @@ WEIGHTS = ("thin", "light", "regular", "bold", "fill", "duotone")
 # The icons only the GPUI client draws, by their React names less `Icon`, and where.
 OWN = {
     "PersonArmsSpread": "Settings' Accessibility section",
+    # The emoji picker's categories, drawn as `emoji-picker-react`'s category buttons draw them.
+    "Bus": "the emoji picker's travel & places",
+    "Cat": "the emoji picker's animals & nature",
+    "Hamburger": "the emoji picker's food & drink",
+    "MusicNotes": "the emoji picker's symbols",
+    "SmileySticker": "the emoji picker's community emoji",
+    "TennisBall": "the emoji picker's activities",
+    "TShirt": "the emoji picker's objects",
 }
 
 IMPORT = re.compile(r'import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*"@phosphor-icons/react"')

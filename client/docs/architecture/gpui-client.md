@@ -213,9 +213,10 @@ the other's files or both run the same vectors.
 - **The emoji.** `core`'s build script reads the language list of the TypeScript client's
   `emojiData.ts` and, for each, the data file of its picker (`emoji-picker-react`'s
   `dist/data/emojis-<tag>.json`, which `pnpm install` lays out) that the list loads: every unicode
-  emoji with its category and skin tones, built in once, and each language's category headings and
-  names, deflated and unpacked the first time a reader needs them (`core::emoji::data`). The picker
-  and the colon completion search the same names the TypeScript client's do.
+  emoji with its category (a `Category`, by which the picker's buttons choose their line drawings)
+  and skin tones, built in once, and each language's category headings and names, deflated and
+  unpacked the first time a reader needs them (`core::emoji::data`). The picker and the colon
+  completion search the same names the TypeScript client's do.
 - **The preferences.** `core::preferences` keeps the TypeScript client's `PreferenceStore` keys, in
   its shapes and under its storage prefix, so either client reads what the other wrote: the account
   scope on the deployment, read with the bootstrap and again on `userPreferencesChanged` when that

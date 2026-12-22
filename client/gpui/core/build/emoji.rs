@@ -11,16 +11,17 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The picker's categories in the order it draws them (`categoriesOrdered` in its
-/// `categoryConfig.ts`, less the recently used and the community's own).
-const CATEGORIES: [&str; 8] = [
-    "smileys_people",
-    "animals_nature",
-    "food_drink",
-    "travel_places",
-    "activities",
-    "objects",
-    "symbols",
-    "flags",
+/// `categoryConfig.ts`, less the recently used and the community's own): each by its key in the
+/// data and its variant of the `Category` this writes.
+const CATEGORIES: [(&str, &str); 8] = [
+    ("smileys_people", "SmileysPeople"),
+    ("animals_nature", "AnimalsNature"),
+    ("food_drink", "FoodDrink"),
+    ("travel_places", "TravelPlaces"),
+    ("activities", "Activities"),
+    ("objects", "Objects"),
+    ("symbols", "Symbols"),
+    ("flags", "Flags"),
 ];
 
 /// The skin tones a variation is found by, lightest first (`SkinTones` in the picker).
@@ -69,7 +70,8 @@ fn glyph(unified: &str) -> String {
 
 struct Emoji {
     unified: String,
-    category: usize,
+    /// Its category's variant.
+    category: &'static str,
     variations: Vec<String>,
 }
 
@@ -85,7 +87,7 @@ fn read(path: &Path) -> (Vec<Emoji>, String) {
     let data: serde_json::Value =
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut blob = String::new();
-    for key in CATEGORIES {
+    for (key, _) in CATEGORIES {
         let heading = data["categories"][key]["name"]
             .as_str()
             .unwrap_or_else(|| panic!("{}: no heading for {key}", path.display()));
@@ -102,7 +104,7 @@ fn read(path: &Path) -> (Vec<Emoji>, String) {
         .filter(|key| *key != "custom")
         .collect();
     listed.sort_unstable();
-    let mut known = CATEGORIES;
+    let mut known = CATEGORIES.map(|(key, _)| key);
     known.sort_unstable();
     assert_eq!(
         listed,
@@ -111,8 +113,8 @@ fn read(path: &Path) -> (Vec<Emoji>, String) {
         path.display()
     );
     let mut table = Vec::new();
-    for (category, key) in CATEGORIES.iter().enumerate() {
-        for emoji in emojis[*key].as_array().expect("a category is a list") {
+    for (key, category) in CATEGORIES {
+        for emoji in emojis[key].as_array().expect("a category is a list") {
             let unified = emoji["u"].as_str().expect("an emoji's `u`").to_owned();
             let names: Vec<&str> = emoji["n"]
                 .as_array()
@@ -192,17 +194,29 @@ pub fn generate(manifest: &Path, out: &Path) -> Vec<PathBuf> {
     }
     writeln!(rust, "];\n").unwrap();
     let table = table.expect("emojiData.ts loads a language");
+    let variants: Vec<&str> = CATEGORIES.iter().map(|(_, variant)| *variant).collect();
     writeln!(
         rust,
-        "/// How many categories the picker sorts emoji into.\n\
-         pub(super) const CATEGORY_COUNT: usize = {};\n",
-        CATEGORIES.len()
+        "/// A category the picker sorts emoji into, declared in its order.\n\
+         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\n\
+         pub enum Category {{ {} }}\n\n\
+         impl Category {{\n    \
+             /// Every category, in the picker's order.\n    \
+             pub const ALL: [Category; {}] = [{}];\n\
+         }}\n",
+        variants.join(", "),
+        variants.len(),
+        variants
+            .iter()
+            .map(|variant| format!("Category::{variant}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     )
     .unwrap();
     writeln!(
         rust,
-        "/// Every emoji the picker offers, in its order: its glyph, its category (by its place\n\
-         /// in the picker's order), and, for one that takes skin tones, the glyph of each, lightest first.\n\
+        "/// Every emoji the picker offers, in its order: its glyph, its category, and, for one that\n\
+         /// takes skin tones, the glyph of each, lightest first.\n\
          pub(super) static EMOJI: &[EmojiRecord] = &["
     )
     .unwrap();
@@ -227,7 +241,7 @@ pub fn generate(manifest: &Path, out: &Path) -> Vec<PathBuf> {
         };
         writeln!(
             rust,
-            "    EmojiRecord {{ glyph: {:?}, category: {}, tones: {tones} }},",
+            "    EmojiRecord {{ glyph: {:?}, category: Category::{}, tones: {tones} }},",
             glyph(&emoji.unified),
             emoji.category
         )
