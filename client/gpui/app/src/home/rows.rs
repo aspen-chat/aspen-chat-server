@@ -61,6 +61,8 @@ pub struct Rows {
     /// The key and name of the row its drag handle picked up, which the arrows move while it
     /// keeps focus; it is put down by a key (`RowKey::PutDown`) or when focus leaves it.
     carried: Option<(String, SharedString)>,
+    /// The key of the row focus was last in.
+    last: Option<String>,
 }
 
 impl Rows {
@@ -128,8 +130,9 @@ impl Rows {
         }
     }
 
-    /// The row the Tab key stops at among `keys`: the one focused, else `selected` when it is
-    /// drawn, else the first.
+    /// The row the Tab key stops at among `keys`: the one focus is in, on the row or on a
+    /// control in it, so Shift+Tab from its controls comes back to it; else `selected` when it is
+    /// drawn; else the row focus was last in, when it is drawn; else the first.
     ///
     /// A row picked up whose focus has gone elsewhere is put down unannounced, so the arrows move
     /// among the rows again when focus comes back to it.
@@ -138,14 +141,22 @@ impl Rows {
         keys: &'a [String],
         selected: Option<&str>,
         window: &Window,
+        cx: &App,
     ) -> Option<&'a str> {
         if !self.carrying(window) {
             self.carried = None;
         }
-        let focused = self.focused(window);
-        keys.iter()
-            .find(|key| Some(key.as_str()) == focused.as_deref())
+        let within = keys.iter().find(|key| {
+            self.handles
+                .get(key.as_str())
+                .is_some_and(|handle| handle.contains_focused(window, cx))
+        });
+        if let Some(within) = within {
+            self.last = Some(within.clone());
+        }
+        within
             .or_else(|| keys.iter().find(|key| Some(key.as_str()) == selected))
+            .or_else(|| keys.iter().find(|key| Some(*key) == self.last.as_ref()))
             .or_else(|| keys.first())
             .map(String::as_str)
     }

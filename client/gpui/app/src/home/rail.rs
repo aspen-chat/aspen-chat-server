@@ -641,7 +641,7 @@ impl Home {
         let stop = self
             .rail
             .rows
-            .stop(&keys, current.as_deref(), window)
+            .stop(&keys, current.as_deref(), window, cx)
             .map(str::to_owned);
         let count = rows.len();
         let loading = count == 0 && self.home_sync.status() == Status::Bootstrapping;
