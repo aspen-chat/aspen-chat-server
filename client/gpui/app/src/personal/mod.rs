@@ -287,7 +287,7 @@ impl Personal {
                 .cursor_pointer()
                 .map(|link| {
                     if current {
-                        link.bg(tokens.surface)
+                        link.bg(tokens.surface_raised)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(tokens.accent)
                             .shadow_sm()
@@ -345,9 +345,8 @@ impl Personal {
     }
 }
 
-/// The page heading the rail: Activity or Saved messages.
+/// The page heading the rail, on its ground: Activity or Saved messages.
 pub fn heading(page: Page, window: &Window, cx: &App) -> AnyElement {
-    let tokens = cx.tokens();
     div()
         .flex_row_dir(cx)
         .flex_none()
@@ -356,8 +355,6 @@ pub fn heading(page: Page, window: &Window, cx: &App) -> AnyElement {
         .py_2()
         .ps(px(16.), cx)
         .pe(px(24.), cx)
-        .border_b_1()
-        .border_color(tokens.line)
         .child(
             div()
                 .id("personal-heading")
@@ -366,6 +363,7 @@ pub fn heading(page: Page, window: &Window, cx: &App) -> AnyElement {
                 .aria_label(page.heading())
                 .min_w_0()
                 .truncate()
+                .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(page.heading()),
         )
