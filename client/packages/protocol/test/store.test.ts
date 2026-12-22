@@ -2826,6 +2826,7 @@ describe("RecordStore plugins", () => {
     messages: { watched: "Watched" },
     author: null,
     homepage: null,
+    annotatesUsers: false,
   };
 
   function note(n: number, messageId: string, plugin = filter.id) {
