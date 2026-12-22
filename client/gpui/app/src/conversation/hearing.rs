@@ -46,7 +46,7 @@ impl Told {
 
     /// Whether it is told whole and as it now is.
     fn current(&self) -> bool {
-        self.read && !self.stale
+        self.read && !self.stale && self.heard.until.is_none_or(|until| Instant::now() < until)
     }
 }
 
