@@ -1097,6 +1097,15 @@ impl Sync {
             client.recent_auth_methods(answer_age),
             client.recent_deployment_profile(answer_age),
         );
+        let methods = methods?;
+        // A sync abroad may start beside the check that the deployment shares a protocol version
+        // with this client (`Deployments`), on the same read, and installs nothing it reads where
+        // none is shared.
+        if self.0.preferences_home.is_some() && !crate::protocol::compatible(&methods.protocol) {
+            return Err(Error::Unrecognized {
+                operation: "authMethods",
+            });
+        }
         Ok(BootstrapRead {
             me: me?,
             communities: communities?,
@@ -1110,7 +1119,7 @@ impl Sync {
             follows: optional(follows)?,
             chosen_presence: optional(chosen_presence)?,
             preferences: preferences?,
-            federation_domain: methods?
+            federation_domain: methods
                 .federation_domain
                 .map(|domain| domain.to_lowercase()),
         })

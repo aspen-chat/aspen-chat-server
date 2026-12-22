@@ -3404,6 +3404,32 @@ fn abroad_of(home: &Harness, script: &Rc<Script>) -> (Sync, Rc<Scripted>) {
 }
 
 #[test]
+fn a_sync_abroad_installs_nothing_from_a_deployment_sharing_no_protocol_version() {
+    let home = live(|_| None, vec![]);
+    let script = Script::new(|request| {
+        if path(request) == "/api/v1/auth/methods" {
+            let mut answer: Value = serde_json::from_slice(&methods(None).body).unwrap();
+            answer["protocol"] = json!({ "version": 4, "minimum": 2 });
+            json(200, answer)
+        } else {
+            empty(request)
+        }
+    });
+    let (abroad, _) = abroad_of(&home, &script);
+    abroad.start();
+    let mut home = home;
+    home.run();
+    assert_eq!(abroad.status(), Status::Failed);
+    assert!(matches!(
+        abroad.last_error(),
+        Some(Error::Unrecognized {
+            operation: "authMethods"
+        })
+    ));
+    assert!(abroad.store().me().is_none());
+}
+
+#[test]
 fn a_sync_abroad_holds_and_follows_the_homes_preferences_and_neither_reads_nor_clears_them() {
     use crate::preferences::TYPING_NOTICES;
     let mut home = live(

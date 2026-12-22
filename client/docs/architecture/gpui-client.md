@@ -2650,12 +2650,15 @@ where this one does it.
   `foreignDeploymentsChanged`; each is signed in to by an assertion from the home, only where it
   shares a protocol version with this client (`core::protocol`), and gets a sync of its own
   (`Sync::abroad`), its session kept under the account's key for that domain (`Saved::abroad`).
-  `Home` holds the home's sync, which the account's own things act on (the user bar, Settings, the
-  feed, saved messages), and the sync shown: choosing another deployment's community or DM shows
-  that deployment (`home::abroad`), and a link, the DMs' entry, the feed, or the saved page shows
-  the home again first. The rail holds every deployment's communities in the account's order,
-  another deployment's marked with a globe and named "{community} at {domain}". The add dialog's
-  last option (`servers::OtherServerForm`), offered only where the home takes part in federation
+  Where a session is held there, the sync starts beside the read of `GET /auth/methods` that checks
+  the protocol, which its bootstrap shares, and installs nothing from a deployment sharing no
+  version (`Sync::read_bootstrap`); a check that fails stops it for good. `Home` holds the home's
+  sync, which the account's own things act on (the user bar, Settings, the feed, saved messages),
+  and the sync shown: choosing another deployment's community or DM shows that deployment
+  (`home::abroad`), and a link, the DMs' entry, the feed, or the saved page shows the home again
+  first. The rail holds every deployment's communities in the account's order, another deployment's
+  marked with a globe and named "{community} at {domain}". The add dialog's last option
+  (`servers::OtherServerForm`), offered only where the home takes part in federation
   (`Sync::federation_domain`), signs in at another server with an invite there, asking for a
   registration invite when that server asks; Settings lists the other servers and leaves one,
   pressed twice (`servers::OtherServers`). What counts as using the app is told to every deployment
