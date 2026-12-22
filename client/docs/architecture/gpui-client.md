@@ -2900,6 +2900,25 @@ drives running in the background through a shell of its own: closing, the first 
 tray's menu in English and in a right-to-left language, its Mute through a call and a moderator's
 mute, opening at sign-in, and the sending guard while an upload is held back by a slow proxy.
 
+`desktop/linux/shell/check.py` runs the release app itself, with the desktop shell's own services
+(`desktop/src/`), on a Linux desktop of its own, in the sandbox the Orca check runs in
+(`desktop/linux/nested/`). The check is that desktop's panel, a StatusNotifierWatcher the tray item
+registers with, its notification server, which keeps what it is asked to show, and its speakers: a
+PipeWire, with WirePlumber and its PulseAudio server, whose two speakers are null sinks whose
+monitors it records. Its sockets are in the sandbox's own `/run`, so nothing outside reaches it, nor
+it anything outside. KWin's scripts say which of the app's windows are mapped, and close one as its
+title bar's button does. It signs in by keys, then starts the panel, as one that starts after the
+app at sign-in, and fails where a behaviour is missing: the icon registered in each size with its
+tooltip and its menu in the app's words; closing hiding the window with the app running on, told
+once; the icon, Show, and Hide; a second launch with an `aspen://app/…` link ending, the window
+shown and the channel open; the chime of a DM recorded on the speaker chosen for notifications and
+nothing on the default; signing in, and the deployment lost and found again at once through a relay
+the check cuts, playing nothing, and lost past the grace playing disconnected and then reconnected
+on that speaker; Settings writing, removing, and reading back the autostart entry, and the app
+started by that entry's `Exec` hidden; Quit Aspen ending the app and taking its icon away, and
+SIGTERM ending it as a quit does. It takes about a minute. Where something it needs is missing it
+says what and checks nothing, which `ASPEN_SHELL_REQUIRED` makes a failure.
+
 ### A screen that fails to draw
 
 A panic while a screen is built, rendered, laid out, or painted shows, in its place, what the
@@ -3628,8 +3647,8 @@ shows. A violation the kit causes and this client does not fork is listed in its
 reason, and the run fails when one is no longer found.
 
 `desktop/linux/orca/check.py` listens instead of reading: it runs the release app and Orca in a
-sandbox of their own (`sandbox.py`: a nested KWin with nothing on screen, a session bus and an
-AT-SPI bus, and no sound or input device), presses keys through KWin's emulated input as a person
+sandbox of their own (`nested/sandbox.py`: a nested KWin with nothing on screen, a session bus and
+an AT-SPI bus, and no sound or input device), presses keys through KWin's emulated input as a person
 would, and keeps what Orca presents, which it hands over D-Bus (`reader.py`). It needs no list of
 cases: on each screen it goes round with Tab and Shift+Tab, and through each list, menu, tab list,
 and radio group with the arrows, into each row of a list whose controls are stops only while focus

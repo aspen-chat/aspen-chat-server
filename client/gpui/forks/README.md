@@ -1542,10 +1542,11 @@ checking what the service was asked to show and the response the app receives. I
 `dbus-daemon`, as upstream's power profile test does, and shares that test's `TestBus` and the
 display mode tests' `run_scenario_in` (made visible to the crate, each marked).
 
-Hiding and showing need a compositor, which no unit test has: run the desktop app in a nested
-`kwin_wayland --virtual --xwayland`, on Wayland and on X11 (with `WAYLAND_DISPLAY` unset), close its
-window, and show it again from the tray, checking that it comes back drawn, titled, and as large as
-it was.
+Hiding and showing need a compositor, which no unit test has. On Wayland the desktop shell check
+(`client/gpui/desktop/linux/shell/check.py`) hides the window and shows it again in a nested KWin,
+from the tray, a second launch, and a start at sign-in. On X11, run the desktop app in a nested
+`kwin_wayland --virtual --xwayland` with `WAYLAND_DISPLAY` unset, close its window, and show it
+again from the tray, checking that it comes back drawn, titled, and as large as it was.
 
 ## `gpui_platform_web`
 

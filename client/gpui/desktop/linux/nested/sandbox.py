@@ -2,7 +2,10 @@
 own, a `/run` and `/tmp` of its own (so no session bus, accessibility bus, Wayland, X, PipeWire, or
 speech socket from outside), a `/dev` with no input and no sound device, a home of its own, and a
 D-Bus session that starts the accessibility bus and nothing else. The graphics card and the network
-are shared, the network for the deployment on loopback. It dies with whatever started it."""
+are shared, the network for the deployment on loopback. It dies with whatever started it.
+
+Sound goes nowhere, unless the command starts a PipeWire of its own (`shell/sound.py`), whose
+sockets are in the sandbox's own `/run`, where nothing outside it can reach them."""
 
 from __future__ import annotations
 
@@ -10,10 +13,10 @@ import os
 import shutil
 from pathlib import Path
 
-# Where the run's directory and this driver are found inside.
-RUN, DRIVER = Path("/aspen/run"), Path("/aspen/orca")
+# Where the run's directory and the checks of `desktop/linux` are found inside.
+RUN, LINUX = Path("/aspen/run"), Path("/aspen/linux")
 RUNTIME = Path("/run/aspen")
-WAYLAND_DISPLAY = "aspen-orca"
+WAYLAND_DISPLAY = "aspen-nested"
 
 BUS_LAUNCHER = "/usr/lib/at-spi-bus-launcher"
 BUS_LAUNCHERS = (BUS_LAUNCHER, "/usr/libexec/at-spi-bus-launcher")
@@ -41,6 +44,12 @@ SILENCE = {
     "PIPEWIRE_REMOTE": "/nowhere/pipewire",
     "ALSA_CONFIG_PATH": "/dev/null",
 }
+# Sound that goes to the PipeWire the command starts in the sandbox, at the sockets it makes in
+# `XDG_RUNTIME_DIR` by default, and to no device of ALSA's.
+OWN_SOUND = {
+    "PULSE_SERVER": f"unix:{RUNTIME}/pulse/native",
+    "ALSA_CONFIG_PATH": "/dev/null",
+}
 
 MEMORY_LIMIT = "8G"
 
@@ -49,9 +58,9 @@ def bus_launcher() -> str | None:
     return next((path for path in BUS_LAUNCHERS if os.path.exists(path)), None)
 
 
-def command(run: Path, binds: list[Path], inside: list[str]) -> list[str]:
+def command(run: Path, binds: list[Path], inside: list[str], sound: bool = False) -> list[str]:
     """The command running `inside` with `run` its directory to write, and `binds` to be read at
-    their own paths."""
+    their own paths; with `sound`, its programs' sound goes to the PipeWire `inside` starts."""
     run = run.resolve()
     services = run / "services"
     services.mkdir(parents=True, exist_ok=True)
@@ -75,7 +84,7 @@ def command(run: Path, binds: list[Path], inside: list[str]) -> list[str]:
         "WAYLAND_DISPLAY": WAYLAND_DISPLAY,
         "GSETTINGS_BACKEND": "memory",
         "ATSPI_DBUS_IMPLEMENTATION": "dbus-daemon",
-        **SILENCE,
+        **(OWN_SOUND if sound else SILENCE),
     }
     graphics = [
         device
@@ -91,7 +100,7 @@ def command(run: Path, binds: list[Path], inside: list[str]) -> list[str]:
         *("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run"),
         *("--perms", "0700", "--dir", str(RUNTIME), "--tmpfs", "/var", "--tmpfs", "/dev/shm"),
         *(part for bind in binds for part in ("--ro-bind", str(bind), str(bind))),
-        *("--ro-bind", str(Path(__file__).resolve().parent), str(DRIVER)),
+        *("--ro-bind", str(Path(__file__).resolve().parents[1]), str(LINUX)),
         *("--bind", str(run), str(RUN), "--chdir", str(RUN)),
         *(
             part
