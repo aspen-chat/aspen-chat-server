@@ -70,8 +70,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{
     BoxOf, Kept, answer_yes, clear_box, click_channel, click_label, hover_newest, linger,
-    listed_channel, open, open_channel, press, reveal, save, settle, show_section, shows_box,
-    type_into, type_into_box,
+    listed_channel, open, open_channel, press, reveal, save, section_headings, settle,
+    show_section, shows_box, type_into, type_into_box,
 };
 
 /// Why a violation the run finds is left standing: a defect of a crate this client does not
@@ -364,26 +364,16 @@ fn settings_sections(
             ));
         }
         // By which a screen reader moves from one group of a section to the next.
-        let headings: Vec<(&str, &str)> = of_role(&tree, "heading")
+        let headings: Vec<(String, usize)> = of_role(&tree, "heading")
             .into_iter()
             .filter_map(|heading| {
                 Some((
-                    heading["name"].as_str()?,
-                    heading["attributes"]["level"].as_str()?,
+                    heading["name"].as_str()?.to_owned(),
+                    heading["attributes"]["level"].as_str()?.parse().ok()?,
                 ))
             })
             .collect();
-        let (name, accounts, blocked) = (
-            shown.name(),
-            tr::accounts::heading(),
-            tr::blocking::blocked_users(),
-        );
-        let wanted = std::iter::once((name.as_str(), "3")).chain(match shown {
-            Section::Account => Some((accounts.as_str(), "4")),
-            Section::Privacy => Some((blocked.as_str(), "4")),
-            _ => None,
-        });
-        for heading in wanted {
+        for heading in section_headings(*shown) {
             if !headings.contains(&heading) {
                 auditor.violations.push(format!(
                     "{screen}: no heading {heading:?} among {headings:?}"

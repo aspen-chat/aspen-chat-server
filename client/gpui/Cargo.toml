@@ -62,6 +62,12 @@ accesskit_atspi_common = { path = "forks/accesskit_atspi_common" }
 # 0.22.1's signals are refused, so a control Orca has spoken of that leaves and comes back stays
 # dead to it, and it says nothing of the control however it is reached.
 accesskit_unix = { path = "forks/accesskit_unix" }
+# AccessKit's macOS adapter, which GPUI's macOS windows hand their tree to, made to say a heading
+# is one (`AXHeading`, with its level) and a scroll view a scroll area: 0.26.3 says `Heading`, a role
+# VoiceOver does not know, so it cannot tell a heading or move between them, and an unknown role
+# for a scroll view, so VoiceOver says nothing of the message list as focus comes into it. With
+# AccessKit/accesskit#830's tables.
+accesskit_macos = { path = "forks/accesskit_macos" }
 # gpui-kit's components, made to name the Close buttons of their dialogs, sheets, alerts, and
 # notifications in the app's language (`set_close_label`), where 1.0.0 names them "Close" in every
 # one, and to keep an icon-only button's tooltip its name.

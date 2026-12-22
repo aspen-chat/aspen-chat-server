@@ -236,6 +236,7 @@ flowchart TB
         fork_accesskit_unix[/"accesskit_unix<br/>nodes said gone and back<br/>as libatspi reads it"/]
         fork_platform_apple[/"gpui_platform_apple<br/>shaped as on Linux,<br/>drawn by Core Text"/]
         fork_platform_macos[/"gpui_platform_macos<br/>AppKit windows hidden<br/>in the Dock and shown again"/]
+        fork_accesskit_macos[/"accesskit_macos<br/>headings and scroll areas<br/>said as VoiceOver knows them"/]
         fork_platform_linux[/"gpui_platform_linux<br/>Wayland and X11 windows<br/>hidden and shown again"/]
         fork_platform_web[/"gpui_platform_web<br/>no graphics said in the app's words,<br/>the canvas read through elements"/]
         fork_platform_android[/"gpui_platform_android<br/>GPUI on Android, from pgpui:<br/>keyboard, insets, back, accessibility"/]
@@ -276,7 +277,8 @@ flowchart TB
     gpui_kit -- "through gpui_platform's<br/>Linux backend" --> fork_platform_linux
     fork_platform_linux --> fork_renderer
     gpui_kit -- "through gpui_platform's<br/>macOS backend" --> fork_platform_macos
-    fork_platform_macos --> fork_platform_apple
+    fork_platform_macos --> fork_platform_apple & fork_accesskit_macos
+    gpui_app -- "the macOS<br/>accessibility driver" --> fork_accesskit_macos
     gpui_kit -- "through gpui_platform's<br/>iOS backend" --> fork_platform_apple
     gpui_desktop -- "its run-time shaders" --> fork_platform_apple
     gpui_app -- "the text checks on macOS" --> fork_platform_apple

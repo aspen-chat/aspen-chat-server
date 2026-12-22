@@ -2,13 +2,14 @@
 //! macOS adapter makes of its tree, read in this process (`support/ax.rs`), so no window opens and
 //! nothing needs the Accessibility permission:
 //! `cargo run -p aspen_gpui --example ax -- http://127.0.0.1:19620 <directory>`.
-//! Drives the screens the Linux audit (`a11y`) starts with: the age gate, the deployment's
-//! address, signing in, creating an account, a sign-in code, the conversation (where focus must be
-//! in the message box once signed in), a message's menu, a dialog, and each section of Settings
-//! (whose list must be a tab group of a tab per section, the one shown chosen). Audits each by the
-//! rules in `support/ax.rs`, and saves its tree and a picture of it. Exits non-zero, listing them,
-//! on any violation. Registers accounts to sign in with, so the deployment must allow
-//! registration without an invite. NSAccessibility is macOS's, so elsewhere it only says so.
+//! Drives the screens the Linux audit (`a11y`) starts with: the age gate, the deployment's address,
+//! signing in, creating an account, a sign-in code, the conversation (where focus must be in the
+//! message box once signed in, and the message list a scroll area), a message's menu, a dialog, and
+//! each section of Settings (whose list must be a tab group of a tab per section, the one shown
+//! chosen, and which must have the headings it has on Linux). Audits each by the rules in
+//! `support/ax.rs`, and saves its tree and a picture of it. Exits non-zero, listing them, on any
+//! violation. Registers accounts to sign in with, so the deployment must allow registration without
+//! an invite. NSAccessibility is macOS's, so elsewhere it only says so.
 #![cfg_attr(
     not(target_os = "macos"),
     allow(
@@ -41,39 +42,18 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 use support::drive::{
-    BoxOf, Kept, answer_yes, click_label, hover_newest, linger, open, press, reveal, save, settle,
-    show_section, shows_box, type_into,
+    BoxOf, Kept, answer_yes, click_label, hover_newest, linger, open, press, reveal, save,
+    section_headings, settle, show_section, shows_box, type_into,
 };
 
 /// Why a violation the run finds is left standing: a defect of a crate this client does not
-/// fork, each a variant naming it.
+/// fork, each a variant naming it. None is left standing.
 #[derive(Debug, Clone, Copy)]
-enum Known {
-    /// accesskit_macos says a heading's role is `Heading`, which is no role AppKit or VoiceOver
-    /// knows (WebKit and Chromium say `AXHeading`), so VoiceOver tells no heading as one and
-    /// cannot move between them.
-    AccessKitHeadingRole,
-    /// accesskit_macos says a scroll view's role is `AXUnknown` (WebKit and Chromium say
-    /// `AXScrollArea`), so VoiceOver says nothing of the message list as focus comes into it, nor
-    /// of a code block that scrolls sideways. AccessKit leaves out the plain containers it would
-    /// also say so of, so a scroll view is the only node of this app said to be `AXUnknown`.
-    AccessKitScrollViewRole,
-}
+enum Known {}
 
 /// The violations left standing, each by its rule and what it says, on any screen. The run fails
 /// when one is found on none, so the fix that removes it removes its entry too.
-const KNOWN: &[(&str, &str, Known)] = &[
-    (
-        "role",
-        "said to be \"Heading\"",
-        Known::AccessKitHeadingRole,
-    ),
-    (
-        "role",
-        "said to be \"AXUnknown\"",
-        Known::AccessKitScrollViewRole,
-    ),
-];
+const KNOWN: &[(&str, &str, Known)] = &[];
 
 /// `violations`, each "screen: rule: where: what", less those [`KNOWN`] leaves standing, with a
 /// violation of its own for each entry of it that matched nothing.
@@ -199,7 +179,11 @@ fn main() {
     audit(
         &mut cx,
         "conversation",
-        json!({ "named": [{ "subrole": "AXLandmarkMain" }] }),
+        json!({ "named": [
+            { "subrole": "AXLandmarkMain" },
+            // A scroll area, which VoiceOver names as focus comes into it.
+            { "role": "AXScrollArea", "title": tr::heard::messages() },
+        ] }),
     );
     // Signing in puts the keyboard in the open channel's message box.
     let focus = reader.focused();
@@ -321,6 +305,23 @@ fn settings_sections(
                  chosen",
                 shown.name()
             ));
+        }
+        // By which VoiceOver's rotor moves from one group of a section to the next.
+        let headings: Vec<(String, usize)> = of(&tree, &|node| node["role"] == "AXHeading")
+            .into_iter()
+            .filter_map(|heading| {
+                Some((
+                    heading["title"].as_str()?.to_owned(),
+                    usize::try_from(heading["level"].as_u64()?).ok()?,
+                ))
+            })
+            .collect();
+        for heading in section_headings(*shown) {
+            if !headings.contains(&heading) {
+                violations.push(format!(
+                    "{screen}: headings: no heading {heading:?} among {headings:?}"
+                ));
+            }
         }
     }
     violations

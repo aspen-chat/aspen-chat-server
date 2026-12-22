@@ -23,9 +23,10 @@ resolver = "2"
 [workspace]
 
 # Aspen fork: built on the forks the client builds it with: gpui's, whose
-# `PlatformWindow::set_shown` its windows implement, and `gpui_platform_apple`'s text system, with
-# the forks that one shapes with.
+# `PlatformWindow::set_shown` its windows implement, `gpui_platform_apple`'s text system, with the
+# forks that one shapes with, and AccessKit's macOS adapter, which its windows hand their tree to.
 [patch.crates-io]
+accesskit_macos = { path = "../accesskit_macos" }
 cosmic-text = { path = "../cosmic-text" }
 gpui = { path = "../gpui" }
 gpui_platform_apple = { path = "../gpui_platform_apple" }

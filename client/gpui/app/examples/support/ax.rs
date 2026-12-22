@@ -253,6 +253,22 @@ fn read_one(node: &AnyObject) -> Map<String, Value> {
         // SAFETY: AccessKit's objects answer which of their selectors a reader may use.
         unsafe { msg_send![node, isAccessibilitySelectorAllowed: selector] }
     };
+    // A heading's level, as VoiceOver reads it on macOS 26 and later (`AXHeadingLevel`, which
+    // AppKit's informal protocol answers through `accessibilityAttributeValue:`).
+    let level = if role.as_str() == Some("AXHeading") && allowed(sel!(accessibilityAttributeValue:))
+    {
+        let attribute = NSString::from_str("AXHeadingLevel");
+        // SAFETY: answers an `NSNumber`, an `NSString`, or nil for the attribute named, on the
+        // main thread.
+        let level: Option<Retained<AnyObject>> =
+            unsafe { msg_send![node, accessibilityAttributeValue: &*attribute] };
+        level
+            .as_deref()
+            .and_then(|level| level.downcast_ref::<NSNumber>())
+            .map_or(Value::Null, |level| json!(level.as_isize()))
+    } else {
+        Value::Null
+    };
     let mut fields = Map::new();
     for (field, value) in [
         ("role", role),
@@ -261,6 +277,7 @@ fn read_one(node: &AnyObject) -> Map<String, Value> {
         ("help", help),
         ("placeholder", placeholder),
         ("value", value),
+        ("level", level),
         ("identifier", identifier),
         ("enabled", Value::Bool(enabled)),
         ("focused", Value::Bool(focused)),
@@ -395,8 +412,26 @@ pub fn audit(tree: &Value, expect: &Value) -> Vec<String> {
                 "an image neither named nor left out",
             );
         }
-        if matches!(role, "AXHeading" | "Heading") && text(node, "title").is_empty() {
+        if role == "AXHeading" && text(node, "title").is_empty() {
             problem("empty-heading", node, &ancestors, "a heading with no text");
+        }
+        // VoiceOver says a heading's level from `AXHeadingLevel`, and before macOS 26 from its
+        // value, as WebKit and Chromium give both.
+        if role == "AXHeading"
+            && !(node["level"]
+                .as_u64()
+                .is_some_and(|level| (1..=6).contains(&level))
+                && node["value"].as_f64() == node["level"].as_u64().map(|level| level as f64))
+        {
+            problem(
+                "heading-level",
+                node,
+                &ancestors,
+                &format!(
+                    "a heading of level {} and value {}, not one level from 1 to 6",
+                    node["level"], node["value"]
+                ),
+            );
         }
         if subrole == "AXDialog" && !named {
             problem("dialog-name", node, &ancestors, "a dialog with no name");

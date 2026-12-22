@@ -603,9 +603,10 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   (on macOS) audits the first screens the Linux driver does, through the NSAccessibility objects
   AccessKit's macOS adapter makes, read in its own process from a view that is never shown, so no
   window opens and it needs no Accessibility permission: the sign-in screens, the conversation (with
-  focus in its message box once signed in), a message's menu, a dialog, and each section of
-  Settings. It exits non-zero on a violation of its rules (`support/ax.rs`), past those `KNOWN`
-  leaves standing for accesskit_macos's roles. The deployment is as the Linux driver's.
+  focus in its message box once signed in, and its message list a scroll area), a message's menu, a
+  dialog, and each section of Settings (with the headings a section has, each of its level). It
+  exits non-zero on a violation of its rules (`support/ax.rs`), a role VoiceOver does not know and a
+  heading that says no level among them. The deployment is as the Linux driver's.
 - **What Orca says.** `python3 gpui/desktop/linux/orca/check.py <origin> <directory> [screen…]`
   (from `client/`) drives the desktop app with keys while the Orca screen reader reads it, and
   judges by what Orca says, not by the tree: every stop of Tab, and of the arrows in lists, menus,

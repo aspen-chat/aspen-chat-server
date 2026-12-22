@@ -1682,6 +1682,53 @@ cp ../../Cargo.lock .   # ignored
 cargo test --features runtime_shaders,test-support
 ```
 
+## `accesskit_macos`
+
+- **Upstream:** [AccessKit/accesskit](https://github.com/AccessKit/accesskit), `platforms/macos`,
+  version 0.26.3 as published on crates.io (commit `c88605b9`): AccessKit's macOS adapter, which
+  `gpui_platform_macos` hands GPUI's tree to and which answers VoiceOver and every other client of
+  the macOS accessibility API. MIT OR Apache-2.0, `LICENSE-MIT` and `LICENSE-APACHE`; the parts
+  derived from Chromium are under `LICENSE.chromium`. The package names these files but does not
+  carry them, so they are the repository root's at the same commit.
+- **Imported in:** the commit "GPUI client: import accesskit_macos 0.26.3 to fork": the published
+  manifest, sources, changelog, and README, with the three licence texts.
+- **What differs:**
+  - A heading's role is `AXHeading` (AppKit's `NSAccessibilityHeadingRole`), the role WebKit and
+    Chromium give headings, and it says its level: as `AXHeadingLevel` (macOS 26), and as its value,
+    where WebKit and Chromium put it for earlier releases. 0.26.3 says `Heading`, a role VoiceOver
+    does not know, so VoiceOver can neither tell a heading nor move between headings. This is
+    AccessKit/accesskit#830's change, adapted to 0.26.3's API.
+  - A table answers for its structure, also from #830: its rows (its own and those of its row
+    groups), how many rows and columns it has, its column headers, and each row's and cell's place
+    in it. A count or index the app does not give is withheld (`isAccessibilitySelectorAllowed:`)
+    rather than said as 0. The client draws no table yet; this comes with #830 so the fork carries
+    it whole.
+  - A scroll view's role is `AXScrollArea`, as WebKit and Chromium say one. 0.26.3 says `AXUnknown`,
+    and VoiceOver says nothing of an unknown role as focus comes into it, nor its name: the message
+    list, among others, is silent.
+
+  Each change is marked `Aspen fork:`. Its manifest has a `[workspace]` table, marked.
+  `gpui_platform_macos`'s manifest patches this fork in, so that fork's tests build on it too.
+
+- **Upstream's own fix:** AccessKit/accesskit#830, open, for the heading and the tables; none for
+  the scroll view. GPUI 0.3.0 builds on 0.26. Drop this fork when the client moves to a GPUI release
+  whose `accesskit_macos` has both.
+
+### Running its tests
+
+`node::aspen_tests` holds the changes, since upstream has no unit tests of the adapter's roles; they
+read a node's role, value, and a table's rows from a tree made in the test, with no window. It is a
+workspace of its own, built on macOS only. CI runs it in `gpui-macos`:
+
+```sh
+cd client/gpui/forks/accesskit_macos
+cp ../../Cargo.lock .   # ignored
+cargo test
+```
+
+The client's `ax` driver audits the tree a running app answers with, and fails on a role VoiceOver
+does not know.
+
 ## `symphonia-format-isomp4`
 
 - **Upstream:** [pdeljanov/Symphonia](https://github.com/pdeljanov/Symphonia),
