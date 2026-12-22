@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The session bus's configuration: a session bus's, with no directory of services to start on
 /// request.
@@ -263,8 +265,10 @@ impl Auditor {
 /// Hands `window`'s accessibility to AccessKit's Unix adapter, as GPUI's Linux windows do their
 /// own, the window focused.
 pub fn attach(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    let delivered = Arc::new(AtomicBool::new(false));
     let attached = cx
         .update_window(window, |_, window, _| {
+            let delivered = delivered.clone();
             window.attach_a11y_adapter(|callbacks| {
                 let mut adapter = accesskit_unix::Adapter::new(
                     Activation(callbacks.activation),
@@ -272,14 +276,24 @@ pub fn attach(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
                     Deactivation(callbacks.deactivation),
                 );
                 adapter.update_window_focus_state(true);
-                Box::new(move |update| adapter.update_if_active(|| update))
+                Box::new(move |update| {
+                    adapter.update_if_active(|| {
+                        delivered.store(true, Ordering::Release);
+                        update
+                    })
+                })
             })
         })
         .unwrap();
     assert!(attached, "the window takes an adapter");
-    // The adapter asks for the tree from its own thread once the AT-SPI bus is up; the frames
-    // drawn from then on send it.
-    crate::support::drive::settle(cx, window, |window| window.is_a11y_active());
+    // The adapter asks for the tree from its own thread once the AT-SPI bus is up, and has only
+    // the window's root until a frame drawn after that sends it the rest; frames drawn before are
+    // dropped. The window may be active already (`HeadlessAppContext::read_accessibility`), so
+    // what is waited on is a frame's tree reaching the adapter, each turn drawing another.
+    crate::support::drive::settle_on(cx, window, "the adapter's first tree", |window| {
+        window.refresh();
+        delivered.load(Ordering::Acquire)
+    });
 }
 
 struct Activation(Box<dyn Fn() -> Option<accesskit::TreeUpdate> + Send>);
