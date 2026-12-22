@@ -605,6 +605,11 @@ Dialog:
     zh-HK: 取消
     zh-TW: 取消
     it: Annulla
+# Aspen fork: names the region the notifications show in.
+Notification:
+  region:
+    en: Notifications
+    es: "Notificaciones"
 Command:
   placeholder:
     en: Type a command or search...

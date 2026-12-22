@@ -167,6 +167,15 @@ impl HeadlessAppContext {
         self.platform.quit_count()
     }
 
+    /// Aspen fork: each window opened from now on, by this context or by the app, is read by
+    /// assistive technology from the start, so it writes its accessibility each frame and every
+    /// check that writing makes holds over every frame it draws: a debug build panics on a stop
+    /// of Tab with no node (`A11y::note_unexposed_stop`). An adapter can still be attached
+    /// (`Window::attach_a11y_adapter`).
+    pub fn read_accessibility(&self) {
+        self.platform.reads_accessibility.set(true);
+    }
+
     /// Opens a window for headless rendering.
     pub fn open_window<V: Render + 'static>(
         &mut self,

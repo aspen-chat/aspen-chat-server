@@ -445,6 +445,12 @@ impl TestWindow {
 
 impl PlatformWindow for TestWindow {
     fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
+        // Aspen fork: read from the start when the platform says so, as a window is when a screen
+        // reader is already running; the callbacks stay for an adapter attached later.
+        let platform = self.0.lock().platform.upgrade();
+        if platform.is_some_and(|platform| platform.reads_accessibility.get()) {
+            (callbacks.activation)();
+        }
         self.0.lock().a11y_callbacks = Some(callbacks);
     }
 

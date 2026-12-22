@@ -10,7 +10,7 @@ use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, AnyWindowHandle, App, AppContext, ClickEvent,
     Context, DismissEvent, ElementId, Entity, EventEmitter, FocusHandle, Global,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Rems, Render,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Subscription,
+    Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Subscription,
     SystemNotification, SystemNotificationResponse, WeakEntity, Window, WindowId, div,
     prelude::FluentBuilder, px, relative, rems,
 };
@@ -18,6 +18,7 @@ use gpui_base::{
     LogicalStyledExt as _, Toast as BaseToast, ToastManager, ToastMotion, ToastOptions, ToastStack,
     ToastStackState, ToastTransitionStatus,
 };
+use rust_i18n::t;
 
 use crate::{
     ActiveTheme as _, Edges, Icon, IconName, Sizable as _, StyledExt, TITLE_BAR_HEIGHT,
@@ -1159,6 +1160,11 @@ impl Render for NotificationList {
                 )
                 .placement(anchor)
                 .focus_handle(stack.focus_handle.clone())
+                // Aspen fork: Tab comes to the stack, so it is a region that says what it holds,
+                // as the web client's toast region is; with no role it would have no node, and a
+                // screen reader Tab brought to it would say only the window.
+                .role(Role::Region)
+                .aria_label(t!("Notification.region"))
                 // Aspen fork: a press on them, or between two, leaves the focus where it is, so
                 // what a dialog beneath them holds still hears Escape. Tab reaches them.
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -1330,6 +1336,34 @@ mod tests {
         flush_dismiss(cx);
 
         assert_eq!(right_id(cx), before);
+    }
+
+    /// Aspen fork: Tab comes to a stack, so assistive technology has a node for it to say, a
+    /// region named for what it holds; without one a debug build panics as it draws the stack.
+    #[gpui::test]
+    fn a_stack_is_a_named_region(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(Theme::default()));
+        let (root, cx) = cx.add_window_view(|window, cx| TestRoot {
+            list: cx.new(|cx| NotificationList::new(window, cx)),
+            other_focus: cx.focus_handle(),
+        });
+        cx.simulate_accessibility_activation();
+        let list = root.read_with(cx, |root, _| root.list.clone());
+        list.update_in(cx, |list, window, cx| {
+            list.push(Notification::info("saved").autohide(false), window, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+        let tree: serde_json::Value = serde_json::from_str(&tree.unwrap()).unwrap();
+        let regions: Vec<_> = tree["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|node| &node["aria"])
+            .filter(|aria| aria["role"] == "Region")
+            .map(|aria| aria["label"].clone())
+            .collect();
+        assert_eq!(regions, [serde_json::json!(t!("Notification.region"))]);
     }
 
     #[gpui::test]

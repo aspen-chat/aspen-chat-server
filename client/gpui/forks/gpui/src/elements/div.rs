@@ -5196,8 +5196,17 @@ mod tests {
         assert!(!holding("Read text").is_hidden());
     }
 
+    /// Which of the stops of Tab with no node `StopsView` draws beside those with one.
+    #[derive(Clone, Copy)]
+    enum Unexposed {
+        None,
+        NoRole,
+        NoId,
+    }
+
     struct StopsView {
         handles: [FocusHandle; 4],
+        unexposed: Unexposed,
     }
 
     impl Render for StopsView {
@@ -5212,19 +5221,51 @@ mod tests {
                         .aria_label("Named")
                         .track_focus(&named.clone().tab_stop(true)),
                 )
-                .child(div().id("bare").track_focus(&bare.clone().tab_stop(true)))
-                .child(div().track_focus(&anonymous.clone().tab_stop(true)))
                 .child(div().id("passed").track_focus(&passed.clone().tab_stop(false)))
+                .map(|this| match self.unexposed {
+                    Unexposed::None => this,
+                    Unexposed::NoRole => {
+                        this.child(div().id("bare").track_focus(&bare.clone().tab_stop(true)))
+                    }
+                    Unexposed::NoId => {
+                        this.child(div().track_focus(&anonymous.clone().tab_stop(true)))
+                    }
+                })
         }
     }
 
-    /// Aspen fork: a stop of Tab that has no node, for want of a role or of an element id, is
-    /// listed in the tree's debug dump, where an audit fails on it; one with a node is not, and
-    /// neither is what takes focus but is no stop.
+    /// Aspen fork: a stop of Tab with a node is no fault, and neither is what takes focus but is
+    /// no stop, though it has no node.
     #[gpui::test]
-    fn test_aspen_a11y_dump_lists_stops_without_a_node(cx: &mut TestAppContext) {
+    fn test_aspen_a11y_stops_with_nodes_are_no_fault(cx: &mut TestAppContext) {
+        assert_eq!(unexposed_stops(Unexposed::None, cx), Vec::<String>::new());
+    }
+
+    /// Aspen fork: a stop of Tab with no node for want of a role panics in a debug build, and is
+    /// listed in the tree's debug dump in a release build, where an audit fails on it.
+    #[gpui::test]
+    #[cfg_attr(debug_assertions, should_panic(expected = "a11y: Name(\"bare\") at "))]
+    fn test_aspen_a11y_a_stop_without_a_role_is_a_fault(cx: &mut TestAppContext) {
+        let unexposed = unexposed_stops(Unexposed::NoRole, cx);
+        assert_eq!(unexposed.len(), 1, "{unexposed:?}");
+        assert!(unexposed[0].starts_with("Name(\"bare\")"), "{unexposed:?}");
+    }
+
+    /// Aspen fork: so is one with no element id, which the tree leaves out whatever its role.
+    #[gpui::test]
+    #[cfg_attr(debug_assertions, should_panic(expected = "an element with no id"))]
+    fn test_aspen_a11y_a_stop_without_an_id_is_a_fault(cx: &mut TestAppContext) {
+        let unexposed = unexposed_stops(Unexposed::NoId, cx);
+        assert_eq!(unexposed.len(), 1, "{unexposed:?}");
+        assert!(unexposed[0].starts_with("an element with no id"), "{unexposed:?}");
+    }
+
+    /// The stops of Tab with no node in a frame of `StopsView` drawing `unexposed`, as the tree's
+    /// debug dump lists them.
+    fn unexposed_stops(unexposed: Unexposed, cx: &mut TestAppContext) -> Vec<String> {
         let window = AnyWindowHandle::from(cx.add_window(|_, cx| StopsView {
             handles: std::array::from_fn(|_| cx.focus_handle()),
+            unexposed,
         }));
         let callbacks = Rc::new(RefCell::new(None));
         cx.update_window(window, |_, window, _| {
@@ -5246,15 +5287,12 @@ mod tests {
             .unwrap()
             .expect("a dump of the frame's tree");
         let dump: serde_json::Value = serde_json::from_str(&dump).unwrap();
-        let unexposed: Vec<&str> = dump["unexposed_tab_stops"]
+        dump["unexposed_tab_stops"]
             .as_array()
             .expect("the stops with no node")
             .iter()
-            .map(|stop| stop.as_str().unwrap())
-            .collect();
-        assert_eq!(unexposed.len(), 2, "{unexposed:?}");
-        assert!(unexposed[0].starts_with("Name(\"bare\")"), "{unexposed:?}");
-        assert!(unexposed[1].starts_with("an element with no id"), "{unexposed:?}");
+            .map(|stop| stop.as_str().unwrap().to_owned())
+            .collect()
     }
 
     struct FarClickView {

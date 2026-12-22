@@ -237,10 +237,20 @@ impl A11y {
     }
 
     /// Aspen fork: tells of a stop of Tab drawn with no node, by what `describe` says of the
-    /// element: one with no role, or no element id, which the tree leaves out. The frame's list
-    /// of them is in [`crate::Window::debug_a11y_tree_json`], for audits to fail on.
+    /// element: one with no role, or no element id, which the tree leaves out. Tab comes to it and
+    /// a screen reader, finding nothing focused, says only the window, so a debug build panics, as
+    /// [`A11y::set_focus`] does on a node never made focusable; a release build lists it in
+    /// [`crate::Window::debug_a11y_tree_json`], for audits to fail on.
     pub(crate) fn note_unexposed_stop(&mut self, describe: impl FnOnce() -> String) {
-        self.unexposed_stops.push(describe());
+        let stop = describe();
+        if cfg!(debug_assertions) {
+            panic!(
+                "a11y: {stop} is a stop of Tab with no accessibility node, so a screen reader \
+                 that Tab brings to it says only the window. Give it an `.id(...)` and a \
+                 `.role(...)`, or make it no stop of Tab"
+            );
+        }
+        self.unexposed_stops.push(stop);
     }
 
     /// Report `node_id` as the currently-focused node, if it is present in the

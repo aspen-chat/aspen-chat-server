@@ -42,6 +42,12 @@ pub fn app() -> HeadlessAppContext {
     );
     // The network answers on its own threads, in real time.
     cx.allow_parking();
+    // Each window writes its accessibility from the start, so a debug build panics on a stop of
+    // Tab with no node anywhere a driver goes (`A11y::note_unexposed_stop`). A release build, which
+    // the budget driver times with accessibility off and then on, is left as a platform leaves it.
+    if cfg!(debug_assertions) {
+        cx.read_accessibility();
+    }
     cx.update(|cx| {
         gpui_kit::init(cx);
         aspen_gpui::fonts::install(cx).unwrap();

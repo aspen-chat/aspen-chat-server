@@ -272,10 +272,12 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - `Window::debug_a11y_tree_json` says where each node is (`bounds`, in physical pixels), so the
     web build's driver finds a control drawn on the canvas, which controls are `disabled`, so a
     driver or a test does not take one for a control that works, and what is `modal`, and lists the
-    frame's stops of Tab that have no node (`unexposed_tab_stops`, each by its element id and, in a
-    debug build, where it was made), which the client's `a11y` driver fails on: Tab comes to one and
-    a screen reader, finding nothing focused, says only the window. 0.3.0's JSON leaves all four
-    out, and only logs a focused element that has no node.
+    frame's stops of Tab that have no node (`unexposed_tab_stops`, each by its element id), which
+    the client's `a11y` driver fails on: Tab comes to one and a screen reader, finding nothing
+    focused, says only the window. A debug build panics on one as it prepaints it instead
+    (`A11y::note_unexposed_stop`, naming the element and where it was made), as on a focused node
+    never made focusable, whether or not the stop has focus. 0.3.0's JSON leaves all four out, and
+    only logs a focused element that has no node.
   - How far a box scrolls (`Interactivity::clamp_scroll_position`, the `ScrollHandle`'s
     `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
     its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
@@ -285,6 +287,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     when a frame is asked of them (`HeadlessAppContext::draw_on_frames`), so the client's `budget`
     driver measures how long input waits. 0.3.0's headless context draws a window as soon as
     anything in it changes and runs tasks until none is left.
+  - `HeadlessAppContext::read_accessibility` has each window opened from then on, by the context or
+    by the app, read by assistive technology from the start (the test platform's
+    `reads_accessibility`), so it writes its tree every frame and the checks that writing makes, the
+    panic on a stop of Tab with no node among them, hold over every screen the client's drivers
+    draw. 0.3.0's headless windows write no tree until a test activates each one.
 
   - `LiveImage` (`src/live_image.rs`, the web build's alone) is a picture read from a page's
     `<video>`: `surface` draws it fitted, clipped, rounded, faded, covered, and, where asked,
@@ -1370,7 +1377,10 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
     window's layer. 1.0.0 shows them only at the window's edges. The window's layer stays over the
     dialogs however many the window has opened (gpui-base's `stacked_at`, above), where 1.0.0 comes
     to draw dialogs over it as a window opens more of them. A press on them leaves the focus where
-    it is, so a dialog beneath still hears Escape; 1.0.0 gives them the focus.
+    it is, so a dialog beneath still hears Escape; 1.0.0 gives them the focus. Tab comes to each
+    stack of them, which is a region named "Notifications" (`Notification.region`), as the web
+    client's toast region is; 1.0.0's stack has no role, so a screen reader Tab brings to it says
+    only the window.
   - Each dialog, sheet, notification, tooltip, fallback native menu, and touch selection menu is
     drawn in the `gpui` fork's `contained`, and each dialog's and sheet's builder run by its
     `Window::attempt`, so a panic in one closes it alone (`WindowState::dialog_failed`,

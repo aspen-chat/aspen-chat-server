@@ -64,6 +64,9 @@ pub(crate) struct TestPlatform {
     quit_held: Cell<bool>,
     /// Aspen fork: how many times the app has quit (`quit`).
     quits: Cell<usize>,
+    /// Aspen fork: whether each window opened from now on is read by assistive technology from
+    /// the start (`HeadlessAppContext::read_accessibility`).
+    pub(crate) reads_accessibility: Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -277,6 +280,7 @@ impl TestPlatform {
             should_quit_callback: Default::default(),
             quit_held: Cell::new(false),
             quits: Cell::new(0),
+            reads_accessibility: Cell::new(false),
         })
     }
 

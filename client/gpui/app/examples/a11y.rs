@@ -215,7 +215,8 @@ fn keys_reach_all(
 
 /// A stop of Tab the tree has no node for, which no reading of the tree shows: Tab comes to it
 /// and a screen reader, finding nothing focused, says only the window. The window lists them in
-/// its tree's dump (the gpui fork's `A11y::note_unexposed_stop`).
+/// its tree's dump (the gpui fork's `A11y::note_unexposed_stop`) in a release build of this
+/// driver; a debug build panics on one as it draws it.
 #[cfg(target_os = "linux")]
 fn unexposed_stops(
     cx: &mut HeadlessAppContext,
