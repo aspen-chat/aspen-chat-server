@@ -22,6 +22,8 @@ mod support;
 use aspen_client_core::i18n::tr;
 use aspen_client_io::Io;
 use aspen_gpui::forced_colors::{self, SystemColors};
+use aspen_gpui::message_text::{self, MessageText};
+use aspen_gpui::text_boxes;
 use aspen_gpui::theme::{self, Choices, ContrastChoice, Look, Palette, SchemeChoice, selection};
 use aspen_wire::MessageId;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
@@ -378,6 +380,15 @@ fn colored(
         point(row.right(), link.bottom().max(tag.bottom())),
     );
     let tokens = cx.update(|cx| cx.global::<Look>().tokens());
+    // The tag's ground reaches past its text by the chip's reach, at the message text's size.
+    let chip_reach = cx
+        .update_window(window, |_, window, cx| {
+            MessageText::current(cx)
+                .sized(message_text::BODY)
+                .to_pixels(window.rem_size())
+                * text_boxes::CHIP_REACH
+        })
+        .unwrap();
     let scale = cx
         .update_window(window, |_, window, _| window.scale_factor())
         .unwrap();
@@ -412,8 +423,9 @@ fn colored(
         "the custom emoji is not drawn between the tag and the link"
     );
     println!("the emoji: {} pixels between the two", emoji.len());
-    // How many of the line's pixels are `color` within `of`, and how many outside both parts.
-    let split = |color: Rgba, of: Bounds<Pixels>| {
+    // How many of the line's pixels are `color` within `of` and `reach` past it, and how many
+    // outside both parts.
+    let split = |color: Rgba, of: Bounds<Pixels>, reach: Pixels| {
         let (mut within, mut astray) = (0, 0);
         for (x, y, pixel) in image.enumerate_pixels() {
             let at = point(px(x as f32 / scale), px(y as f32 / scale));
@@ -421,7 +433,7 @@ fn colored(
                 continue;
             }
             // Glyphs may reach a pixel past the box their advances make.
-            if of.dilate(px(1.)).contains(&at) {
+            if of.dilate(px(1.) + reach).contains(&at) {
                 within += 1;
             } else if !link.dilate(px(1.)).contains(&at) && !tag.dilate(px(1.)).contains(&at) {
                 astray += 1;
@@ -429,18 +441,18 @@ fn colored(
         }
         (within, astray)
     };
-    for (part, color, of) in [
-        ("the link", tokens.accent, link),
-        ("the tag", tokens.accent_strong, tag),
-        ("the tag's ground", tokens.accent_soft, tag),
+    for (part, color, of, reach) in [
+        ("the link", tokens.accent, link, px(0.)),
+        ("the tag", tokens.accent_strong, tag, px(0.)),
+        ("the tag's ground", tokens.accent_soft, tag, chip_reach),
     ] {
-        let (within, astray) = split(color, of);
+        let (within, astray) = split(color, of, reach);
         println!("{part}: {within} pixels where it lies, {astray} elsewhere on its line");
         assert!(within > 20, "{part} is not drawn in its colour");
         assert_eq!(astray, 0, "text beside {part} is drawn in its colour");
     }
     for (part, of) in [("the link", link), ("the tag", tag)] {
-        let (within, _) = split(tokens.ink, of);
+        let (within, _) = split(tokens.ink, of, px(0.));
         assert_eq!(
             within, 0,
             "{part} is drawn in the ink of the text around it"

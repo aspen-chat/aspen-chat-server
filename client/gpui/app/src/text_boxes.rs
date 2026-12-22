@@ -10,6 +10,10 @@ use std::ops::Range;
 /// How far a box's corners are rounded.
 const RADIUS: Pixels = px(4.);
 
+/// How far a tag's or an app link's box ([`TextBox::chip`]) reaches past its text on either side,
+/// in the text's size.
+pub const CHIP_REACH: f32 = 0.125;
+
 /// What is drawn behind `range`, bytes of the text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextBox {
@@ -40,7 +44,7 @@ impl TextBox {
             range,
             ground: tokens.accent_soft.into(),
             border: None,
-            reach: 0.125,
+            reach: CHIP_REACH,
             height: 1.3,
         }
     }
