@@ -137,7 +137,7 @@ class World:
 
 def make(origin: str) -> World:
     """Two people, `Maya Reed`, whom the app signs in as, and `Tomas Bell`, with a community, a DM,
-    and one message of each kind."""
+    one message of each kind, and two messages pinned and two saved."""
     tag = str(time.time_ns())[-10:-3]
     earned = device(origin)
     maya = Person(origin, earned, f"maya{tag}", "Maya Reed")
@@ -209,8 +209,13 @@ def make(origin: str) -> World:
     tomas.call("POST", f"/messages/{soup}/thread/messages", reply)
     heard("a thread's start", maya, "Who brings the soup 1 reply")
 
-    maya.post(news, "The news channel is open")
+    opened = maya.post(news, "The news channel is open")
     tomas.post(news, f"Welcome <@{maya.id}>")
+    # Two rows in each of the lists of messages out of their channels, whose keys are their own.
+    for message in (jobs, shipped):
+        maya.call("PUT", f"/messages/{message}/pin")
+    for message in (jobs, opened):
+        maya.call("PUT", f"/users/@me/saved-messages/{message}")
     dm = maya.call("POST", "/users/@me/dms", {"recipients": [tomas.id]})["id"]
     tomas.post(dm, "Hello from the DM")
     return World(

@@ -12,7 +12,7 @@ use crate::failure::{failure_text, say_failure};
 use crate::heard::joined;
 use crate::icons::Icon;
 use crate::layout::accent_words;
-use crate::listed::{self, Listed, RowAction, go_link, unread_mark};
+use crate::listed::{self, Listed, RowAction, RowStops, go_link, item, stop_at, unread_mark};
 use crate::named_menu::NamedContextMenu as _;
 use crate::theme::ActiveTokens as _;
 use aspen_client_api::ReadPosition;
@@ -54,6 +54,8 @@ pub(super) struct FeedState {
     /// How many of the Unread tab's entries are shown.
     unread_shown: usize,
     marking: bool,
+    /// The keyboard's way through the entries, made as they are first drawn.
+    stops: Option<Entity<RowStops>>,
 }
 
 /// What has been read of one deployment's feed, newest first.
@@ -172,6 +174,19 @@ enum Item {
     },
 }
 
+impl Entry {
+    /// What the feed's focus knows it by ([`RowStops`]): its deployment and its message, channel,
+    /// or thread, whose ids no two of its entries share.
+    fn key(&self) -> SharedString {
+        let id = match self.item {
+            Item::Message(id) => id.0,
+            Item::Channel { channel, .. } => channel.0,
+            Item::Thread { thread, .. } => thread.0,
+        };
+        format!("{}-{id}", self.domain.as_deref().unwrap_or("home")).into()
+    }
+}
+
 /// The domain a merged list's key names: the home's key is empty, as `merge` keys it.
 fn domain_of(key: &str) -> Option<String> {
     (!key.is_empty()).then(|| key.to_owned())
@@ -249,6 +264,7 @@ impl Personal {
             reloads: self.feed.reloads,
             unread_shown: UNREAD_PAGE,
             marking: false,
+            stops: self.feed.stops.take(),
         };
         for domain in domains {
             self.read_feed_page(domain, None, cx);
@@ -457,6 +473,11 @@ impl Personal {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tokens = cx.tokens();
+        let stops = self
+            .feed
+            .stops
+            .get_or_insert_with(|| cx.new(|cx| RowStops::new(window, cx)))
+            .clone();
         let tab = self.feed.tab.unwrap_or(ActivityTab::Unread);
         let selected = ActivityTab::ALL
             .iter()
@@ -523,10 +544,18 @@ impl Personal {
             for (domain, sync, thread) in threads {
                 self.composer_for(domain, sync, thread, window, cx);
             }
+            let mut keys = Vec::new();
             let drawn: Vec<AnyElement> = entries
                 .iter()
-                .filter_map(|entry| self.entry(entry, column, cx))
+                .filter_map(|entry| {
+                    let key = entry.key();
+                    let focus = stops.update(cx, |stops, cx| stops.focus_of(&key, cx));
+                    let drawn = self.entry(entry, focus, column, cx)?;
+                    keys.push(key);
+                    Some(drawn)
+                })
                 .collect();
+            stops.update(cx, |stops, cx| stops.drew(keys, window, cx));
             let older = self.feed.more_to_read() || (unread_tab && total > self.feed.unread_shown);
             let list = if drawn.is_empty() {
                 let none = match (self.feed.everything_hidden(), tab) {
@@ -541,6 +570,7 @@ impl Personal {
                     div()
                         .id("activity-none")
                         .test_support()
+                        .track_focus(stops.read(cx).nothing())
                         .aria_label(none.clone())
                         .px_2()
                         .text_sm()
@@ -565,7 +595,7 @@ impl Personal {
                         )
                     })
                     .child(
-                        v_flex()
+                        RowStops::moves(&stops, v_flex())
                             .id("activity-list")
                             .test_support()
                             .role(Role::List)
@@ -574,6 +604,8 @@ impl Personal {
                             } else {
                                 tr::activity::heading()
                             })
+                            // Said as focus comes into the list, not from row to row.
+                            .aria_description(tr::heard::moving())
                             .gap_1()
                             .children(drawn),
                     )
@@ -649,14 +681,23 @@ impl Personal {
         self.composers.insert(key, composer);
     }
 
-    fn entry(&self, entry: &Entry, column: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The entry drawn, its focus `focus` ([`RowStops::focus_of`]).
+    fn entry(
+        &self,
+        entry: &Entry,
+        focus: FocusHandle,
+        column: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let scope = self.scope(entry.domain.as_deref())?;
         match entry.item {
-            Item::Message(id) => self.feed_item(scope, id, column, cx),
+            Item::Message(id) => self.feed_item(scope, id, focus, column, cx),
             Item::Channel { channel, newest } => {
-                self.channel_item(scope, channel, newest, column, cx)
+                self.channel_item(scope, channel, newest, focus, column, cx)
             }
-            Item::Thread { thread, newest } => self.thread_item(scope, thread, newest, column, cx),
+            Item::Thread { thread, newest } => {
+                self.thread_item(scope, thread, newest, focus, column, cx)
+            }
         }
     }
 
@@ -666,6 +707,7 @@ impl Personal {
         &self,
         scope: Scope<'_>,
         id: MessageId,
+        focus: FocusHandle,
         column: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -690,6 +732,7 @@ impl Personal {
             actions,
             unread,
             column,
+            focus: Some(focus),
         };
         Some(listed::row(
             listed,
@@ -745,6 +788,7 @@ impl Personal {
         scope: Scope<'_>,
         channel: ChannelId,
         newest: MessageId,
+        focus: FocusHandle,
         column: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -778,7 +822,7 @@ impl Personal {
         let destination = place
             .place
             .map(|_| place.destination(channel, None).at(scope.domain));
-        let head = self.entry_head(
+        let (head, said) = self.entry_head(
             scope,
             &format!("channel-{}", channel.0),
             true,
@@ -804,18 +848,19 @@ impl Personal {
                 cx,
             ),
         };
-        Some(
+        Some(item(
+            SharedString::from(format!("entry-item-{}", channel.0)),
             v_flex()
                 .id(SharedString::from(format!("entry-{}", channel.0)))
                 .test_support()
-                .role(Role::ListItem)
-                .aria_label(place.line)
+                .role(Role::Article)
+                .aria_label(said)
+                .map(|entry| stop_at(entry, &focus, cx))
                 .gap_1()
                 .py_1p5()
                 .child(head)
-                .child(messages)
-                .into_any_element(),
-        )
+                .child(messages),
+        ))
     }
 
     /// A thread with replies in the feed: where the thread is, whether its newest reply is
@@ -827,6 +872,7 @@ impl Personal {
         scope: Scope<'_>,
         thread: ChannelId,
         newest: MessageId,
+        focus: FocusHandle,
         column: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -853,7 +899,7 @@ impl Personal {
             .map(|_| place.destination(thread, None).at(scope.domain));
         let community = place.community;
         drop(store);
-        let head = self.entry_head(
+        let (head, said) = self.entry_head(
             scope,
             &format!("thread-{}", thread.0),
             unread,
@@ -877,12 +923,14 @@ impl Personal {
                 cx,
             ),
         };
-        Some(
+        Some(item(
+            SharedString::from(format!("entry-item-{}", thread.0)),
             v_flex()
                 .id(SharedString::from(format!("entry-{}", thread.0)))
                 .test_support()
-                .role(Role::ListItem)
-                .aria_label(place.line)
+                .role(Role::Article)
+                .aria_label(said)
+                .map(|entry| stop_at(entry, &focus, cx))
                 .gap_1()
                 .py_1p5()
                 .child(head)
@@ -890,10 +938,19 @@ impl Personal {
                 .children(
                     self.composers
                         .get(&(scope.domain.map(str::to_owned), thread))
-                        .map(|composer| div().px_2().child(composer.clone())),
-                )
-                .into_any_element(),
-        )
+                        .map(|composer| {
+                            // Up and Down in the box are its own, never the feed's.
+                            div()
+                                .px_2()
+                                .on_key_down(|event, _, cx| {
+                                    if matches!(event.keystroke.key.as_str(), "up" | "down") {
+                                        cx.stop_propagation();
+                                    }
+                                })
+                                .child(composer.clone())
+                        }),
+                ),
+        ))
     }
 
     /// An entry's messages, under a line along their start edge; one gone since leaves it.
@@ -930,6 +987,7 @@ impl Personal {
                     actions: Vec::new(),
                     unread: false,
                     column: column - 16.,
+                    focus: None,
                 };
                 let row = listed::row(
                     listed,
@@ -956,7 +1014,8 @@ impl Personal {
     }
 
     /// The head of a channel's or thread's entry: whether it is unread, where it is, its count,
-    /// and its actions, which right-clicking it offers by name too (`EntryMenu`).
+    /// and its actions, which right-clicking it offers by name too (`EntryMenu`); and what it
+    /// says, which names the entry.
     #[allow(clippy::too_many_arguments)]
     fn entry_head(
         &self,
@@ -970,7 +1029,7 @@ impl Personal {
         newest: MessageId,
         thread: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> (AnyElement, String) {
         let tokens = cx.tokens();
         let mark_read = unread.then(|| mark_read_action(scope.sync, channel, newest));
         let menu_mark = mark_read.clone();
@@ -984,7 +1043,7 @@ impl Personal {
                 .chain([place.clone()])
                 .chain(count.clone()),
         );
-        div()
+        let head = div()
             .id(SharedString::from(format!("{id}-head")))
             .child(
                 h_flex()
@@ -1016,7 +1075,7 @@ impl Personal {
                     .children(destination.map(|destination| {
                         go_link(
                             SharedString::from(format!("{id}-go")),
-                            said,
+                            None,
                             destination,
                             None,
                             &self.navigate,
@@ -1063,7 +1122,8 @@ impl Personal {
                     )
                 })
             })
-            .into_any_element()
+            .into_any_element();
+        (head, said)
     }
 
     /// Marks every entry shown and every thread read so far read, each through its own

@@ -9,7 +9,7 @@ use super::Personal;
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::layout::accent_words;
-use crate::listed::{self, Listed, RowAction};
+use crate::listed::{self, Listed, RowAction, RowStops};
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_api::SavedMessage;
@@ -29,6 +29,8 @@ pub(super) struct SavedState {
     shown: usize,
     /// Each deployment's read, by domain (`None` for the home).
     reads: HashMap<Option<String>, SavedRead>,
+    /// The keyboard's way through the list, made as it is first drawn.
+    stops: Option<Entity<RowStops>>,
 }
 
 impl Default for SavedState {
@@ -36,6 +38,7 @@ impl Default for SavedState {
         SavedState {
             shown: SAVED_PAGE as usize,
             reads: HashMap::new(),
+            stops: None,
         }
     }
 }
@@ -117,8 +120,18 @@ impl Personal {
         }
     }
 
-    pub(super) fn saved_page(&mut self, column: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn saved_page(
+        &mut self,
+        column: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let tokens = cx.tokens();
+        let stops = self
+            .saved
+            .stops
+            .get_or_insert_with(|| cx.new(|cx| RowStops::new(window, cx)))
+            .clone();
         let saves = self.saves();
         let mut failed: Vec<(Option<String>, String)> = self
             .saved
@@ -143,6 +156,7 @@ impl Personal {
                 ))
         });
         if saves.is_empty() {
+            stops.update(cx, |stops, cx| stops.drew(Vec::new(), window, cx));
             return v_flex()
                 .gap_3()
                 .children(problems)
@@ -150,6 +164,7 @@ impl Personal {
                     div()
                         .id("saved-none")
                         .test_support()
+                        .track_focus(stops.read(cx).nothing())
                         .aria_label(tr::saved::none())
                         .px_2()
                         .text_sm()
@@ -162,6 +177,7 @@ impl Personal {
         let more = saves.len() > shown;
         // Where each save stands among its deployment's, which says whether its page was read.
         let mut placed: HashMap<Option<String>, usize> = HashMap::new();
+        let mut drawn = Vec::new();
         let rows: Vec<AnyElement> = saves
             .iter()
             .take(shown)
@@ -181,8 +197,12 @@ impl Personal {
                 let place = message
                     .map(|message| channel_place(&store, message.channel_id, domain.as_deref()));
                 let (sync, id) = (scope.sync.clone(), save.message);
+                let key =
+                    SharedString::from(format!("{}-{}", domain.as_deref().unwrap_or("home"), id.0));
+                let focus = stops.update(cx, |stops, cx| stops.focus_of(&key, cx));
+                drawn.push(key.clone());
                 let remove = RowAction {
-                    id: format!("unsave-{}-{}", domain.as_deref().unwrap_or("home"), id.0).into(),
+                    id: format!("unsave-{key}").into(),
                     label: tr::saved::remove().into(),
                     icon: Icon::X,
                     run: Rc::new(move |window, cx| {
@@ -202,6 +222,7 @@ impl Personal {
                         actions: vec![remove],
                         unread: false,
                         column,
+                        focus: Some(focus),
                     },
                     scope.bodies,
                     scope.sync,
@@ -211,6 +232,7 @@ impl Personal {
                 ))
             })
             .collect();
+        stops.update(cx, |stops, cx| stops.drew(drawn, window, cx));
         let reading =
             self.saved.reads.values().any(|read| read.reading.is_some()) && rows.is_empty();
         v_flex()
@@ -224,11 +246,13 @@ impl Personal {
                 )
             })
             .child(
-                v_flex()
+                RowStops::moves(&stops, v_flex())
                     .id("saved-list")
                     .test_support()
                     .role(Role::List)
                     .aria_label(tr::saved::heading())
+                    // Said as focus comes into the list, not from row to row.
+                    .aria_description(tr::heard::moving())
                     .gap_1()
                     .children(rows),
             )

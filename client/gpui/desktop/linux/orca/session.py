@@ -63,7 +63,7 @@ class Stop:
             node.get_name() or "",
             node.get_description() or "",
             unsaid_text(node),
-            f"{node.app.bus_name}{node.path}" if node.app else str(node.path),
+            path_of(node),
         )
 
     @property
@@ -73,6 +73,11 @@ class Stop:
 
     def __str__(self) -> str:
         return f"{self.role} {self.name!r}"
+
+
+def path_of(node: Atspi.Accessible) -> str:
+    """Where `node` is, which names it among every program's."""
+    return f"{node.app.bus_name}{node.path}" if node.app else str(node.path)
 
 
 def unsaid_text(node: Atspi.Accessible) -> list[str]:
@@ -388,6 +393,42 @@ class Session:
                 yield child
                 yield from cls._beneath_in_order(child)
 
+    def within(self, path: str) -> bool:
+        """Whether focus is on what is at `path`, or on something beneath it."""
+        node = self.focus
+        while node is not None:
+            if path_of(node) == path:
+                return True
+            node = node.get_parent()
+        return False
+
+    def in_a_row(self) -> bool:
+        """Whether focus is beneath a row that takes focus itself, whose controls are its own,
+        not one of a list of them."""
+        node = self.focus.get_parent() if self.focus is not None else None
+        while node is not None:
+            if node.get_role_name() in ("list item", "article") and node.get_state_set().contains(
+                Atspi.StateType.FOCUSABLE
+            ):
+                return True
+            node = node.get_parent()
+        return False
+
+    def controls_beneath(self) -> dict[str, str]:
+        """The controls beneath what focus is on that the keyboard is owed a way to, by path, as
+        `pressable` finds them."""
+        found: dict[str, str] = {}
+        if self.focus is not None:
+            for at in range(self.focus.get_child_count()):
+                if child := self.focus.get_child_at_index(at):
+                    self._gather(child, found)
+        return found
+
+    def parent_role(self) -> str:
+        """The role of what holds what focus is on."""
+        parent = self.focus.get_parent() if self.focus is not None else None
+        return (parent.get_role_name() or "") if parent is not None else ""
+
     def within_article(self) -> bool:
         """Whether focus is in a message, on it or on something in it."""
         node = self.focus
@@ -406,30 +447,31 @@ class Session:
         and so is what an open menu holds, which the arrows go through."""
         found: dict[str, str] = {}
 
-        def gather(node: Atspi.Accessible) -> None:
-            node.clear_cache_single()
-            if node.get_role_name() in ("article", "menu"):
-                return
-            states, action = node.get_state_set(), node.get_action_iface()
-            offers = action is not None and action.get_n_actions() > 0
-            if offers and all(states.contains(state) for state in self.REACHED):
-                stop = Stop.of(node)
-                found[stop.path] = str(stop)
-            for at in range(node.get_child_count()):
-                if child := node.get_child_at_index(at):
-                    gather(child)
-
         def is_dialog(node: Atspi.Accessible) -> bool:
             return node.get_state_set().contains(Atspi.StateType.MODAL)
 
         # The deepest come first, so a dialog over a dialog is found before it.
         over = next(self._walk(is_dialog), None)
         if over is not None:
-            gather(over)
+            self._gather(over, found)
         else:
             for frame in self._walk(lambda node: node.get_role_name() == "frame"):
-                gather(frame)
+                self._gather(frame, found)
         return found
+
+    def _gather(self, node: Atspi.Accessible, found: dict[str, str]) -> None:
+        """Adds to `found` the controls at and beneath `node`, as `pressable` counts them."""
+        node.clear_cache_single()
+        if node.get_role_name() in ("article", "menu"):
+            return
+        states, action = node.get_state_set(), node.get_action_iface()
+        offers = action is not None and action.get_n_actions() > 0
+        if offers and all(states.contains(state) for state in self.REACHED):
+            stop = Stop.of(node)
+            found[stop.path] = str(stop)
+        for at in range(node.get_child_count()):
+            if child := node.get_child_at_index(at):
+                self._gather(child, found)
 
     @staticmethod
     def _focused(node: Atspi.Accessible) -> bool:

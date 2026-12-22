@@ -10,7 +10,8 @@ and the app is a build that signs in over plain HTTP (`cargo build --release -p 
 --features loopback-http`), `target/release/aspen-desktop` unless `--app` names another.
 
 On every screen (`SCREENS`, all unless some are named) it goes through each stop of the Tab key and
-back with Shift+Tab, with the arrows inside lists, menus, and tabs, and fails on a stop where Orca
+back with Shift+Tab, with the arrows inside lists, menus, and tabs, and with Tab into each row of a
+list that holds its controls as stops only while focus is in it, and fails on a stop where Orca
 says nothing, or says it without its name, its description, or the text drawn in it, on a key that
 leaves focus on nothing (signing in among them), on Return that opens something in silence, and on a
 slider not said by the value drawn beside it as an arrow moves it. Then it leaves the screen, comes
@@ -171,6 +172,7 @@ class Check:
         if stop.role not in self.ARROWS:
             return reached
         most = self.MOST_MESSAGES if stop.role == "article" else self.MOST_STOPS
+        reached |= self.into_row(stop)
         for key in self.ARROWS[stop.role]:
             start = self.session.stop()
             this_way = {start.path} if start else set()
@@ -179,8 +181,35 @@ class Check:
                 if not self.heard(heard) or not heard.moved or heard.stop.path in this_way:
                     break
                 this_way.add(heard.stop.path)
+                reached |= self.into_row(heard.stop)
             reached |= this_way
         return reached
+
+    def into_row(self, row) -> set[str]:
+        """Goes with Tab through the controls of `row`, a row of a list that holds them as stops
+        only while focus is in it, as a person reaches them, then back to `row` with Shift+Tab, and
+        answers what Tab came to; fails on a control in it Tab did not come to. The messages of a
+        channel, articles of no list, are gone through by `messages`."""
+        listed = row.role == "list item" or (
+            row.role == "article" and self.session.parent_role() == "list item"
+        )
+        controls = self.session.controls_beneath() if listed else {}
+        if not controls:
+            return set()
+        came: set[str] = set()
+        for _ in range(self.MOST_STOPS):
+            heard = self.session.press("Tab")
+            # Tab goes round a popover, back to the row.
+            if not self.heard(heard) or heard.stop.path in (row.path, *came):
+                break
+            if not self.session.within(row.path):
+                break
+            came.add(heard.stop.path)
+        for path, control in controls.items():
+            if path not in came:
+                self.fault(f"Tab from {row} never came to {control} in it")
+        self.reach(row.name, "Shift+Tab", row.role)
+        return came
 
     def slide(self, stop) -> None:
         """Moves a slider a step and back, holding that Orca says each value as it is drawn beside
@@ -291,7 +320,8 @@ class Check:
 
     def reach_link(self, name: str) -> None:
         """Goes to the link named `name` as a person does where a list of links is one stop of Tab:
-        to the list, then through it by the arrows."""
+        to the list, then through it by the arrows. A link in a row of its own is one of the row's
+        controls, which Tab goes on past."""
         passed: list[str] = []
 
         def there() -> bool:
@@ -308,7 +338,7 @@ class Check:
 
         for _ in range(self.MOST_STOPS):
             stop = self.session.stop()
-            if stop is not None and stop.role == "link":
+            if stop is not None and stop.role == "link" and not self.session.in_a_row():
                 below = through("Down")
                 if not there():
                     above = through("Up") - below
