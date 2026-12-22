@@ -753,9 +753,12 @@ and holds the view by the row at its top and an offset into it. It does what the
   or not the row shows them; whom it answers; its words (`markdown::words`: without marks, a custom
   emoji by name, a tag and a link within Aspen as they are shown, and a hidden spoiler as "hidden
   spoiler", never its words); what it carries (files with their descriptions, a poll, a card,
-  reactions), that it tags the reader, is edited, pinned, or has replies; and last when it was sent.
-  A notice, a call, and a closed blocked run are named by all they say. The name follows what the
-  message says (`conversation::hearing`), but for the row focus is in, whose name keeps still while
+  reactions), that it tags the reader, is edited, pinned, or has replies; a poll's line beneath its
+  choices as its card draws it (the votes cast, how it is answered, and "Closes in …" or "Closed");
+  and last when it was sent. A notice, a call, and a closed blocked run are named by all they say.
+  The name follows what the message says (`conversation::hearing`), read again on a change of a
+  record it was read from and, for what changes with time alone (a poll's time left), at the moment
+  its text next changes (`Heard::until`), but for the row focus is in, whose name keeps still while
   the message says the same, reactions and the marks after its words left to be heard when the row
   is next come to: Orca reads a focused name again, whole, each time it changes. Every message the
   window holds is told to assistive technology, drawn or not: a message out of view is an article of

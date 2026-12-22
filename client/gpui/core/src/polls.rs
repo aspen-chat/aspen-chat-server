@@ -210,6 +210,27 @@ pub fn share_percent(poll: &Poll, index: u32) -> u32 {
     u32::try_from((count * 200 + total) / (total * 2)).unwrap_or(100)
 }
 
+/// How many milliseconds from `now_ms` until [`remaining_text`] reads otherwise: as the least
+/// unit it shows next falls a whole step (an hour while days are shown, a minute while hours are,
+/// else a second), and as the poll closes. `None` once `closes_at_ms` has passed.
+pub fn remaining_text_changes_in(closes_at_ms: i64, now_ms: i64) -> Option<i64> {
+    let left = closes_at_ms - now_ms;
+    if left <= 0 {
+        return None;
+    }
+    let shown = time_left(closes_at_ms, now_ms);
+    let step: i64 = if shown.days > 0 {
+        3_600_000
+    } else if shown.hours > 0 {
+        60_000
+    } else {
+        1_000
+    };
+    // The text reads whole units of what is left, rounded down: it changes the moment what is
+    // left falls below the next whole step, one millisecond past a time left that is a step's.
+    Some(left % step + 1)
+}
+
 /// When a card showing the poll is drawn again to keep its time left current, from `now_ms` on
 /// its server's clock: every second in its last hour, when seconds are shown, and every minute
 /// before that; never once it is closed.
@@ -326,6 +347,36 @@ mod tests {
             outcome_text(&poll(&[2, 2, 1]), nobody),
             tr::poll::tie("o0, o1", 2)
         );
+    }
+
+    #[test]
+    fn the_time_left_reads_otherwise_as_its_least_unit_falls() {
+        let closes = at("2026-12-22T12:00:00Z");
+        let changes = |now: &str| remaining_text_changes_in(closes, at(now));
+        // 1 d 2 h 30 m left: hours are the least unit shown, which falls in 30 minutes.
+        assert_eq!(changes("2026-12-21T09:30:00Z"), Some(1_800_001));
+        // 23 h 58 m 30 s: minutes, falling in 30 seconds.
+        assert_eq!(changes("2026-12-21T12:01:30Z"), Some(30_001));
+        // Exactly 23 h 58 m: one millisecond more and it reads 23 h 57 m.
+        assert_eq!(changes("2026-12-21T12:02:00Z"), Some(1));
+        // 59 m 59.5 s: seconds.
+        let near = closes - 3_599_500;
+        assert_eq!(remaining_text_changes_in(closes, near), Some(501));
+        for now in [near, closes - 60_000, closes - 1_500] {
+            let next = now + remaining_text_changes_in(closes, now).unwrap();
+            assert_ne!(
+                remaining_text(closes, now),
+                remaining_text(closes, next),
+                "{now}"
+            );
+            assert_eq!(
+                remaining_text(closes, now),
+                remaining_text(closes, next - 1),
+                "{now}"
+            );
+        }
+        assert_eq!(remaining_text_changes_in(closes, closes), None);
+        assert_eq!(remaining_text_changes_in(closes, closes + 5), None);
     }
 
     #[test]
