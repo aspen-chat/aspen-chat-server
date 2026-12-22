@@ -4244,3 +4244,49 @@ fn a_channel_whose_read_failed_is_asked_for_again_on_the_next_connection() {
     h.run();
     assert_eq!(h.asked(&channel), 2);
 }
+
+#[test]
+fn a_read_replayed_from_before_a_bootstrap_leaves_the_tags_it_counted() {
+    // Joining set the caller's position at the join, with no tags past it; a tag came after,
+    // which the bootstrap counted. The stream's replay of the last minute then brings the join's
+    // `channelRead`, whose count is from before the tag.
+    let communities = |request: &Request| {
+        (path(request) == "/api/v1/users/@me/communities").then(|| {
+            json(
+                200,
+                json!({
+                    "data": [record_json("community", json!({ "id": COMMUNITY, "name": "First" }))],
+                    "included": {
+                        "channels": [record_json("channel", json!({
+                            "id": channel_at(1), "name": "c1", "community": COMMUNITY,
+                        }))],
+                        "readStates": [{
+                            "channel": channel_at(1), "lastRead": message_at(1),
+                            "lastMessage": message_at(5), "mentions": 1,
+                        }],
+                        "userCommunities": [record_json(
+                            "membership",
+                            json!({ "community": COMMUNITY, "user": ME, "sortIndex": 0 }),
+                        )],
+                    },
+                }),
+            )
+        })
+    };
+    let joined = json!({
+        "serverEvent": "channelRead", "channel": channel_at(1),
+        "lastRead": message_at(1), "mentions": 0,
+    });
+    let mut h = harness(
+        communities,
+        vec![Connection::open(vec![
+            ready(true, None),
+            event(1, joined),
+            caught_up(),
+        ])],
+    );
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live, "{:?}", h.sync.last_error());
+    assert_eq!(h.sync.store().mentions(nth_channel(1)), 1);
+}

@@ -221,9 +221,20 @@ impl RecordStore {
                 } else if let Some(state) = self.read_states.get(&channel)
                     && last_read >= state.last_read
                 {
-                    // The tags it counts are those past `last_read`: they hold for a position this
-                    // device has already moved to itself, and not for one it has moved past.
-                    let mentions = mentions.map(|count| i32::try_from(count).unwrap_or(i32::MAX));
+                    // The tags it counts are those past `last_read` as it was made: they hold for
+                    // a position it moves this device on to, and for one this device moved to
+                    // itself and awaits the count of, but not for one held from a later read,
+                    // which tags made since may have added to.
+                    let awaited = self
+                        .counts_awaited
+                        .get(&channel)
+                        .is_some_and(|at| *at <= last_read);
+                    if awaited {
+                        self.counts_awaited.remove(&channel);
+                    }
+                    let mentions = mentions
+                        .filter(|_| last_read > state.last_read || awaited)
+                        .map(|count| i32::try_from(count).unwrap_or(i32::MAX));
                     if last_read > state.last_read
                         || mentions.is_some_and(|count| count != state.mentions)
                     {

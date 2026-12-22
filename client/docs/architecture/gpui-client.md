@@ -291,8 +291,11 @@ The deployment announces a change just before committing it
 as its event arrives may answer with what stood before the change, and nothing would ask again.
 Every read made because of an event therefore waits for `Sync::committed` (`COMMIT_ALLOWANCE`)
 first: a community's access, the tags left in a channel read partway (on a deployment whose
-`channelRead` predates its `mentions`; otherwise the event's count is taken), what a block changes,
-a reaction summary's next name, the account's preferences, report cases, and the email and security
+`channelRead` predates its `mentions`; otherwise the event's count is taken where it moves the
+position, or answers a position this device moved to itself, `RecordStore`'s `counts_awaited`, and
+not where it only repeats the position held, as the stream's replay of a read from before a
+bootstrap does, whose count is from before tags the bootstrap counted), what a block changes, a
+reaction summary's next name, the account's preferences, report cases, and the email and security
 panels. A channel's bot commands are let go of as the event arrives and once more after the wait.
 
 A commit may take longer than that, so where an answer shows that it came too early the read is made

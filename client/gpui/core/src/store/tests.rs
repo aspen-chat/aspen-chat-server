@@ -1511,13 +1511,22 @@ fn a_read_elsewhere_brings_the_tags_it_left() {
     store.apply_event(read(4, Some(2)));
     let held = store.read_state(cid(1)).unwrap();
     assert_eq!((held.last_read, held.mentions), (mid(4), 2));
-    // This device read to there itself first: the count is still the one past it.
-    store.apply_event(read(4, Some(1)));
+    // A read at the position held, from before what it was held from, counted tags since
+    // joined by others, as the stream's replay of a read from before a bootstrap does.
+    store.apply_event(read(4, Some(0)));
+    assert_eq!(store.mentions(cid(1)), 2);
+    // This device read to there itself first: the server's read counts what is past it.
+    store.set_last_read(cid(1), mid(5));
+    assert_eq!(store.mentions(cid(1)), 2, "awaiting the count");
+    store.apply_event(read(5, Some(1)));
+    assert_eq!(store.mentions(cid(1)), 1);
+    // Taken once: a repeat of it, as a replay brings, is from before what came after.
+    store.apply_event(read(5, Some(0)));
     assert_eq!(store.mentions(cid(1)), 1);
     // A read behind the position counts tags this device has read past.
     store.apply_event(read(2, Some(3)));
     let held = store.read_state(cid(1)).unwrap();
-    assert_eq!((held.last_read, held.mentions), (mid(4), 1));
+    assert_eq!((held.last_read, held.mentions), (mid(5), 1));
     // A deployment that predates the count moves the position alone.
     store.apply_event(read(6, None));
     let held = store.read_state(cid(1)).unwrap();

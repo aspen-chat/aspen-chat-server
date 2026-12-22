@@ -226,6 +226,12 @@ pub struct RecordStore {
     /// Channels and threads marked unread, which the lists showing them leave unread rather
     /// than marking read as they show them, until opened again or posted in.
     unread_holds: HashSet<ChannelId>,
+    /// Positions this device moved to itself (a read reported, its own message), each until the
+    /// `channelRead` that moves the server's position there or past it, whose count of the tags
+    /// left is then the one to hold. A `channelRead` at a position held for any other reason,
+    /// such as the stream's replay of a read from before a bootstrap, counted the tags of a
+    /// moment already passed, and its count is not taken.
+    counts_awaited: HashMap<ChannelId, MessageId>,
     /// The caller's own setting of each channel: a mute, or kept unmuted in a muted category.
     mutes: IndexMap<ChannelId, ChannelMute>,
     category_mutes: IndexMap<CategoryId, CategoryMute>,
@@ -384,6 +390,7 @@ impl RecordStore {
             my_write_ins: HashMap::new(),
             read_states: IndexMap::new(),
             unread_holds: HashSet::new(),
+            counts_awaited: HashMap::new(),
             mutes: IndexMap::new(),
             category_mutes: IndexMap::new(),
             chosen_presence: None,
@@ -789,6 +796,7 @@ impl RecordStore {
                 my_write_ins,
                 read_states,
                 unread_holds,
+                counts_awaited,
                 mutes,
                 category_mutes,
                 chosen_presence,
@@ -883,6 +891,7 @@ impl RecordStore {
             my_write_ins.clear();
             read_states.clear();
             unread_holds.clear();
+            counts_awaited.clear();
             mutes.clear();
             category_mutes.clear();
             *chosen_presence = None;
@@ -973,6 +982,7 @@ impl RecordStore {
             my_write_ins,
             read_states,
             unread_holds,
+            counts_awaited,
             mutes,
             category_mutes,
             chosen_presence: _,
@@ -1083,6 +1093,7 @@ impl RecordStore {
             + my_write_ins.values().map(Options::len).sum::<usize>()
             + read_states.len()
             + unread_holds.len()
+            + counts_awaited.len()
             + mutes.len()
             + category_mutes.len()
             + channel_levels.len()
