@@ -388,6 +388,9 @@ struct State {
     latest_loads: HashMap<ChannelId, (u64, Load)>,
     load_ids: u64,
     user_loads: HashMap<UserId, Load>,
+    /// The people to be read together, and the read, while it is not yet sent
+    /// (`join_user_batch`).
+    user_batch: Option<(Vec<UserId>, Load)>,
     /// The channels being read on their own (`ensure_channel`).
     channel_loads: HashSet<ChannelId>,
     /// The channels `ensure_channel` asked for on this connection without an answer.
@@ -482,6 +485,7 @@ impl Default for State {
             latest_loads: HashMap::new(),
             load_ids: 0,
             user_loads: HashMap::new(),
+            user_batch: None,
             channel_loads: HashSet::new(),
             channels_unanswered: HashSet::new(),
             dm_page_loading: HashSet::new(),

@@ -263,7 +263,7 @@ fn api_routes() -> OpenApiRouter<GlobalServerContext> {
         .routes(routes!(auth::token_refresh))
         .routes(routes!(device_credential::challenge))
         .routes(routes!(device_credential::redeem))
-        .routes(routes!(user::create_user))
+        .routes(routes!(user::create_user, user::read_users))
         .routes(routes!(
             user::get_user,
             user::update_user,

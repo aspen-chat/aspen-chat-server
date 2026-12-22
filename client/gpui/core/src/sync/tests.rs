@@ -2907,22 +2907,39 @@ fn an_icon_is_read_once_and_one_the_deployment_lacks_is_missing() {
 const NOBODY: &str = "11111111-1111-7111-8111-000000000003";
 const BROKEN: &str = "11111111-1111-7111-8111-000000000004";
 
+/// `GET /users`: everyone asked for whom the deployment has, in the order asked; `BROKEN` among
+/// them fails the read.
 fn people(request: &Request) -> Option<Response> {
-    match path(request).strip_prefix("/api/v1/users/")? {
-        AUTHOR => Some(json(
-            200,
-            record_json("user", json!({ "id": AUTHOR, "name": "author" })),
-        )),
-        NOBODY => Some(problem(404, "notFound")),
-        BROKEN => Some(problem(500, "internal")),
-        _ => None,
+    if path(request) != "/api/v1/users" {
+        return None;
     }
+    let asked = the_query(request, "filter[id]").unwrap_or_default();
+    let asked: Vec<&str> = asked.split(',').collect();
+    if asked.contains(&BROKEN) {
+        return Some(problem(500, "internal"));
+    }
+    let found: Vec<Value> = asked
+        .iter()
+        .filter(|id| **id == AUTHOR || **id == FRIEND)
+        .map(|id| record_json("user", json!({ "id": id, "name": format!("name of {id}") })))
+        .collect();
+    Some(json(200, json!({ "data": found })))
+}
+
+const FRIEND: &str = "11111111-1111-7111-8111-000000000005";
+
+fn asked_for(h: &Harness) -> Vec<String> {
+    h.requests("/api/v1/users")
+        .iter()
+        .map(|request| the_query(request, "filter[id]").unwrap_or_default())
+        .collect()
 }
 
 #[test]
-fn people_asked_for_together_are_read_once_and_one_not_there_is_none() {
+fn people_asked_for_together_are_read_once_in_one_read_and_one_not_there_is_none() {
     let mut h = live(people, vec![]);
     h.sync.ensure_user(user_id(AUTHOR));
+    h.sync.ensure_user(user_id(FRIEND));
     let found = h
         .pool
         .run_until(
@@ -2934,17 +2951,40 @@ fn people_asked_for_together_are_read_once_and_one_not_there_is_none() {
         .into_iter()
         .map(|user| user.map(|user| crate::identity::username(&user).to_owned()))
         .collect();
-    assert_eq!(
-        names,
-        vec![Some("author".to_owned()), None, Some("author".to_owned())]
-    );
-    assert_eq!(h.asked(&format!("/api/v1/users/{AUTHOR}")), 1);
-    // Both are known now: neither is asked for again.
+    let author = format!("name of {AUTHOR}");
+    assert_eq!(names, vec![Some(author.clone()), None, Some(author)]);
+    assert_eq!(asked_for(&h), vec![format!("{AUTHOR},{FRIEND},{NOBODY}")]);
+    assert!(h.sync.store().user(user_id(FRIEND)).is_some());
+    // All three are known now: none is asked for again.
     h.pool
         .run_until(h.sync.load_users(&[user_id(AUTHOR), user_id(NOBODY)]))
         .unwrap();
-    assert_eq!(h.asked(&format!("/api/v1/users/{AUTHOR}")), 1);
-    assert_eq!(h.asked(&format!("/api/v1/users/{NOBODY}")), 1);
+    h.sync.ensure_user(user_id(FRIEND));
+    h.run();
+    assert_eq!(h.requests("/api/v1/users").len(), 1);
+    assert!(h.sync.store().missing(Missing::User(user_id(NOBODY))));
+}
+
+#[test]
+fn people_are_read_as_many_at_once_as_the_deployment_allows() {
+    let mut h = live(people, vec![]);
+    let per_read = aspen_wire::limits::LIMITS.users_per_read as usize;
+    let many: Vec<UserId> = (0..per_read + 1)
+        .map(|n| user_id(&format!("11111111-1111-7111-8111-{:012}", 100 + n)))
+        .collect();
+    h.pool.run_until(h.sync.load_users(&many)).unwrap();
+    let reads = asked_for(&h);
+    assert_eq!(
+        reads
+            .iter()
+            .map(|ids| ids.split(',').count())
+            .collect::<Vec<_>>(),
+        vec![per_read, 1]
+    );
+    assert!(
+        many.iter()
+            .all(|id| h.sync.store().missing(Missing::User(*id)))
+    );
 }
 
 #[test]
@@ -2955,12 +2995,13 @@ fn a_read_of_people_that_fails_says_so_and_is_tried_again_when_asked() {
         .run_until(h.sync.load_users(&[user_id(AUTHOR), user_id(BROKEN)]));
     assert!(read.is_err());
     assert!(!h.sync.store().missing(Missing::User(user_id(BROKEN))));
+    assert!(h.sync.store().user(user_id(AUTHOR)).is_none());
     assert!(
         h.pool
             .run_until(h.sync.load_users(&[user_id(BROKEN)]))
             .is_err()
     );
-    assert_eq!(h.asked(&format!("/api/v1/users/{BROKEN}")), 2);
+    assert_eq!(h.requests("/api/v1/users").len(), 2);
 }
 
 fn plugin_event(sequence: u64, plugin: &str) -> Incoming {

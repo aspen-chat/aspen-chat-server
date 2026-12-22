@@ -344,6 +344,22 @@ for `TOUCH_MEMORY_MS`), installs the record the read brings, and applies them ov
 (`RecordStore::install`). One the stream took away meanwhile stays away. A poll changed while first
 read is not installed, as `spec/store/polls.json` has both clients do.
 
+A message's `create` carries its author's record and their membership of its channel's community
+(`included.users`, `included.userCommunities`), so a message from someone the store has never held
+needs no read to show their name, colour, and nickname. The store takes them only where it holds
+neither (`RecordStore::take_announced_authors`): what it holds, the stream keeps current. The record
+is installed as a read older than every event, so a rename told of just before the message, which
+the post may have read before it committed, is applied over it; a membership the stream has touched
+is left as the stream set it. The record says `offline`, since the deployment sends one record to
+every reader and may not tell some of them the author's presence, so the profile card reads the
+presence of someone the presence reads leave out as it opens (`Sync::read_presence`).
+
+Everyone else the store lacks is read in one request per turn of the executor
+(`Sync::join_user_batch`), `Limits::users_per_read` at a time (`GET /users?filter[id]=`): the views
+that ask for people as they draw (a message's author, a person chip, a reactor) ask in the same
+turn, so a screen of strangers is one read rather than one each. Someone the answer leaves out is
+marked missing, as a `notFound` would mark them.
+
 A connection begins by replaying the stream's last minute, over a store that already holds how that
 minute ended. Its events are held until `caughtUp` and applied together (`Sync::on_event`,
 `release_held`), as those that arrive during a bootstrap are held until it is installed. Applied as

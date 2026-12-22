@@ -643,8 +643,8 @@ mod tests {
         );
     }
 
-    /// A message's `create` event carries its files under the key, and as the records, a REST
-    /// read sideloads them under, so a client installs both alike. Every field of
+    /// A message's `create` event carries its files and its author under the keys, and as the
+    /// records, a REST read sideloads them under, so a client installs both alike. Every field of
     /// `MessageIncluded` is set here, so one added to it fails to build until it is set in
     /// `Included` too.
     #[test]
@@ -661,11 +661,41 @@ mod tests {
             inline: true,
             spoiler: false,
         };
+        let user = crate::message_enum::User {
+            id: aspen_app::UserId(uuid::Uuid::nil()),
+            name: "a".into(),
+            icon: None,
+            online_status: aspen_wire::user::UserOnlineStatus::Offline,
+            display_name: None,
+            pronouns: None,
+            bio: None,
+            status: None,
+            bot: false,
+            system: false,
+            bot_owner: None,
+            bot_public: false,
+            home_domain: None,
+            home_id: None,
+            name_hue: None,
+            plugin: None,
+            public_email: None,
+        };
+        let membership = UserCommunity {
+            community: aspen_app::CommunityId(uuid::Uuid::nil()),
+            user: user.id,
+            sort_index: None,
+            roles: Vec::new(),
+            nickname: Some("n".into()),
+        };
         let event = crate::message_enum::MessageIncluded {
             attachments: vec![attachment.clone()],
+            users: vec![user.clone()],
+            user_communities: vec![membership.clone()],
         };
         let read = Included {
             attachments: Some(vec![attachment]),
+            users: Some(vec![user]),
+            user_communities: Some(vec![membership]),
             ..Included::default()
         };
         assert_eq!(

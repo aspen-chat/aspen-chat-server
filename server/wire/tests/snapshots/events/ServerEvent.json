@@ -3818,7 +3818,7 @@
       ]
     },
     "MessageIncluded": {
-      "description": "What a message's `create` event carries beside the message: its files, so its readers show\nthem without a read of their own. Each key is the one a REST read's `included` gives the same\nrecords under.",
+      "description": "What a message's `create` event carries beside the message: its files and its author, so its\nreaders show it without a read of their own. Each key is the one a REST read's `included`\ngives the same records under.",
       "type": "object",
       "properties": {
         "attachments": {
@@ -3826,6 +3826,22 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Attachment"
+          }
+        },
+        "userCommunities": {
+          "description": "The author's membership of the community the message's channel is in, with `sortIndex`\n`null`; none for a DM, or an author no longer a member. Absent from a deployment that\npredates it.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/UserCommunity"
+          }
+        },
+        "users": {
+          "description": "Its author, unless their account is deleted. Their `onlineStatus` is always `offline`\nhere: whose presence a reader may learn is the reader's to ask (`GET /users/statuses`).\nAbsent from a deployment that predates it, whose readers read the author themselves.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/User"
           }
         }
       },

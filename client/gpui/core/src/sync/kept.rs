@@ -71,7 +71,7 @@ pub struct MessagePage {
 
 impl Sync {
     /// Runs `work` now, as a [`Load`] its askers share.
-    fn driven(&self, work: impl Future<Output = Result<(), Error>> + 'static) -> Load {
+    pub(super) fn driven(&self, work: impl Future<Output = Result<(), Error>> + 'static) -> Load {
         let load = work.boxed_local().shared();
         let driving = load.clone();
         self.spawn(async move {

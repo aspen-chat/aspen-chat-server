@@ -164,6 +164,8 @@ pub struct Limits {
     pub messages_per_read: u32,
     /// The most users one read of statuses may ask about.
     pub statuses_per_read: u32,
+    /// The most users one read of users may ask for (`GET /users?filter[id]=`).
+    pub users_per_read: u32,
     /// The most read positions one request may move.
     pub read_positions_per_request: u32,
     /// The most users one event stream connection may watch the presence of; a longer list is
@@ -257,6 +259,7 @@ pub const LIMITS: Limits = Limits {
 
     messages_per_read: 200,
     statuses_per_read: 100,
+    users_per_read: 100,
     read_positions_per_request: 100,
     watched_presence: 500,
     viewing_channels: 8,

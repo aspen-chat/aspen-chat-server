@@ -4040,7 +4040,7 @@ def marking_unread(world: World, check: Checks) -> None:
 
 
 def events_carry_what_they_show(world: World, check: Checks) -> None:
-    say("a message's create carries its files, and a read's channelRead the tags it leaves, as fresh reads give them")
+    say("a message's create carries its files and its author, and a read's channelRead the tags it leaves, as fresh reads give them")
     stack, owner, member = world.stack, world.owner["token"], world.member
     place = world.channel("carried")
     bystander = world.recruit("bystander")
@@ -4109,7 +4109,7 @@ def events_carry_what_they_show(world: World, check: Checks) -> None:
         plain = world.post(place, "no files")
         bare = of(world.stream.gather(1.0), "message", type="create", id=plain)
         check("and a message with none carries none",
-              len(bare) == 1 and bare[0].get("included") == {"attachments": []}, bare)
+              len(bare) == 1 and bare[0].get("included", {}).get("attachments") == [], bare)
 
     hidden = world.channel("carried-hidden", overrides=[{"role": world.everyone, "allow": [], "deny": ["viewChannel"]}])
     secret = upload_picture(world, owner, picture(64, 48))
@@ -4152,6 +4152,63 @@ def events_carry_what_they_show(world: World, check: Checks) -> None:
           [(e["lastRead"], e.get("mentions")) for e in read] == [(own, 0)] and state["mentions"] == 0,
           (read, state))
     check("which the poster alone hears", not announced(watching.gather(0.3)))
+
+    say("  the author a message names")
+    newcomer = world.recruit("newcomer")
+    staff = world.role(f"Staff{world.run}")
+    world.as_owner("PUT", f"/communities/{world.community}/members/{newcomer['id']}/roles/{staff}")
+    stack.api("PATCH", f"/communities/{world.community}/members/@me", {"nickname": "Newcomer here"},
+              newcomer["token"])
+    stack.api("PATCH", f"/users/{newcomer['id']}", {"displayName": "First name", "bio": "about me"},
+              newcomer["token"])
+    world.stream.gather(1.0)
+
+    def authored(content: str) -> dict:
+        posted = stack.api("POST", f"/channels/{place}/messages", {"content": content, "attachments": []},
+                           newcomer["token"])["id"]
+        events = of(world.stream.gather(1.0), "message", type="create", id=posted)
+        check(f"{content!r} reaches the member's open stream", len(events) == 1, events)
+        return (events or [{}])[0].get("included", {})
+
+    def fresh_author() -> tuple[dict, dict]:
+        user = stack.api("GET", f"/users/{newcomer['id']}", token=member["token"])
+        membership = stack.api("GET", f"/communities/{world.community}/members/{newcomer['id']}",
+                               token=member["token"])
+        return user, membership
+
+    def matches(carried: dict, content: str) -> None:
+        user, membership = fresh_author()
+        users, memberships = carried.get("users", []), carried.get("userCommunities", [])
+        check(f"{content!r} carries its author's record as a fresh read gives it, field by field, but presence",
+              len(users) == 1 and {**users[0], "onlineStatus": None} == {**user, "onlineStatus": None},
+              {"carried": users, "fresh": user})
+        check("with their presence offline, which the reader asks for themself",
+              [u.get("onlineStatus") for u in users] == ["offline"], users)
+        fresh_membership = {k: membership.get(k) for k in ("community", "user", "roles", "nickname")}
+        check("and their membership, its roles and nickname as a fresh read gives them, its list position its own",
+              [{k: m.get(k) for k in ("community", "user", "roles", "nickname")} for m in memberships]
+              == [fresh_membership] and [m.get("sortIndex") for m in memberships] == [None]
+              and staff in fresh_membership["roles"],
+              {"carried": memberships, "fresh": membership})
+
+    matches(authored("hello, I'm new"), "hello, I'm new")
+    stack.api("PATCH", f"/users/{newcomer['id']}", {"displayName": "Second name"}, newcomer["token"])
+    stack.api("PATCH", f"/communities/{world.community}/members/@me", {"nickname": None}, newcomer["token"])
+    world.stream.gather(0.5)
+    matches(authored("renamed"), "renamed")
+
+    say("  people read a hundred at once")
+    gone = world.account("gone")
+    stack.api("DELETE", f"/users/{gone['id']}", token=gone["token"])
+    asked = [newcomer["id"], world.owner["id"], gone["id"], newcomer["id"], member["id"]]
+    listed = stack.api("GET", f"/users?filter[id]={','.join(asked)}", token=member["token"])
+    one_by_one = [stack.api("GET", f"/users/{u}", token=member["token"])
+                  for u in (newcomer["id"], world.owner["id"], member["id"])]
+    check("each asked once, in the order asked, as a read of each gives them, a deleted account left out",
+          listed.get("data") == one_by_one, {"listed": listed, "one by one": one_by_one})
+    many = ",".join(str(uuid.uuid4()) for _ in range(101))
+    status, text = stack.request("GET", f"/users?filter[id]={many}", token=member["token"])
+    check("more than a hundred are refused", status == 400 and '"validation"' in text, (status, text[:300]))
     watching.close()
 
 
