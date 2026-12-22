@@ -5,11 +5,13 @@ device to play to (`sandbox.py` gives the sandbox no `/dev/snd`)."""
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import os
 import struct
 import subprocess
 import wave
+from collections.abc import Sequence
 from pathlib import Path
 
 from desktop import Desktop
@@ -86,39 +88,58 @@ def read_recordings(folder: Path) -> dict[str, tuple[int, ...]]:
             if (read.getframerate(), read.getnchannels(), read.getsampwidth()) != (RATE, 1, 2):
                 raise ValueError(f"{file} is not 16-bit mono at {RATE} Hz")
             recording = samples(read.readframes(read.getnframes()))
-        begins = onsets(recording)
-        if not begins:
+        begins = onset(recording)
+        if begins is None:
             raise ValueError(f"{file} is silent")
-        recordings[file.stem] = recording[begins[0] :]
+        recordings[file.stem] = recording[begins:]
     return recordings
 
 
-def onsets(recorded: tuple[int, ...]) -> list[int]:
-    found, quiet = [], QUIET_BEFORE
-    for at, sample in enumerate(recorded):
+def onset(recorded: Sequence[int], start: int = 0) -> int | None:
+    """The first onset at or after `start`, the recording's beginning counting as quiet."""
+    quiet = 0
+    for sample in reversed(recorded[max(0, start - QUIET_BEFORE) : start]):
         if abs(sample) > ONSET:
+            break
+        quiet += 1
+    if quiet == start:
+        quiet = QUIET_BEFORE
+    for at in range(start, len(recorded)):
+        if abs(recorded[at]) > ONSET:
             if quiet >= QUIET_BEFORE:
-                found.append(at)
+                return at
             quiet = 0
         else:
             quiet += 1
-    return found
+    return None
 
 
-def alike(recorded: tuple[int, ...], at: int, recording: tuple[int, ...]) -> float:
+@dataclasses.dataclass
+class Match:
+    """How closely what was recorded follows a recording from `at`, where it lines up best:
+    `likeness` is 1 for the same samples at any volume, and `volume` what it is played at."""
+
+    likeness: float
+    at: int
+    volume: float
+
+
+def alike(recorded: Sequence[int], at: int, recording: Sequence[int]) -> Match:
     """How closely what was recorded from `at` follows `recording`, at the nearest of the offsets
-    within `SLACK`: 1 for the same samples at any volume."""
+    within `SLACK`."""
     theirs = recording[:COMPARED]
-    their_size = math.sqrt(sum(sample * sample for sample in theirs))
-    best = 0.0
+    their_power = sum(sample * sample for sample in theirs)
+    best = Match(0.0, at, 0.0)
     for offset in range(-SLACK, SLACK + 1):
         start = at + offset
         ours = recorded[start : start + len(theirs)]
         if start < 0 or len(ours) < len(theirs):
             continue
-        size = math.sqrt(sum(sample * sample for sample in ours)) * their_size
+        size = math.sqrt(sum(sample * sample for sample in ours) * their_power)
         if size:
-            best = max(best, sum(a * b for a, b in zip(ours, theirs, strict=True)) / size)
+            product = sum(a * b for a, b in zip(ours, theirs, strict=True))
+            if product / size > best.likeness:
+                best = Match(product / size, start, product / their_power)
     return best
 
 
@@ -142,21 +163,24 @@ class Recording:
         return max(map(abs, samples(self.file.read_bytes())), default=0)
 
     def heard(self, recordings: dict[str, tuple[int, ...]]) -> list[str]:
-        """The sounds recorded so far, in order, each named by the recording it is, or `unknown`."""
-        recorded = samples(self.file.read_bytes())
+        """The sounds recorded so far, in order, each named by the recording it is, or `unknown`.
+
+        Each sound named is taken out of what was recorded before the next is looked for, so one
+        that begins while another plays, or in the quiet of its tail, is found as it would be
+        alone; and a quiet moment within a sound named is no onset."""
+        recorded = list(samples(self.file.read_bytes()))
         named: list[str] = []
-        # Where the sound last named ends, before which a quiet moment in it is no onset.
-        ends = 0
-        for at in onsets(recorded):
-            if at < ends:
-                continue
-            likeness = {name: alike(recorded, at, sound) for name, sound in recordings.items()}
-            name, closest = max(likeness.items(), key=lambda pair: pair[1])
-            if closest >= ALIKE:
+        at = onset(recorded)
+        while at is not None:
+            matches = {name: alike(recorded, at, sound) for name, sound in recordings.items()}
+            name, match = max(matches.items(), key=lambda pair: pair[1].likeness)
+            if match.likeness >= ALIKE:
                 named.append(name)
-                ends = at + len(recordings[name])
+                for index, sample in enumerate(recordings[name][: len(recorded) - match.at]):
+                    recorded[match.at + index] -= round(sample * match.volume)
             else:
                 named.append("unknown")
+            at = onset(recorded, at + 1)
         return named
 
     def stop(self) -> int:
