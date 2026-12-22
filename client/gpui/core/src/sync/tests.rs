@@ -1412,8 +1412,11 @@ fn a_channels_online_count_is_read_when_shown_and_a_count_told_since_wins() {
         },
         vec![],
     );
+    h.sync.on_ephemeral(EphemeralEvent::PresenceWatching);
+    h.run();
     let watch = h.sync.watch_channel_presence(channel_id());
     h.run();
+    assert_eq!(h.asked(&presence), 1);
     assert_eq!(h.sync.store().channel_online(channel_id()), Some(3));
     drop(watch);
     let (sync, runtime) = (h.sync.clone(), Rc::clone(&h.runtime));
@@ -1428,6 +1431,24 @@ fn a_channels_online_count_is_read_when_shown_and_a_count_told_since_wins() {
     h.run();
     assert_eq!(h.asked(&presence), 2);
     assert_eq!(h.sync.store().channel_online(channel_id()), Some(7));
+}
+
+#[test]
+fn a_channel_shown_while_the_first_whole_read_of_presence_waits_is_read_with_it_once() {
+    let presence = format!("/api/v1/channels/{CHANNEL}/presence");
+    let answered = presence.clone();
+    let mut h = live(
+        move |request| (path(request) == answered).then(|| json(200, json!({ "online": 3 }))),
+        vec![],
+    );
+    let _watch = h.sync.watch_channel_presence(channel_id());
+    h.run();
+    assert_eq!(h.asked(&presence), 0);
+    h.sync.on_ephemeral(EphemeralEvent::PresenceWatching);
+    h.run();
+    assert_eq!(h.asked(&presence), 1);
+    assert_eq!(h.asked("/api/v1/users/statuses"), 1);
+    assert_eq!(h.sync.store().channel_online(channel_id()), Some(3));
 }
 
 #[test]

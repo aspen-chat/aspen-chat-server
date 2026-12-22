@@ -254,18 +254,19 @@ impl Sync {
     /// Keeps a channel's online count current while the [`PresenceWatch`] answered is held:
     /// read at once when the sync is live, told by the stream as it changes while the channel
     /// is shown (it holds a [`Viewing`]), and read again with every presence poll for what the
-    /// stream does not tell. Its community's members come first among those whose presence is
-    /// followed.
+    /// stream does not tell. A connection's first whole read of presence, waiting for its watch
+    /// to be taken up (`on_watching`), reads it with the rest rather than at once. Its
+    /// community's members come first among those whose presence is followed.
     pub fn watch_channel_presence(&self, channel: ChannelId) -> PresenceWatch {
         let viewing = self.watch_typing(channel);
-        let first = {
+        let (first, whole_read_waits) = {
             let mut state = self.0.state.borrow_mut();
             let watchers = state.presence_channels.entry(channel).or_insert(0);
             *watchers += 1;
-            *watchers == 1
+            (*watchers == 1, state.first_watch_at.is_some())
         };
         self.schedule_watching();
-        if first && self.status() == Status::Live {
+        if first && !whole_read_waits && self.status() == Status::Live {
             let sync = self.clone();
             self.spawn(async move { sync.load_channel_presence(channel).await });
         }
