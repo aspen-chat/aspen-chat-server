@@ -309,7 +309,7 @@ async function playing({ signed_in, launch_own }, backend) {
   await app.shot(`${backend}-dialog`);
   const [[, dimmed], [over]] = await app.colours({ x, y, width, height }, [
     [0.99, 0.9],
-    [0.4, 0.1],
+    [0.4, 0.3],
   ]);
   assert.ok(dimmed < 198 && dimmed > 100, `the dialog does not dim it: ${dimmed}`);
   assert.ok(over > 200, `the dialog is under it: ${over}`);

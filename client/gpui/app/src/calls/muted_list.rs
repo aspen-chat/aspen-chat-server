@@ -174,11 +174,7 @@ impl Render for MutedList {
         let more = store.voice_mutes(self.community).is_some()
             && !store.list_complete(PagedList::VoiceMutes(self.community));
         drop(store);
-        v_flex()
-            .gap_2()
-            .pt_4()
-            .border_t_1()
-            .border_color(theme.border)
+        crate::dialogs::plane(cx)
             .child(
                 div()
                     .id("voice-muted-heading")

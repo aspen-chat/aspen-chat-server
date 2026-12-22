@@ -487,9 +487,9 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   with a permission that deployment lacks, checking that its refusal is shown and every edit is
   kept. `--example joining -- <origin> <directory>` joins and makes communities, opens invites, and
   manages a community's invites, reading their QR codes back from the screen.
-  `--example polls -- <origin> <directory>` drives polls (opening one from the box, voting,
-  write-ins, the voters dialog, closing) and the join and growth notices, on a deployment whose
-  large-community threshold is two members (`aspen-ul settings set --large-community-members 2`).
+  `--example polls -- <origin> <directory> <operator command…>` drives polls (opening one from the
+  box, voting, write-ins, the voters dialog, closing) and the join and growth notices, the
+  deployment's large-community threshold set to two members while it runs.
   `--example personal -- <origin> <directory>` drives the activity feed's tabs and filters, Mark all
   read, and the saved messages, checking what the deployment holds after each.
   `--example settings -- <origin> <directory>` drives Settings' sections by the keyboard alone: the
@@ -512,32 +512,33 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   and a stale one forgotten. `--example dashboard -- <origin> <directory> <operator command…>`
   drives the Administration Dashboard as an administrator it gives the deployment's top role,
   running the operator command (for Ultra Lite, `aspen-ul --data <data> --runtime <runtime>`) for
-  `admin grant` and `admin allow`: the directories, bans from the deployment, taking a community
-  down, developer mode and the ID wizard, the moderation log, reviewing and resolving reports, and
-  report categories, with an account holding no role offered none of it. `--example dashboard2`
-  takes the same arguments and drives the rest: the overview's charts, the server fleet and its
-  voice servers, jobs, and file transfers. `--example dashboard3` takes them too and drives the
-  newsletter (a draft saved, changed, tested, and deleted, never sent), federation (a deployment
-  found, checked, its note changed and cleared, its lists shown, and forgotten), and identity
-  providers (an address copied and a provider that cannot be reached refused). `--example bots`
-  takes them too and drives bots from Settings' developer mode: one made, its token shown once and
-  copied, a new token, made public, its profile edited, the offer's picker opened, its add link with
-  a permission it suggests posted and followed to add it to a community and opened as an
-  `aspen://app` link, and deleted after asking, checking what the deployment holds after each.
-  `--example commands -- <origin> <directory>` drives bots' commands in the message box: two bots it
-  makes publish their commands, and a member picks one, types an argument its pattern refuses, picks
-  a person as one, is refused a name both bots answer, and sends, checking what the deployment holds
-  after each. `--example integration -- <origin> <directory> <operator command…>` drives what joins
-  one area to another, giving its account the top role and Ban users as the dashboard driver does:
-  Settings' search opening Sign-in and security and Email on a part of each, Email's address,
-  verification (by the code it reads from the Mailpit at `MAILPIT`, on a deployment that sends
-  mail), and preferences, Enter in each kind of dialog, and a person's menu copying their id and
-  banning them from the deployment. `--example menus -- <origin> <directory>` drives the context
-  menus: a tag's person menu and its card, a link's items, a menu near the window's bottom turning
-  above its point, Copy over a selection, Shift's press and the message box's own menu, the Roles
-  submenu giving and taking a role while it stays open, the channel menu's order and its Channel
-  mana dialog, and a DM's menu joined with its person's, checking what the deployment holds and the
-  clipboard after each.
+  `admin grant` and `admin allow` (what it allows is denied again as it ends, a panic's unwinding
+  too, so drivers can share a deployment in any order): the directories, bans from the deployment,
+  taking a community down, developer mode and the ID wizard, the moderation log, reviewing and
+  resolving reports, and report categories, with an account holding no role offered none of it.
+  `--example dashboard2` takes the same arguments and drives the rest: the overview's charts, the
+  server fleet and its voice servers, jobs, and file transfers. `--example dashboard3` takes them
+  too and drives the newsletter (a draft saved, changed, tested, and deleted, never sent),
+  federation (a deployment found, checked, its note changed and cleared, its lists shown, and
+  forgotten), and identity providers (an address copied and a provider that cannot be reached
+  refused). `--example bots` takes them too and drives bots from Settings' developer mode: one made,
+  its token shown once and copied, a new token, made public, its profile edited, the offer's picker
+  opened, its add link with a permission it suggests posted and followed to add it to a community
+  and opened as an `aspen://app` link, and deleted after asking, checking what the deployment holds
+  after each. `--example commands -- <origin> <directory>` drives bots' commands in the message box:
+  two bots it makes publish their commands, and a member picks one, types an argument its pattern
+  refuses, picks a person as one, is refused a name both bots answer, and sends, checking what the
+  deployment holds after each. `--example integration -- <origin> <directory> <operator command…>`
+  drives what joins one area to another, giving its account the top role and Ban users as the
+  dashboard driver does: Settings' search opening Sign-in and security and Email on a part of each,
+  Email's address, verification (by the code it reads from the Mailpit at `MAILPIT`, on a deployment
+  that sends mail), and preferences, Enter in each kind of dialog, and a person's menu copying their
+  id and banning them from the deployment. `--example menus -- <origin> <directory>` drives the
+  context menus: a tag's person menu and its card, a link's items, a menu near the window's bottom
+  turning above its point, Copy over a selection, Shift's press and the message box's own menu, the
+  Roles submenu giving and taking a role while it stays open, the channel menu's order and its
+  Channel mana dialog, and a DM's menu joined with its person's, checking what the deployment holds
+  and the clipboard after each.
 - **The budget driver.**
   `cargo run --release -p aspen_gpui --features loopback-http --example budget -- <origin> <directory>`
   fails when input waits past 50 milliseconds while a channel opens, pages land, or focus moves

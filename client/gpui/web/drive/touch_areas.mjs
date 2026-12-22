@@ -23,6 +23,7 @@ const SCROLLED = new Set([
   "ScrollView",
   "Table",
   "TabList",
+  "TabPanel",
 ]);
 
 /** What is drawn over the rest of the page, which then answers nothing. */
@@ -63,22 +64,37 @@ function same(one, other) {
   return ["left", "top", "right", "bottom"].every((side) => Math.abs(one[side] - other[side]) < 1);
 }
 
-/** The controls wholly in view: on the screen, and within everything they scroll in. */
+/** The controls wholly in view, on the screen and within everything they scroll in, each with the
+ *  sides of what it is seen through: the screen, cut by everything it scrolls in. */
 function in_view(app, nodes) {
   const { width, height } = app.page.viewportSize();
-  const screen = { x: 0, y: 0, width, height };
+  const screen = sides({ x: 0, y: 0, width, height });
   const parents = new Map(nodes.flatMap((node) => node.children.map((child) => [child, node])));
-  return nodes.filter((node) => {
-    if (!OPERATED.has(node.role) || node.aria.disabled === true || node.bounds.width <= 1) {
-      return false;
+  return nodes.flatMap((control) => {
+    if (
+      !OPERATED.has(control.role) ||
+      control.aria.disabled === true ||
+      control.bounds.width <= 1
+    ) {
+      return [];
     }
-    const drawn = sides(node.bounds);
-    for (let around = parents.get(node.key); around; around = parents.get(around.key)) {
-      if (SCROLLED.has(around.role) && !holds(sides(around.bounds), drawn)) {
-        return false;
+    const drawn = sides(control.bounds);
+    let shown = screen;
+    for (let around = parents.get(control.key); around; around = parents.get(around.key)) {
+      if (SCROLLED.has(around.role)) {
+        const scroller = sides(around.bounds);
+        if (!holds(scroller, drawn)) {
+          return [];
+        }
+        shown = {
+          left: Math.max(shown.left, scroller.left),
+          top: Math.max(shown.top, scroller.top),
+          right: Math.min(shown.right, scroller.right),
+          bottom: Math.min(shown.bottom, scroller.bottom),
+        };
       }
     }
-    return holds(sides(screen), drawn);
+    return holds(screen, drawn) ? [{ control, shown }] : [];
   });
 }
 
@@ -94,10 +110,11 @@ export async function small_controls(app) {
   const covered = nodes.some(({ role }) => COVERING.has(role));
   const answers = await reached(
     app,
-    controls.map(({ middle }) => middle),
+    controls.map(({ control }) => control.middle),
   );
   const found = [];
-  for (const [at, { key, name, role, bounds }] of controls.entries()) {
+  for (const [at, { control, shown }] of controls.entries()) {
+    const { key, name, role, bounds } = control;
     const answer = answers[at];
     if (!answer) {
       if (!covered) {
@@ -105,10 +122,15 @@ export async function small_controls(app) {
       }
       continue;
     }
-    // Something over it, or a row a finger presses instead of the handle a screen reader does.
+    // Something over it, or a row a finger presses instead of the handle a screen reader does. A
+    // field answers over the whole of its frame, which is larger than the field is.
     const drawn = sides(bounds);
     const another = nodes.some(
-      (other) => OPERATED.has(other.role) && other.key !== key && same(sides(other.bounds), answer),
+      (other) =>
+        OPERATED.has(other.role) &&
+        other.key !== key &&
+        (same(sides(other.bounds), answer) ||
+          (FIELDS.has(other.role) && holds(answer, sides(other.bounds)))),
     );
     if (!same(answer, drawn) && (another || !(holds(drawn, answer) || holds(answer, drawn)))) {
       continue;
@@ -130,8 +152,14 @@ export async function small_controls(app) {
       const others = along.slice(ray * REACH, (ray + 1) * REACH);
       const stop = others.findIndex((other, step) => {
         const { x, y } = points[ray * REACH + step];
-        // A finger at the screen's edge reaches what is there as well as one further in does.
+        // A finger at the screen's edge reaches what is there as well as one further in does, and
+        // one past the end of what it scrolls in reaches it once it is scrolled further in.
         const on_screen = x >= 0 && y >= 0 && x < width && y < height;
+        const past_its_scroller =
+          !other && (x < shown.left || y < shown.top || x >= shown.right || y >= shown.bottom);
+        if (past_its_scroller) {
+          return false;
+        }
         // A field's frame takes the caret to the field.
         const its = other && (same(other, answer) || (FIELDS.has(role) && holds(other, answer)));
         return on_screen && !its;

@@ -65,6 +65,7 @@ fn modal(
         .child(
             v_flex()
                 .id(id)
+                .test_support()
                 .track_focus(focus)
                 .role(Role::AlertDialog)
                 .aria_label(heading.clone())
@@ -83,8 +84,7 @@ fn modal(
                         .text_lg()
                         .font_semibold(),
                 )
-                .children(actions)
-                .test_support(),
+                .children(actions),
         )
         .into_any_element()
 }

@@ -10,7 +10,7 @@ use super::parts::{choice_checkbox, field, read_failed, section, subheading};
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::layout::BesideLarge as _;
-use crate::manage::{Send, failed, open_confirm_then};
+use crate::manage::{Send, failed, field_label, open_confirm_then};
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_api::{IdentityProvider, IdentityProviderList};
@@ -358,12 +358,7 @@ impl IdentityProviders {
                 .min_w(px(240.))
                 .items_start()
                 .gap_1()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(a::client_secret()),
-                )
+                .child(field_label(a::client_secret()))
                 .child(
                     Button::new(SharedString::from(format!("{id}-replace-secret")))
                         .outline()

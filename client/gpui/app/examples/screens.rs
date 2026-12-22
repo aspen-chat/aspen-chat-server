@@ -14,15 +14,36 @@ mod support;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::net::{MemoryStorage, Storage};
 use aspen_client_io::{Io, Profile};
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use support::drive::{
-    Kept, Refusing, answer_yes, click_label, hover_newest, linger, open, save, settle, shows_box,
-    type_into, type_into_box,
+    Kept, Refusing, answer_yes, click_label, hover_newest, linger, open, press, save, settle,
+    shows_box, type_into, type_into_box,
 };
+
+/// Checks the notice `id`, which replaced a screen with focus on it, has the focus: on nothing, a
+/// screen reader would say none of what it says.
+fn takes_focus(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: &'static str) {
+    let focused = cx
+        .update_window(window, |_, window, _| window.find(id).focused_itself())
+        .unwrap();
+    assert_eq!(focused, Some(true), "{id} has the focus");
+}
+
+/// Answers the age question with the button `tabs` presses of Tab reach.
+fn answer_by_key(cx: &mut HeadlessAppContext, window: AnyWindowHandle, tabs: usize) {
+    for _ in 0..tabs {
+        press(cx, window, "tab");
+    }
+    cx.update_window(window, |_, window, cx| {
+        window.key_down("enter", false, cx);
+        window.key_up("enter", cx);
+    })
+    .unwrap();
+}
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -57,19 +78,27 @@ fn main() {
             .is_some()
     });
     save(&mut cx, window, &directory, "age-gate");
-    click_label(&mut cx, window, &tr::age_gate::no());
+    // By the keyboard, so the button that goes with the answer had the focus.
+    answer_by_key(&mut cx, window, 1);
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::age_gate::blocked()).is_some()
     });
+    takes_focus(&mut cx, window, "age-refusal");
     save(&mut cx, window, &directory, "age-gate-refused");
 
     let window = refusing(&mut cx);
-    answer_yes(&mut cx, window);
+    settle(&mut cx, window, |window| {
+        window
+            .try_find_by_label(&tr::age_gate::question())
+            .is_some()
+    });
+    answer_by_key(&mut cx, window, 2);
     settle(&mut cx, window, |window| {
         window
             .try_find_by_label(&tr::saved_sign_ins::continue_without_saving())
             .is_some()
     });
+    takes_focus(&mut cx, window, "sign-ins-refused");
     save(&mut cx, window, &directory, "saved-sign-ins-unavailable");
     click_label(
         &mut cx,

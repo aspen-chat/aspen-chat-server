@@ -10,7 +10,7 @@ use crate::announce::announce;
 use crate::composer::describe::keep_within;
 use crate::edit_profile::within;
 use crate::failure::failure_text;
-use crate::manage::{failed, hint, labelled};
+use crate::manage::{failed, field_label, hint, labelled};
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::spoken;
 use crate::theme::ActiveTokens as _;
@@ -501,7 +501,7 @@ impl SettingsForm {
                         .role(Role::Group)
                         .aria_label(label.clone())
                         .gap_2()
-                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
+                        .child(field_label(label))
                         .children(help(cx))
                         .child(h_flex().flex_wrap().gap_x_4().gap_y_2().children(boxes))
                         .test_support()
@@ -515,7 +515,7 @@ impl SettingsForm {
                         .role(Role::Group)
                         .aria_label(label.clone())
                         .gap_1()
-                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
+                        .child(field_label(label))
                         .children(help(cx))
                         .child(
                             spoken::said(
@@ -578,7 +578,7 @@ impl SettingsForm {
         let field = name.to_owned();
         labelled(
             label.clone().into(),
-            h_flex().child(
+            div().max_w(rems(24.)).child(
                 dropdown(self.field_id(name, "choose"), label.clone(), shown).named_menu(
                     label,
                     move |menu, _, _| {

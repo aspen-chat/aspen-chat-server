@@ -1617,6 +1617,27 @@ impl Conversation {
         self.give_focus(row, window, cx);
     }
 
+    /// Takes the focus back from the thread `starter` starts, which was closed from within: to the
+    /// starter's row, brought into view, where the window holds it and the keyboard closed the
+    /// thread, and else where [`Self::give_focus`] says.
+    pub(crate) fn come_back_to(
+        &mut self,
+        starter: MessageId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let row = self
+            .ids
+            .iter()
+            .position(|id| *id == starter)
+            .map(|at| self.row_standing_for(at))
+            .filter(|_| window.last_input_was_keyboard());
+        match row {
+            Some(at) => self.move_to_row(at, at, true, window, cx),
+            None => self.give_focus(None, window, cx),
+        }
+    }
+
     /// Gives the focus, which is on nothing that stays drawn, to `row`; or to the message box where
     /// there is no row, or the reader last used a pointer and would see a row they had left shaded
     /// as if they were in it. A finger is given nothing, as the message box would bring up the
@@ -4003,6 +4024,9 @@ impl Render for Conversation {
                         }
                     }))
                     .role(Role::ScrollView)
+                    // Said as focus comes into the list, and not again from one row to another.
+                    .aria_label(tr::heard::messages())
+                    .aria_description(tr::heard::moving())
                     .on_key_down(
                         cx.listener(|conversation, event: &KeyDownEvent, window, cx| {
                             conversation.rows_key_down(event, window, cx)

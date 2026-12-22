@@ -1,17 +1,19 @@
 //! Drives polls and the system notices headlessly against a running deployment, checking what
 //! the deployment holds after each change and saving a PNG of each state:
-//! `cargo run -p aspen_gpui --example polls -- http://127.0.0.1:19340 <directory>`.
+//! `cargo run -p aspen_gpui --example polls -- <origin> <directory> <operator command…>`, where
+//! the operator command runs the deployment's operator subcommands, as
+//! `aspen-ul --data <data> --runtime <runtime>` does for Ultra Lite.
 //!
 //! An owner makes a community, which a second account joins: the join is announced in its
-//! default channel, and, with the deployment's large-community threshold at two members
-//! (`aspen-ul settings set --large-community-members 2`), so is the community's growing large.
-//! The owner then opens a poll from the message box (an emoji on one option, write-ins allowed),
-//! votes, sees the other account's vote and write-in arrive, writes in an answer of their own,
-//! lists who voted for one answer, removes the other's write-in, and closes the poll, whose
-//! closing is announced. Calls leave their notices only when a voice server reports one, which
-//! no request can do; `core::notices`' tests hold their words. Registers two accounts, so the
-//! deployment must allow registration without an invite. A development build only, since the
-//! address is plain HTTP at this machine.
+//! default channel, and, with the deployment's large-community threshold set to two members while
+//! it runs (`settings set --large-community-members 2`, set back at the end), so is the
+//! community's growing large. The owner then opens a poll from the message box (an emoji on one
+//! option, write-ins allowed), votes, sees the other account's vote and write-in arrive, writes in
+//! an answer of their own, lists who voted for one answer, removes the other's write-in, and
+//! closes the poll, whose closing is announced. Calls leave their notices only when a voice server
+//! reports one, which no request can do; `core::notices`' tests hold their words. Registers two
+//! accounts, so the deployment must allow registration without an invite. A development build
+//! only, since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -36,6 +38,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+use support::admin::Setting;
 use support::drive::{
     click, click_label, click_within, in_scope, input, linger, press, save, shows_box, sign_in,
     type_into,
@@ -151,6 +154,9 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let origin = args.next().expect("the deployment's origin");
     let directory = PathBuf::from(args.next().expect("the directory to save screens in"));
+    let command: Vec<String> = args.collect();
+    assert!(!command.is_empty(), "the operator command");
+    let _large_at_two = Setting::set(&command, "large-community-members", "2");
     std::fs::create_dir_all(&directory).unwrap();
     SCREENS.set(directory.clone()).unwrap();
     let io = Io::new().unwrap();
@@ -227,10 +233,7 @@ fn notices(
     let grew = held
         .iter()
         .find(|message| message.kind == MessageKind::CommunityGrew)
-        .expect(
-            "the community grew large on its second member: set the deployment's threshold with \
-             `aspen-ul settings set --large-community-members 2`",
-        );
+        .expect("the community grew large on its second member");
     assert_eq!(grew.growth.as_ref().map(|growth| growth.members), Some(2));
     // The joiner is named as a chip that opens their card.
     let chip = tr::profile::show(&pal.name);
@@ -302,6 +305,13 @@ fn create(
     });
     linger(cx, window, Duration::from_millis(200));
     save(cx, window, directory, "create-filled");
+    // The form runs past a short window, and its button with it.
+    support::drive::reveal_in(
+        cx,
+        window,
+        &tr::poll::create(),
+        support::drive::dialog_surface,
+    );
     click_label(cx, window, &tr::poll::create());
     let card = tr::poll::label(QUESTION);
     settle(cx, window, |window| {
