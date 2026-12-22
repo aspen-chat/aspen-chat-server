@@ -4,21 +4,20 @@
 //! where the operator command runs the deployment's operator subcommands, as
 //! `aspen-ul --data <data> --runtime <runtime>` does for Ultra Lite.
 //!
-//! Registers four accounts: an administrator, given the deployment's top role by `admin grant`
-//! with the moderation permissions `admin allow`s to it, a member who owns a community, someone
-//! they share a DM with, and someone holding no role. The administrator renames the member's
-//! community, deletes a message in it, and reads the DM, so the moderation log has an entry of
-//! each kind. Then the administrator's window opens the dashboard from the rail, shows each tab,
-//! finds the member in the user directory, lists their DMs, bans them from the deployment and
-//! lifts the ban, finds their community and counts what banning it would reach, turns on developer
-//! mode in Settings, and reads the moderation log, its community, channel, message, and DM each
-//! named, and copies an entry's id by the ID wizard's button. The window of the account
+//! Registers four accounts: an administrator, given the deployment's top role by `admin grant` with
+//! the moderation permissions `admin allow`s to it while it runs, a member who owns a community,
+//! someone they share a DM with, and someone holding no role. The administrator renames the
+//! member's community, deletes a message in it, and reads the DM, so the moderation log has an
+//! entry of each kind. Then the administrator's window opens the dashboard from the rail, shows
+//! each tab, finds the member in the user directory, lists their DMs, bans them from the deployment
+//! and lifts the ban, finds their community and counts what banning it would reach, turns on
+//! developer mode in Settings, and reads the moderation log, its community, channel, message, and
+//! DM each named, and copies an entry's id by the ID wizard's button. The window of the account
 //! holding no role offers no dashboard. Then the administrator bans by join time from the users
 //! directory, over a window typed between two times, after one typed backwards is refused, the
-//! directory read again once it ends; and last opens the member's DM from their list of DMs,
-//! which the administrator's own DM list does not take in. The deployment must allow
-//! registration without an invite. A development build only, since the address is plain HTTP at
-//! this machine.
+//! directory read again once it ends; and last opens the member's DM from their list of DMs, which
+//! the administrator's own DM list does not take in. The deployment must allow registration without
+//! an invite. A development build only, since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -47,8 +46,9 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use support::admin::{
-    MODERATION, Person, SCREENS, WINDOW, content_scroller, dashboard_entry, open_dashboard,
-    operator, press_label, press_role, press_within, request, searched, settle, shows,
+    MODERATION, Person, SCREENS, TopRole, WINDOW, content_scroller, dashboard_entry,
+    open_dashboard, operator, press_label, press_role, press_within, request, searched, settle,
+    shows,
 };
 use support::drive::{
     find_with_role, linger, reveal_in, reveal_in_settings, save, sign_in_at, type_into, within,
@@ -673,9 +673,7 @@ fn main() {
     let pal = Person::new(&io, &origin);
     let nobody = Person::new(&io, &origin);
     operator(&command, &["admin", "grant", &admin.name]);
-    for permission in MODERATION {
-        operator(&command, &["admin", "allow", permission]);
-    }
+    let _moderating = TopRole::allowing(&command, &admin.client, &MODERATION);
     let logged = moderate(&io, &origin, &admin, &member, &pal);
     let reported = report(&io, &origin, &admin, &member, &pal);
 

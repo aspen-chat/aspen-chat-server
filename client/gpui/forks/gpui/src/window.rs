@@ -4791,6 +4791,21 @@ impl Window {
         self.last_input_modality == InputModality::Keyboard
     }
 
+    /// Aspen fork: whether the pointer is over the hitbox `id` with nothing in front of it taking
+    /// the pointer, in the frame being drawn while one is and in the one drawn last otherwise,
+    /// whatever the last input was.
+    pub(crate) fn pointer_reaches(&self, id: HitboxId) -> bool {
+        if self.captured_hitbox == Some(id) {
+            return true;
+        }
+        let frame = match self.invalidator.phase() {
+            DrawPhase::Prepaint | DrawPhase::Paint => &self.next_frame,
+            DrawPhase::None | DrawPhase::Focus => &self.rendered_frame,
+        };
+        let hit = frame.hit_test(self.mouse_position, self.touch_area);
+        hit.ids.iter().take(hit.hover_hitbox_count).any(|hit| *hit == id)
+    }
+
     /// Returns whether the last input event came from a touch screen.
     pub fn last_input_was_touch(&self) -> bool {
         self.last_input_modality == InputModality::Touch

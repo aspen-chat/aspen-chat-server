@@ -2656,6 +2656,10 @@ impl Interactivity {
                                     .tooltip_source_bounds
                                     .get_or_insert_with(Default::default)
                                     .set(hitbox.bounds.intersect(&hitbox.content_mask.bounds));
+                                element_state
+                                    .tooltip_source_hitbox
+                                    .get_or_insert_with(Default::default)
+                                    .set(Some(hitbox.id));
                             }
 
                             let scroll_offset =
@@ -3588,15 +3592,22 @@ impl Interactivity {
                 });
                 // Use bounds instead of testing hitbox since this is called during prepaint. They
                 // are updated every prepaint, so the check follows the element when it moves.
+                // Aspen fork: and the hitbox of that prepaint, so that what is drawn in front of
+                // the element and takes the pointer (a dialog's scrim) hides its tooltip too.
                 let check_is_hovered_during_prepaint = Rc::new({
                     let pending_mouse_down = pending_mouse_down.clone();
                     let source_bounds = element_state.tooltip_source_bounds.clone();
+                    let source_hitbox = element_state.tooltip_source_hitbox.clone();
                     move |window: &Window| {
                         !window.last_input_was_keyboard()
                             && pending_mouse_down.borrow().is_none()
                             && source_bounds.as_ref().is_some_and(|bounds| {
                                 bounds.get().contains(&window.mouse_position())
                             })
+                            && source_hitbox
+                                .as_ref()
+                                .and_then(|hitbox| hitbox.get())
+                                .is_some_and(|hitbox| window.pointer_reaches(hitbox))
                     }
                 });
                 let check_is_hovered = Rc::new({
@@ -4152,6 +4163,9 @@ pub struct InteractiveElementState {
     /// The bounds of the element's hitbox in the latest prepaint, used to check whether a pending
     /// or visible tooltip is still hovered after the element has moved.
     tooltip_source_bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
+    /// Aspen fork: the element's hitbox in the latest prepaint, by which a tooltip goes once
+    /// something drawn in front of the element takes the pointer, as a dialog's scrim does.
+    tooltip_source_hitbox: Option<Rc<Cell<Option<HitboxId>>>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
 }
 
@@ -4275,7 +4289,15 @@ pub(crate) fn register_tooltip_mouse_handlers(
     window.on_mouse_event({
         let active_tooltip = active_tooltip.clone();
         move |_: &MouseDownEvent, _phase, window: &mut Window, _cx| {
-            if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
+            // Aspen fork: a press is no pause to read, so one waiting to show is not shown, even
+            // where the pointer stays still after it.
+            let waiting = matches!(
+                active_tooltip.borrow().as_ref(),
+                Some(ActiveTooltip::WaitingForShow { .. })
+            );
+            if waiting {
+                active_tooltip.borrow_mut().take();
+            } else if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
                 clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
             }
         }
@@ -4345,9 +4367,8 @@ pub(crate) fn register_tooltip_mouse_handlers(
 /// `check_is_hovered_during_prepaint` is used which bases the check off of the absolute bounds of
 /// the element.
 ///
-/// TODO: There's a minor bug due to the use of absolute bounds while checking during prepaint - it
-/// does not know if the hitbox is occluded. In the case where a tooltip gets displayed and then
-/// gets occluded after display, it will stick around until the mouse exits the hover bounds.
+/// Aspen fork: the check during prepaint also hit tests the element's hitbox of that prepaint
+/// ([`Window::pointer_reaches`]), so a tooltip whose element is covered after it shows goes.
 fn handle_tooltip_mouse_move(
     active_tooltip: &Rc<RefCell<Option<ActiveTooltip>>>,
     build_tooltip: &Rc<dyn Fn(&mut Window, &mut App) -> Option<(AnyView, bool)>>,
@@ -5774,6 +5795,9 @@ mod tests {
         target_top: Pixels,
         clip_height: Option<Pixels>,
         hoverable: bool,
+        /// Aspen fork: whether something that takes the pointer is drawn over the target, as a
+        /// dialog's scrim is.
+        covered: bool,
     }
 
     impl Render for TooltipOwner {
@@ -5804,6 +5828,16 @@ mod tests {
                                 this.tooltip_show_delay(delay)
                             }),
                     )
+                    .when(self.covered, |parent| {
+                        parent.relative().child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .occlude(),
+                        )
+                    })
                     .into_any_element(),
                 captured_active_tooltip: self.captured_active_tooltip.clone(),
             }
@@ -5976,6 +6010,7 @@ mod tests {
                 target_top: px(0.),
                 clip_height: None,
                 hoverable: false,
+                covered: false,
             }
         });
         let any_window = window.into();
@@ -6170,6 +6205,106 @@ mod tests {
         test_app
             .update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
+        assert!(active_tooltip.borrow().is_none());
+    }
+
+    /// Aspen fork: covers the target of a [`TooltipOwner`] and draws the window again.
+    fn cover_tooltip_owner(test_app: &mut TestAppContext, any_window: AnyWindowHandle) {
+        test_app
+            .update_window(any_window, |root_view, window, cx| {
+                root_view
+                    .downcast::<TooltipOwner>()
+                    .unwrap()
+                    .update(cx, |owner, _| owner.covered = true);
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+    }
+
+    /// Aspen fork: a tooltip shown goes once something drawn over its element takes the pointer,
+    /// as a dialog its element's press opened does, though the pointer stays where it was.
+    #[test]
+    fn test_aspen_a_tooltip_goes_once_its_element_is_covered() {
+        let (mut test_app, any_window, captured_active_tooltip) = setup_tooltip_owner_test(None);
+        let active_tooltip = captured_active_tooltip
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .upgrade()
+            .unwrap();
+        test_app
+            .dispatcher
+            .advance_clock(DEFAULT_TOOLTIP_SHOW_DELAY);
+        test_app.run_until_parked();
+        assert!(matches!(
+            active_tooltip.borrow().as_ref(),
+            Some(ActiveTooltip::Visible { .. })
+        ));
+
+        cover_tooltip_owner(&mut test_app, any_window);
+        assert!(active_tooltip.borrow().is_none());
+    }
+
+    /// Aspen fork: one waiting to show is not shown over what covers its element by then.
+    #[test]
+    fn test_aspen_a_tooltip_waiting_is_not_shown_once_its_element_is_covered() {
+        let (mut test_app, any_window, captured_active_tooltip) = setup_tooltip_owner_test(None);
+        let active_tooltip = captured_active_tooltip
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .upgrade()
+            .unwrap();
+        cover_tooltip_owner(&mut test_app, any_window);
+        test_app
+            .dispatcher
+            .advance_clock(DEFAULT_TOOLTIP_SHOW_DELAY);
+        test_app.run_until_parked();
+        test_app
+            .update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        assert!(active_tooltip.borrow().is_none());
+    }
+
+    /// Aspen fork: a press puts off the tooltip waiting to show until the pointer moves again.
+    #[test]
+    fn test_aspen_a_press_cancels_a_tooltip_waiting_to_show() {
+        let (mut test_app, any_window, captured_active_tooltip) = setup_tooltip_owner_test(None);
+        let active_tooltip = captured_active_tooltip
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .upgrade()
+            .unwrap();
+        test_app
+            .update_window(any_window, |_, window, cx| {
+                window.dispatch_event(
+                    MouseDownEvent {
+                        button: MouseButton::Left,
+                        position: point(px(10.), px(10.)),
+                        modifiers: Default::default(),
+                        click_count: 1,
+                        first_mouse: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.dispatch_event(
+                    MouseUpEvent {
+                        button: MouseButton::Left,
+                        position: point(px(10.), px(10.)),
+                        modifiers: Default::default(),
+                        click_count: 1,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+        test_app
+            .dispatcher
+            .advance_clock(DEFAULT_TOOLTIP_SHOW_DELAY);
+        test_app.run_until_parked();
         assert!(active_tooltip.borrow().is_none());
     }
 
