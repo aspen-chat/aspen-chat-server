@@ -13,6 +13,7 @@ use aspen_client_api::{
     SecondFactorMethod, SecondFactorRequest, TokenRefreshRequest, TokenRefreshResponse,
     TypedSecondFactor, operations,
 };
+use aspen_wire::IconId;
 use aspen_wire::limits::{LIMITS, Limits};
 use base64::Engine;
 use futures::FutureExt;
@@ -129,6 +130,8 @@ struct Inner {
     limits: Cell<Option<Limits>>,
     profile: SharedRead<DeploymentProfile>,
     methods: SharedRead<AuthMethods>,
+    /// Where the deployment's icons are, as its profile last gave it ([`Client::icon_url`]).
+    icon_url_template: RefCell<Option<String>>,
 }
 
 /// A read of the deployment that callers at once share, sending one request, and its latest
@@ -206,6 +209,7 @@ impl Client {
             limits: Cell::default(),
             profile: SharedRead::default(),
             methods: SharedRead::default(),
+            icon_url_template: RefCell::default(),
         })))
     }
 
@@ -327,8 +331,16 @@ impl Client {
         let profile = self
             .shared_read(|inner| &inner.profile, operations::get_deployment_profile)
             .await?;
-        self.0.limits.set(Some(limits_of(&profile)));
+        self.hold_profile(&profile);
         Ok(profile)
+    }
+
+    /// Holds what the rest of the client takes from `profile`: its limits and its icons' place.
+    fn hold_profile(&self, profile: &DeploymentProfile) {
+        self.0.limits.set(Some(limits_of(profile)));
+        self.0
+            .icon_url_template
+            .replace(profile.icon_url_template.clone());
     }
 
     /// The deployment's profile as last answered when it was asked for less than `age` ago, or
@@ -339,7 +351,10 @@ impl Client {
         age: Duration,
     ) -> Result<DeploymentProfile, Error> {
         match self.recent(|inner| &inner.profile, age) {
-            Some(profile) => Ok(profile),
+            Some(profile) => {
+                self.hold_profile(&profile);
+                Ok(profile)
+            }
             None => self.deployment_profile().await,
         }
     }
@@ -408,6 +423,15 @@ impl Client {
     /// read of it has answered. Each deployment holds its own, as its version has them.
     pub fn known_limits(&self) -> Option<Limits> {
         self.0.limits.get()
+    }
+
+    /// Where the picture of the icon `icon` names is, by the template the deployment's profile
+    /// last gave (`iconUrlTemplate`), so a record naming it is shown with no read of the icon.
+    /// `None` before any read of the profile has answered, and from a deployment whose profile
+    /// predates the template, where icons are not shown.
+    pub fn icon_url(&self, icon: IconId) -> Option<String> {
+        let template = self.0.icon_url_template.borrow();
+        Some(expand_icon_url(template.as_deref()?, icon))
     }
 
     /// Revokes the refresh token on the deployment and forgets the session here. The session is
@@ -1029,6 +1053,15 @@ fn bearer(mut request: Request, session: &Session) -> Request {
     request.set_header("authorization", format!("Bearer {}", session.session_token));
     request
 }
+
+/// `template`, an RFC 6570 URI template whose one variable is `id`, expanded with `icon`'s id,
+/// which needs no encoding.
+fn expand_icon_url(template: &str, icon: IconId) -> String {
+    template.replace(ICON_URL_ID, &icon.0.to_string())
+}
+
+/// The expression of `iconUrlTemplate`'s one variable.
+const ICON_URL_ID: &str = "{id}";
 
 /// The limits `profile`'s deployment holds requests to. One whose profile predates `limits` is
 /// taken to hold this build's own ([`LIMITS`]); a request past one of its real limits is refused

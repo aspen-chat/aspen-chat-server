@@ -1,4 +1,5 @@
 use crate::auth::SessionUser;
+use crate::bot::UserList;
 use crate::community::{CommunityList, CommunityReadQuery};
 use crate::error::{ApiError, ApiResult, Problem, ProblemCode, unique, violates};
 use crate::extract::{Created, Json, NoContent, Path, Query};
@@ -425,25 +426,82 @@ pub async fn get_statuses(
     session: SessionUser,
     Query(query): Query<StatusesQuery>,
 ) -> ApiResult<Json<UserStatusRecordList>> {
-    let mut ids = Vec::new();
-    for raw in query
-        .ids
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let id =
-            uuid::Uuid::parse_str(raw).map_err(|_| app::Error::Validation(t!("invalidUserId")))?;
-        ids.push(UserId::from(id));
-    }
-    if ids.len() > STATUS_QUERY_LIMIT {
-        return Err(app::Error::Validation(t!("tooManyIds", max = STATUS_QUERY_LIMIT)).into());
-    }
+    let ids = user_ids(&query.ids, STATUS_QUERY_LIMIT)?;
     let statuses = app::user_status::read_statuses(&state, session.user.id, ids).await?;
     Ok(Json(
         statuses
             .into_iter()
             .map(|(id, online_status)| UserStatusRecord { id, online_status })
             .collect(),
+    ))
+}
+
+/// The user ids of a comma-separated list, at most `max` of them.
+fn user_ids(listed: &str, max: usize) -> Result<Vec<UserId>, app::Error> {
+    let ids = listed
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|raw| {
+            uuid::Uuid::parse_str(raw)
+                .map(UserId::from)
+                .map_err(|_| app::Error::Validation(t!("invalidUserId")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if ids.len() > max {
+        return Err(app::Error::Validation(t!("tooManyIds", max = max)));
+    }
+    Ok(ids)
+}
+
+/// The most users one read of users may ask for.
+pub const USERS_QUERY_LIMIT: usize = aspen_wire::limits::LIMITS.users_per_read as usize;
+
+/// `GET /users` parameters.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct UsersQuery {
+    /// The users to read, comma separated, at most 100 of them.
+    // `USERS_QUERY_LIMIT`.
+    #[serde(rename = "filter[id]")]
+    #[param(rename = "filter[id]", value_type = Vec<UserId>, style = Form, explode = false)]
+    pub ids: String,
+}
+
+/// Reads several users at once, as `GET /users/{user}` reads one.
+#[utoipa::path(
+    get,
+    path = "/users",
+    tag = TAG_USERS,
+    params(UsersQuery),
+    security(("bearerAuth" = [])),
+    responses(
+        (status = OK, description = "Each asked-for user, in the order asked, each once, their `onlineStatus` as the caller may learn it; a user whose account is deleted, or who never was, is left out", body = UserList),
+        (status = BAD_REQUEST, description = "`validation`: a malformed id, or more than 100", body = Problem),
+        (status = UNAUTHORIZED, body = Problem),
+        (status = INTERNAL_SERVER_ERROR, body = Problem),
+    )
+)]
+pub async fn read_users(
+    State(state): State<GlobalServerContext>,
+    session: SessionUser,
+    Query(query): Query<UsersQuery>,
+) -> ApiResult<Json<UserList>> {
+    let mut asked = user_ids(&query.ids, USERS_QUERY_LIMIT)?;
+    let mut seen = std::collections::HashSet::new();
+    asked.retain(|id| seen.insert(*id));
+    let mut found: std::collections::HashMap<UserId, app::user::User> =
+        app::user::read_users(&state, session.user.id, &asked)
+            .await?
+            .into_iter()
+            .map(|user| (user.user_pg.id, user))
+            .collect();
+    Ok(Json(
+        asked
+            .iter()
+            .filter_map(|id| found.remove(id))
+            .map(User::from)
+            .collect::<Vec<_>>()
+            .into(),
     ))
 }

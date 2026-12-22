@@ -29,8 +29,8 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::time::Duration;
 use support::drive::{
-    box_value, click_box, click_label, linger, message_box, save, settle, shows_box, sign_in,
-    type_into, type_into_box,
+    box_value, click_box, click_channel, click_label, linger, message_box, save, settle, shows_box,
+    sign_in, type_into, type_into_box,
 };
 
 /// The deployment's default limit on a message's characters (`message_chars`).
@@ -140,9 +140,9 @@ fn main() {
     });
 
     // A file kept in the draft comes back with it.
-    click_label(&mut cx, window, "random");
+    click_channel(&mut cx, window, "random");
     settle(&mut cx, window, |window| shows_box(window, "random"));
-    click_label(&mut cx, window, "general");
+    click_channel(&mut cx, window, "general");
     settle(&mut cx, window, |window| {
         window
             .try_find_by_label(&tr::remove_attachment("notes.txt"))
@@ -338,7 +338,7 @@ fn main() {
 
     // Where the member may not attach files, the button is gone and a paste of a file says why.
     deny_attaching(&owner, seeded.channel);
-    click_label(&mut cx, window, "random");
+    click_channel(&mut cx, window, "random");
     settle(&mut cx, window, |window| shows_box(window, "random"));
     linger(&mut cx, window, Duration::from_millis(500));
     assert!(!has(&mut cx, window, &tr::attach_file()));

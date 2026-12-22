@@ -11,7 +11,9 @@ use aspen_wire::message_enum::server_event::{
     CustomEmojiEvent, MessageEvent, ReactEvent, RoleEvent, ServerEvent, UserCommunityEvent,
     UserEvent,
 };
-use aspen_wire::message_enum::{CategoryOverride, ChannelOverride};
+use aspen_wire::message_enum::{
+    CategoryOverride, ChannelOverride, MessageIncluded, User, UserCommunity,
+};
 use aspen_wire::permissions::Permissions;
 
 impl RecordStore {
@@ -433,6 +435,40 @@ impl RecordStore {
         }
     }
 
+    /// Takes a new message's author and their membership from its `create` where the store holds
+    /// neither, so it shows someone it has never seen without reading them. What the store holds
+    /// already, the stream keeps current, so it is kept. A person's record is installed as a read
+    /// older than every event is, so the updates the stream told of them meanwhile are applied
+    /// over it (`install`): the post may have read them before such an update committed. A
+    /// membership the stream touched is left for a read, since its update may not say every
+    /// field. The record's presence is `offline`, which the deployment cannot tell each reader
+    /// apart; the views that show presence read it (`Sync::read_presence`).
+    fn take_announced_authors(&mut self, users: Vec<User>, memberships: Vec<UserCommunity>) {
+        for user in users {
+            let id = user.id;
+            if !self.users.contains_key(&id) {
+                self.install(Touched::User(id), Some(i64::MIN), false, |store| {
+                    store.put_user(user)
+                });
+            }
+        }
+        for membership in memberships {
+            let UserCommunity {
+                community,
+                user,
+                sort_index: _,
+                roles,
+                nickname,
+            } = membership;
+            if self.member_roles(community, user).is_none()
+                && self.fresh(Touched::Member(community, user), Some(i64::MIN))
+            {
+                self.set_member_roles(community, user, Some(roles));
+                self.set_nickname(community, user, nickname);
+            }
+        }
+    }
+
     fn apply_channel(&mut self, event: ChannelEvent) {
         match event {
             ChannelEvent::Create(channel) => {
@@ -493,13 +529,19 @@ impl RecordStore {
             MessageEvent::Create(created) => {
                 let aspen_wire::Created {
                     record: message,
-                    included,
+                    included:
+                        MessageIncluded {
+                            attachments,
+                            users,
+                            user_communities,
+                        },
                 } = created;
                 // Its files come with it, so whatever shows it finds them held rather than reading
                 // them, which could come before the post is committed and find nothing.
-                for attachment in included.attachments {
+                for attachment in attachments {
                     self.put_attachment(attachment);
                 }
+                self.take_announced_authors(users, user_communities);
                 if !self.messages.contains_key(&id) {
                     self.note_arrival(id);
                 }

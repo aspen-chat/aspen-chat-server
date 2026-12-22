@@ -21,9 +21,9 @@
 //! `theme.rs`'s tests. Exits non-zero, listing them, on any violation.
 //! Given the deployment's operator command (`aspen-ul --data <data> --runtime <runtime>` for Ultra
 //! Lite), it gives the account the deployment's top role with `admin grant`, allows that role to
-//! review reports, manage their categories, and ban users with `admin allow`, and audits the
-//! deployment ban dialog a person's menu opens and the Administration Dashboard's tabs and search
-//! too; without it, it says it left them out.
+//! review reports, manage their categories, and ban users with `admin allow` for as long as it
+//! runs (`support::admin::TopRole`), and audits the deployment ban dialog a person's menu opens
+//! and the Administration Dashboard's tabs and search too; without it, it says it left them out.
 //! Registers accounts to sign in with, so the deployment must allow registration without an
 //! invite. Needs `dbus-run-session`, the AT-SPI bus (`at-spi-bus-launcher`), Python's
 //! `gi.repository.Atspi`, and Hunspell for a misspelled word and its menu. AT-SPI is Linux's, so
@@ -59,6 +59,7 @@ use aspen_client_webrtc::Audio;
 use aspen_gpui::calls::live::CallAudio;
 use aspen_gpui::settings::Section;
 use aspen_gpui::theme::{Choices, Contrast, ContrastChoice, Look, Palette, SchemeChoice};
+use aspen_wire::deployment::DeploymentPermission;
 use gpui_kit::test::{ElementSnapshot, TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -67,8 +68,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{
-    BoxOf, Kept, answer_yes, clear_box, click_label, hover_newest, linger, open, open_channel,
-    press, reveal, save, settle, show_section, shows_box, type_into, type_into_box,
+    BoxOf, Kept, answer_yes, clear_box, click_channel, click_label, hover_newest, linger,
+    listed_channel, open, open_channel, press, reveal, save, settle, show_section, shows_box,
+    type_into, type_into_box,
 };
 
 /// Why a violation the run finds is left standing: a defect of a crate this client does not
@@ -491,30 +493,24 @@ fn main() {
     std::fs::create_dir_all(&directory).unwrap();
     let io = Io::new().unwrap();
     let name = support::register(&io, &origin);
-    if !operator.is_empty() {
-        // The top role `admin grant` makes leaves out what the reports tabs need, and Ban users,
-        // which the person menu's Ban from this server needs.
-        let commands: [&[&str]; 4] = [
-            &["admin", "grant", &name],
-            &["admin", "allow", "reviewReports"],
-            &["admin", "allow", "manageReportCategories"],
-            &["admin", "allow", "banUsers"],
-        ];
-        for args in commands {
-            let status = std::process::Command::new(&operator[0])
-                .args(&operator[1..])
-                .args(args)
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .expect("running the operator command");
-            assert!(status.success(), "{args:?} failed: {status}");
-        }
-    }
+    let reader = support::signed_in(&io, &origin, &name);
+    // The top role `admin grant` makes leaves out what the reports tabs need, and Ban users,
+    // which the person menu's Ban from this server needs.
+    let allowed = (!operator.is_empty()).then(|| {
+        support::admin::operator(&operator, &["admin", "grant", &name]);
+        support::admin::TopRole::allowing(
+            &operator,
+            &reader,
+            &[
+                DeploymentPermission::ReviewReports,
+                DeploymentPermission::ManageReportCategories,
+                DeploymentPermission::BanUsers,
+            ],
+        )
+    });
     let other = support::register(&io, &origin);
     let seeded = support::seed_community(&io, &origin, &name, &other);
     // Something pinned and saved, so their lists show a message rather than their empty notes.
-    let reader = support::signed_in(&io, &origin, &name);
     futures::executor::block_on(
         reader.call(aspen_client_api::operations::pin_message(&seeded.newest)),
     )
@@ -1254,7 +1250,7 @@ fn main() {
     // The community's voice channel's call, joined, with its files; then the dialog offering a
     // file.
     if support::calls_for("the call's audit") {
-        click_label(&mut cx, window, "lobby");
+        click_channel(&mut cx, window, "lobby");
         settle(&mut cx, window, |window| {
             window.try_find_by_label(&tr::files::offer()).is_some()
         });
@@ -1409,7 +1405,7 @@ fn main() {
     let narrow = support::drive::sign_in_at(&mut cx, &io, &origin, &name, size(px(600.), px(720.)));
     atspi::attach(&mut cx, narrow);
     settle(&mut cx, narrow, |window| {
-        !shows_box(window, "general") && window.try_find_by_label("general").is_some()
+        !shows_box(window, "general") && listed_channel(window, "general").is_some()
     });
     linger(&mut cx, narrow, Duration::from_millis(500));
     save(&mut cx, narrow, &directory, "one-pane-index");
@@ -1433,6 +1429,8 @@ fn main() {
         for violation in &violations {
             eprintln!("  {violation}");
         }
+        // Exiting skips what is in scope, so the top role is put back first.
+        drop(allowed);
         std::process::exit(1);
     }
     println!("no accessibility violations");

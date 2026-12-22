@@ -161,10 +161,14 @@ fn domain_of(origin: &str) -> String {
 
 /// A community made by `owner`, with an invite to it.
 fn community_with_invite(owner: &Client, name: &str) -> (Community, String) {
-    let community = block_on(owner.call(operations::create_community(&request(json!({
-        "name": name,
-    })))))
-    .expect("making the community");
+    let community = block_on(owner.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": name,
+        })),
+    )))
+    .expect("making the community")
+    .record;
     let invite = block_on(owner.call(operations::create_invite(
         &community.id,
         &request(json!({})),
@@ -178,6 +182,7 @@ fn community_with_invite(owner: &Client, name: &str) -> (Community, String) {
 fn join(who: &Client, community: &Community, code: &str) {
     block_on(who.call(operations::join_community(
         &community.id,
+        &Default::default(),
         &request(json!({ "inviteCode": code })),
     )))
     .expect("joining");

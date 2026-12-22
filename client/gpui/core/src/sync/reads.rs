@@ -5,7 +5,9 @@ use super::{Load, Status, Sync, WindowLoad, not_found};
 use crate::net::stream::reconnect_delay;
 use crate::net::{Error, server_delay};
 use crate::store::{MessageWindow, RecordStore, WindowRecency};
-use aspen_client_api::operations::{self as ops, GetCommunityQuery, ListChannelMessagesQuery};
+use aspen_client_api::operations::{
+    self as ops, GetCommunityQuery, ListChannelMessagesQuery, ReadUsersQuery,
+};
 use aspen_client_api::{CommunityInclude, HeldMessage, Included, MessageInclude, ReadStateUpdate};
 use aspen_wire::channel::ChannelType;
 use aspen_wire::message_enum::request::MessageCreateRequest;
@@ -214,6 +216,21 @@ impl PlacedRead {
 fn more_beyond(said: Option<bool>, read: usize, asked: i32) -> bool {
     said.unwrap_or_else(|| usize::try_from(asked).is_ok_and(|asked| read >= asked))
 }
+
+/// What a read of a community sideloads: everything its screens show. Joining or making one
+/// asks for the same (`joining::JOIN_SIDELOADS`, `Sync::create_community`).
+pub(super) const COMMUNITY_SIDELOADS: [CommunityInclude; 10] = [
+    CommunityInclude::Channels,
+    CommunityInclude::Categories,
+    CommunityInclude::Members,
+    CommunityInclude::Voice,
+    CommunityInclude::ReadStates,
+    CommunityInclude::Mutes,
+    CommunityInclude::Collapses,
+    CommunityInclude::Roles,
+    CommunityInclude::Notifications,
+    CommunityInclude::Emoji,
+];
 
 impl Sync {
     /// Loads the newest page of a channel, replacing whatever window is loaded. A thread with no
@@ -671,7 +688,8 @@ impl Sync {
     }
 
     /// The read of a person the store lacks, shared with any on its way; `None` when the store
-    /// holds them, or knows the deployment does not.
+    /// holds them, or knows the deployment does not. Everyone asked for before the read is sent
+    /// is read with them (`read_user_batch`).
     fn user_load(&self, user: UserId) -> Option<Load> {
         {
             let store = self.store();
@@ -679,67 +697,91 @@ impl Sync {
                 return None;
             }
         }
+        if let Some(load) = self.0.state.borrow().user_loads.get(&user) {
+            return Some(load.clone());
+        }
+        // Joined now rather than when the load is first polled, which awaiting the first of
+        // several would do before the rest were asked for.
+        let batch = self.join_user_batch(user);
         Some(self.read_once(
             user,
             |state| &mut state.user_loads,
-            move |sync, generation| {
-                async move {
-                    let since = sync.0.runtime.now_ms();
-                    let read = sync.0.client.call(ops::get_user(&user.0.to_string())).await;
-                    match read {
-                        Ok(found) if sync.current(generation) => sync.write(|store| {
-                            store.ingest(
-                                Included {
-                                    users: Some(vec![found]),
-                                    ..Default::default()
-                                },
-                                Some(since),
-                            )
-                        }),
-                        Err(error) if error.is(aspen_client_api::ProblemCode::NotFound) => {
-                            if sync.current(generation) {
-                                sync.write(|store| {
-                                    store.mark_missing(crate::store::Missing::User(user))
-                                });
-                            }
-                        }
-                        Ok(_) => {}
-                        Err(error) => return Err(error),
-                    }
-                    Ok(())
-                }
-                .boxed_local()
-            },
+            move |_, _| batch.boxed_local(),
         ))
+    }
+
+    /// The read of the people asked for since the last was sent, `user` among them.
+    fn join_user_batch(&self, user: UserId) -> Load {
+        let mut state = self.0.state.borrow_mut();
+        if let Some((users, load)) = &mut state.user_batch {
+            users.push(user);
+            return load.clone();
+        }
+        let generation = state.generation;
+        drop(state);
+        let sync = self.clone();
+        let load = self.driven(async move {
+            // Begun once the code that asked has returned to the executor, so everyone it asked
+            // for in the same turn is in this read.
+            let users = match sync.0.state.borrow_mut().user_batch.take() {
+                Some((users, _)) => users,
+                None => Vec::new(),
+            };
+            sync.read_user_batch(generation, &users).await
+        });
+        self.0.state.borrow_mut().user_batch = Some((vec![user], load.clone()));
+        load
+    }
+
+    /// Reads `users`, `Limits::users_per_read` at a time, the reads at once, into the store, and
+    /// marks those the deployment does not have.
+    async fn read_user_batch(&self, generation: u64, users: &[UserId]) -> Result<(), Error> {
+        let per_read = self.limits().await?.users_per_read.max(1) as usize;
+        let reads = users.chunks(per_read).map(|chunk| async move {
+            let since = self.0.runtime.now_ms();
+            let read = self
+                .0
+                .client
+                .call(ops::read_users(&ReadUsersQuery {
+                    filter_id: Some(chunk.to_vec()),
+                }))
+                .await?;
+            if self.current(generation) {
+                self.write(|store| {
+                    // A person asked for and not answered is one the deployment does not have.
+                    let found: std::collections::HashSet<UserId> =
+                        read.data.iter().map(|user| user.id).collect();
+                    for user in chunk.iter().filter(|user| !found.contains(user)) {
+                        store.mark_missing(crate::store::Missing::User(*user));
+                    }
+                    store.ingest(
+                        Included {
+                            users: Some(read.data),
+                            ..Default::default()
+                        },
+                        Some(since),
+                    );
+                });
+            }
+            Ok::<(), Error>(())
+        });
+        for read in futures::future::join_all(reads).await {
+            read?;
+        }
+        Ok(())
     }
 
     /// Reads a community again, with everything its bootstrap reads.
     pub async fn load_community(&self, community: CommunityId) -> Result<(), Error> {
         let since = self.0.runtime.now_ms();
-        {
-            let mut state = self.0.state.borrow_mut();
-            state.community_reads_sent += 1;
-            let sent = state.community_reads_sent;
-            state.community_reads.insert(community, sent);
-        }
+        self.note_community_read(community);
         let read = self
             .0
             .client
             .call(ops::get_community(
                 &community,
                 &GetCommunityQuery {
-                    include: Some(vec![
-                        CommunityInclude::Channels,
-                        CommunityInclude::Categories,
-                        CommunityInclude::Members,
-                        CommunityInclude::Voice,
-                        CommunityInclude::ReadStates,
-                        CommunityInclude::Mutes,
-                        CommunityInclude::Collapses,
-                        CommunityInclude::Roles,
-                        CommunityInclude::Notifications,
-                        CommunityInclude::Emoji,
-                    ]),
+                    include: Some(COMMUNITY_SIDELOADS.to_vec()),
                 },
             ))
             .await?;
@@ -750,6 +792,15 @@ impl Sync {
             .push(read.data);
         self.write(|store| store.ingest(included, Some(since)));
         Ok(())
+    }
+
+    /// Notes a read of `community` with everything it shows as sent, which a reload of its
+    /// access scheduled before it need not repeat.
+    pub(super) fn note_community_read(&self, community: CommunityId) {
+        let mut state = self.0.state.borrow_mut();
+        state.community_reads_sent += 1;
+        let sent = state.community_reads_sent;
+        state.community_reads.insert(community, sent);
     }
 
     /// Ends once the change an event just told of has had time to be committed

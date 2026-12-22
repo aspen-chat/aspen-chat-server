@@ -207,6 +207,16 @@ away, each of them reads its whole state again, ten reads at once. See
   reader, their blockers), so one relayed count could not serve every connection. Every server reads
   the presence hints anyway, and counting a community once per window per server where it is viewed
   costs no more than the reads the poll made.
-- **Counts follow presence, not membership or roles.** Telling them on every change to roles,
-  overrides, and members would mean counting again on events that rarely move the count; the
-  client's poll catches those within thirty seconds.
+- **Counts follow membership, roles, and overrides too, so no client polls.** A poll of every
+  channel shown is a steady stream of reads from every connected client, most of them answering what
+  the client already holds; counting again on the rarer events that change who may view a channel
+  costs one counting of the community per server that views it.
+- **A count is told to a connection at most once each ten seconds.** The owner's limit: a busy
+  community's presence changes would otherwise be a frame every couple of seconds to every viewer.
+  Changes within the ten seconds wait and the latest is told as they end, so the count is never more
+  than ten seconds stale and never stays wrong. A channel begun viewing is told at once, from what
+  the server holds of the community, since the client reads no count of its own.
+- **What an event moves is counted twice.** The event is published before its transaction commits
+  (Event ordering guarantee), so a counting at once may read the database from before it; a second
+  ten seconds later reads it after. Counting once, late, would leave the change untold for that long
+  even where the commit was quick.

@@ -350,11 +350,34 @@ the bootstrap began (`Sync::replay_may_lack`), so a connection that cannot reach
 the bootstrap read everything again before anything is shown, holding what was told until that
 second read is installed, which may have been answered from before the latest of it was committed.
 What arrives while the first bootstrap reads may be told of as an arrival, judged by when it began.
-A connection made while a bootstrap reads is told what is shown and whom to watch, and reads the
-plugin catalogue, once the bootstrap is installed, since the bootstrap's reads may be older than it
-and it needs the limits the deployment's profile brings. A bootstrap that fails closes the
-connection, since nothing it tells could be applied over what failed to be read; the next start
-makes another.
+A connection made while a bootstrap reads is told what is shown and whom to watch once the bootstrap
+is installed, since what was held before it may be older and whom to watch needs the limits the
+deployment's profile brings; the plugin catalogue's revision its `ready` names is compared with the
+bootstrap's read when it lands. A bootstrap that fails closes the connection, since nothing it tells
+could be applied over what failed to be read; the next start makes another.
+
+A message's `create` carries its author's record and their membership of its channel's community
+(`included.users`, `included.userCommunities`), so a message from someone the store has never held
+needs no read to show their name, colour, and nickname. The store takes them only where it holds
+neither (`RecordStore::take_announced_authors`): what it holds, the stream keeps current. The record
+is installed as a read older than every event, so a rename told of just before the message, which
+the post may have read before it committed, is applied over it; a membership the stream has touched
+is left as the stream set it. The record says `offline`, since the deployment sends one record to
+every reader and may not tell some of them the author's presence, so the profile card reads the
+presence of someone the presence reads leave out as it opens (`Sync::read_presence`).
+
+A face or a custom emoji is drawn from the deployment's `iconUrlTemplate`, kept from its profile
+with its limits (`Client::icon_url`), so an icon a record names costs no read of the icon; each
+deployment's records are drawn by its own. Before the profile is read, and from a deployment whose
+profile predates the template, a face is its initials and an emoji blank.
+
+Everyone else the store lacks is read in one request per turn of the executor
+(`Sync::join_user_batch`), `Limits::users_per_read` at a time (`GET /users?filter[id]=`): the views
+that ask for people as they draw (a message's author, a person chip, a reactor) ask in the same
+turn, so a screen of strangers is one read rather than one each. Someone the answer leaves out is
+marked missing, as a `notFound` would mark them. A deployment whose limits predate `usersPerRead` is
+read as allowing the build's own, and one without the read fails it until it is updated: the client
+keeps no one-at-a-time read beside it.
 
 A connection begins by replaying the stream's last minute, over a store that already holds how that
 minute ended. Its events are held until `caughtUp` and applied together (`Sync::on_event`,
@@ -2170,12 +2193,14 @@ by it, as `InviteScreen` judges `?at=` by the home's federation domain.
 The invite screen (`InviteScreen`, `joining::invite`) reads the invite with its community
 (`Sync::lookup_invite`), its end judged by the deployment's clock, and waits for the caller's first
 read of what they hold, since whether they are already in the community is the store's to say. It
-offers to join (`Sync::join_community`, which holds the membership and reads the community whole),
-to open a community the caller is in, or says the invite has expired or is unknown. Joining goes to
-the community's landing channel. A registration link opened signed in reads its community invite
-(`Sync::registration_community_invite`) and goes on to that invite's screen, or home. Making a
-community (`Sync::create_community`) holds it and its maker's membership from the answer, as the
-deployment tells of the membership alone, then reads it whole and opens it.
+offers to join (`Sync::join_community`, which holds the membership and the community whole from the
+join's own answer, `include` naming the community and everything a read of it sideloads,
+`JOIN_SIDELOADS` beside `COMMUNITY_SIDELOADS`), to open a community the caller is in, or says the
+invite has expired or is unknown. Joining goes to the community's landing channel. A registration
+link opened signed in reads its community invite (`Sync::registration_community_invite`) and goes on
+to that invite's screen, or home. Making a community (`Sync::create_community`) holds it whole and
+its maker's membership from the answer, which sideloads what a read of it does, as the deployment
+tells of the membership alone, and opens it.
 
 The deployment drops the stream of someone who joins a community no stream of that server reads, and
 the client resumes, so a join is followed by a moment of reconnecting.
@@ -2522,7 +2547,15 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   the tray, or, on macOS, covered on the desktop), told to every deployment of every account
   (`Sync::set_shown`): out of sight the presence polls keep their time but read nothing, and coming
   back into sight reads at once, as `#pollPresence` does over `visibilitychange`. A sync made abroad
-  starts as its home stands.
+  starts as its home stands. The presence of everyone shown is read whole every two minutes
+  (`PRESENCE_POLL`); a channel's online count is never read: the header's channel is named in
+  `viewing`, and the stream tells its count at once and as it changes, at most once each ten seconds
+  (`app::channel_presence::live` on the server), where the TypeScript client reads it with every
+  thirty-second poll.
+- **The plugin catalogue** is read with each bootstrap and kept with the revision its read named
+  (`revision`). Each `ready` names the revision its server runs (`pluginCatalogue`), and the
+  catalogue is read again only when the two differ, or when a deployment names none; a bootstrap
+  that lands after a `ready` compares the same way.
 
 `app/examples/profiles.rs` drives these against a deployment as the other drivers do.
 

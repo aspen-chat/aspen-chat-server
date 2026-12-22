@@ -41,7 +41,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
     click, click_community_tab, click_label, click_within, linger, no_close_only_buttons, press,
-    save, settle, sign_in,
+    save, settle, shows_channel, sign_in,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState, EndedReason};
@@ -100,10 +100,14 @@ fn me(client: &Client) -> UserId {
 /// Makes the owner's community, which the app's user and the member join, with a voice channel,
 /// `Lounge`, and a role with Manage calls that the app's user holds.
 fn seed(owner: &Client, app: &Client, member: &Client) -> (CommunityId, ChannelId) {
-    let community = block_on(owner.call(operations::create_community(&request(json!({
-        "name": format!("Calls {}", fastrand::u16(..)),
-    })))))
+    let community = block_on(owner.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": format!("Calls {}", fastrand::u16(..)),
+        })),
+    )))
     .expect("making the community")
+    .record
     .id;
     for joiner in [app, member] {
         let invite =
@@ -111,6 +115,7 @@ fn seed(owner: &Client, app: &Client, member: &Client) -> (CommunityId, ChannelI
                 .expect("inviting");
         block_on(joiner.call(operations::join_community(
             &community,
+            &Default::default(),
             &request(json!({ "inviteCode": invite.code })),
         )))
         .expect("joining");
@@ -227,7 +232,7 @@ fn main() {
         cx.set_global(CallSources(source_picker::fake_sources()));
     });
     let window = sign_in(&mut cx, &io, &origin, app_name);
-    shows(&mut cx, window, "Lounge");
+    shows_channel(&mut cx, window, "Lounge");
 
     // The member joins first, speaking a tone and sending a camera.
     let member_state = Arc::new(Latest::default());

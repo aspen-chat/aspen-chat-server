@@ -1,6 +1,7 @@
 //! What the dashboard's drivers share (`dashboard.rs`, `dashboard2.rs`): waiting for what the
 //! dashboard draws and pressing it, the accounts they act as, and the deployment's operator
-//! command, which grants an account the deployment's top role.
+//! command, which grants an account the deployment's top role and allows that role more for as
+//! long as a driver runs ([`TopRole`]).
 
 use super::drive::{click_label, find_with_role, linger, reveal_where, save, within};
 use aspen_client_api::operations;
@@ -8,6 +9,7 @@ use aspen_client_core::i18n::tr;
 use aspen_client_core::net::Client;
 use aspen_client_io::Io;
 use aspen_wire::UserId;
+use aspen_wire::deployment::DeploymentPermission;
 use futures::executor::block_on;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
@@ -24,12 +26,12 @@ pub const WINDOW: Size<Pixels> = size(px(1440.), px(900.));
 
 /// The moderation permissions `admin grant`'s Administrator role leaves out, which the
 /// directories' actions and the moderation log's entries need.
-pub const MODERATION: [&str; 5] = [
-    "moderateCommunities",
-    "reviewReports",
-    "removeContent",
-    "banUsers",
-    "messageAnyUser",
+pub const MODERATION: [DeploymentPermission; 5] = [
+    DeploymentPermission::ModerateCommunities,
+    DeploymentPermission::ReviewReports,
+    DeploymentPermission::RemoveContent,
+    DeploymentPermission::BanUsers,
+    DeploymentPermission::MessageAnyUser,
 ];
 
 /// Runs the app, real time passing, until `done` holds of a rendered frame. A wait that times
@@ -193,12 +195,168 @@ pub fn request<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
 
 /// Runs the deployment's operator subcommand `args`, which must succeed.
 pub fn operator(command: &[String], args: &[&str]) {
-    let status = Command::new(&command[0])
+    let status = run_operator(command, args).expect("running the operator command");
+    assert!(status.success(), "{args:?} failed: {status}");
+}
+
+fn run_operator(command: &[String], args: &[&str]) -> std::io::Result<std::process::ExitStatus> {
+    Command::new(&command[0])
         .args(&command[1..])
         .args(args)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .expect("running the operator command");
-    assert!(status.success(), "{args:?} failed: {status}");
+}
+
+/// Permissions a driver allowed the deployment's top role or denied it, changed back when this is
+/// dropped (a panic's unwinding too), so the next driver on a shared deployment finds the role as
+/// this one did. Only what would change is changed, and so only that is changed back.
+#[must_use = "the permissions are changed back when this is dropped"]
+pub struct TopRole {
+    command: Vec<String>,
+    allowed: bool,
+    changed: Vec<DeploymentPermission>,
+}
+
+impl TopRole {
+    /// Allows the top role each of `permissions` it lacks, reading what it allows as `holder`,
+    /// who holds it (`admin grant`).
+    pub fn allowing(
+        command: &[String],
+        holder: &Client,
+        permissions: &[DeploymentPermission],
+    ) -> Self {
+        TopRole::change(command, holder, permissions, true)
+    }
+
+    /// Denies the top role each of `permissions` it allows, reading what it allows as `holder`,
+    /// who holds it (`admin grant`).
+    pub fn denying(
+        command: &[String],
+        holder: &Client,
+        permissions: &[DeploymentPermission],
+    ) -> Self {
+        TopRole::change(command, holder, permissions, false)
+    }
+
+    fn change(
+        command: &[String],
+        holder: &Client,
+        permissions: &[DeploymentPermission],
+        allowed: bool,
+    ) -> Self {
+        let roles = block_on(holder.call(operations::list_deployment_roles()))
+            .expect("reading the deployment roles")
+            .data;
+        // The server's top role is its last by position, then id.
+        let top = roles
+            .iter()
+            .max_by_key(|role| (role.position, role.id))
+            .expect("the top role `admin grant` gave");
+        let changing = permissions
+            .iter()
+            .copied()
+            .filter(|permission| top.permissions.contains(permission) != allowed);
+        let mut role = TopRole {
+            command: command.to_vec(),
+            allowed,
+            changed: Vec::new(),
+        };
+        for permission in in_order(changing, allowed) {
+            operator(command, &["admin", verb(allowed), permission.into()]);
+            role.changed.push(permission);
+        }
+        role
+    }
+}
+
+impl Drop for TopRole {
+    fn drop(&mut self) {
+        let back = !self.allowed;
+        for permission in in_order(self.changed.iter().copied(), back) {
+            let name: &str = permission.into();
+            // A panic here, while a panic unwinds, would abort and hide the first.
+            match run_operator(&self.command, &["admin", verb(back), name]) {
+                Ok(status) if status.success() => {}
+                failed => eprintln!("could not {} {name} again: {failed:?}", verb(back)),
+            }
+        }
+    }
+}
+
+/// A deployment setting a driver changed, set back to what it was when this is dropped (a
+/// panic's unwinding too).
+#[must_use = "the setting is set back when this is dropped"]
+pub struct Setting {
+    command: Vec<String>,
+    name: &'static str,
+    /// What it was, when setting it changed it.
+    was: Option<String>,
+}
+
+impl Setting {
+    /// Sets `name`, as `settings show` names it and `settings set --{name}` takes it, to `value`.
+    pub fn set(command: &[String], name: &'static str, value: &str) -> Self {
+        let shown = Command::new(&command[0])
+            .args(&command[1..])
+            .args(["settings", "show"])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .expect("running the operator command");
+        assert!(
+            shown.status.success(),
+            "settings show failed: {}",
+            shown.status
+        );
+        // `settings show` prints a line `name: value` for each setting.
+        let was = String::from_utf8(shown.stdout)
+            .expect("settings show prints text")
+            .lines()
+            .find_map(|line| {
+                line.split_once(": ")
+                    .filter(|(key, _)| *key == name)
+                    .map(|(_, was)| was.to_owned())
+            })
+            .unwrap_or_else(|| panic!("settings show names no {name}"));
+        let changed = was != value;
+        if changed {
+            operator(command, &["settings", "set", &format!("--{name}"), value]);
+        }
+        Setting {
+            command: command.to_vec(),
+            name,
+            was: changed.then_some(was),
+        }
+    }
+}
+
+impl Drop for Setting {
+    fn drop(&mut self) {
+        let Some(was) = &self.was else { return };
+        let flag = format!("--{}", self.name);
+        // A panic here, while a panic unwinds, would abort and hide the first.
+        match run_operator(&self.command, &["settings", "set", &flag, was]) {
+            Ok(status) if status.success() => {}
+            failed => eprintln!("could not set {} back to {was}: {failed:?}", self.name),
+        }
+    }
+}
+
+fn verb(allow: bool) -> &'static str {
+    if allow { "allow" } else { "deny" }
+}
+
+/// `permissions` in an order the operator takes them: the server refuses to deny a permission
+/// while one including it is allowed, so in denying, those that include others go first.
+fn in_order(
+    permissions: impl Iterator<Item = DeploymentPermission>,
+    allow: bool,
+) -> Vec<DeploymentPermission> {
+    let (including, included): (Vec<_>, Vec<_>) =
+        permissions.partition(|permission| !permission.includes().is_empty());
+    if allow {
+        included.into_iter().chain(including).collect()
+    } else {
+        including.into_iter().chain(included).collect()
+    }
 }

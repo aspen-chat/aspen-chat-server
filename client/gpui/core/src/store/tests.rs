@@ -1478,7 +1478,8 @@ fn a_message_created_holds_the_files_it_carries() {
     merge(
         &mut event,
         json!({"serverEvent": "message", "type": "create",
-               "included": {"attachments": [file(2), file(1)]}}),
+               "included": {"attachments": [file(2), file(1)], "users": [],
+                            "userCommunities": []}}),
     );
     store.apply_event(parse(event));
     for n in [1, 2] {
@@ -1521,4 +1522,73 @@ fn a_read_elsewhere_brings_the_tags_it_left() {
     store.apply_event(read(6, None));
     let held = store.read_state(cid(1)).unwrap();
     assert_eq!((held.last_read, held.mentions), (mid(6), 1));
+}
+
+#[test]
+fn a_message_created_brings_its_author_where_the_store_holds_none() {
+    let (mut store, clock) = store();
+    let community: CommunityId = parse(json!(COMMUNITY));
+    let author = |n: usize, display_name: &str| {
+        record_json(
+            "user",
+            json!({"id": user_id(n), "name": format!("user{n}"), "displayName": display_name,
+                   "onlineStatus": "offline"}),
+        )
+    };
+    let membership = |n: usize, nickname: &str| {
+        json!({"community": COMMUNITY, "user": user_id(n), "sortIndex": null, "roles": [],
+               "nickname": nickname})
+    };
+    let posted = |m: usize, n: usize, display_name: &str, nickname: &str| -> ServerEvent {
+        let mut event = record_json(
+            "message",
+            json!({"id": message_id(m), "channelId": channel_id(1), "author": user_id(n)}),
+        );
+        merge(
+            &mut event,
+            json!({"serverEvent": "message", "type": "create",
+                   "included": {"attachments": [], "users": [author(n, display_name)],
+                                "userCommunities": [membership(n, nickname)]}}),
+        );
+        parse(event)
+    };
+    let shown = |store: &RecordStore, n: usize| {
+        let user = store.user(uid(n)).expect("held without a read of its own");
+        (
+            user.display_name.clone(),
+            store.nickname(community, uid(n)).map(str::to_owned),
+        )
+    };
+
+    store.apply_event(posted(1, 2, "Two", "two"));
+    assert_eq!(shown(&store, 2), (Some("Two".into()), Some("two".into())));
+
+    // Renamed just before posting, the post having read them before the rename committed: the
+    // rename the stream told of is applied over what the message carries.
+    clock.set(10);
+    store.apply_event(parse(
+        json!({"serverEvent": "user", "type": "update", "id": user_id(3),
+                                   "displayName": "Three, renamed"}),
+    ));
+    store.apply_event(posted(2, 3, "Three", "three"));
+    assert_eq!(
+        shown(&store, 3),
+        (Some("Three, renamed".into()), Some("three".into()))
+    );
+
+    // Held already, the stream keeps them current: a message carries nothing newer.
+    store.apply_event(posted(3, 2, "Two, as the post read it", "two, as read"));
+    assert_eq!(shown(&store, 2), (Some("Two".into()), Some("two".into())));
+
+    // A membership the stream told of, for someone not held, is the stream's.
+    store.apply_event(parse(
+        json!({"serverEvent": "userCommunity", "type": "update",
+                                   "community": COMMUNITY, "user": user_id(4),
+                                   "nickname": "four, renamed"}),
+    ));
+    store.apply_event(posted(4, 4, "Four", "four"));
+    assert_eq!(
+        shown(&store, 4),
+        (Some("Four".into()), Some("four, renamed".into()))
+    );
 }

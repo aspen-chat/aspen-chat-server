@@ -196,15 +196,20 @@ fn main() {
     let app_rest = support::signed_in(&io, &origin, app_name);
     let caller = support::signed_in(&io, &origin, caller_name);
     // People message only those they share a community with.
-    let community = block_on(caller.call(operations::create_community(&request(json!({
-        "name": format!("DM calls {}", fastrand::u16(..)),
-    })))))
+    let community = block_on(caller.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": format!("DM calls {}", fastrand::u16(..)),
+        })),
+    )))
     .expect("making a community")
+    .record
     .id;
     let invite = block_on(caller.call(operations::create_invite(&community, &request(json!({})))))
         .expect("inviting");
     block_on(app_rest.call(operations::join_community(
         &community,
+        &Default::default(),
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining");

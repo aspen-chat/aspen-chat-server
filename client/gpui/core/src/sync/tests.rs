@@ -1393,62 +1393,32 @@ fn whom_to_watch_is_told_again_once_what_it_follows_settles() {
 }
 
 /// What happens while a request is on its way, run as the deployment answers it.
-type Meanwhile = Box<dyn FnOnce()>;
-
 #[test]
-fn a_channels_online_count_is_read_when_shown_and_a_count_told_since_wins() {
+fn a_channels_online_count_is_told_by_the_stream_and_never_read() {
     let presence = format!("/api/v1/channels/{CHANNEL}/presence");
-    let during: Rc<RefCell<Option<Meanwhile>>> = Rc::default();
-    let hook = Rc::clone(&during);
-    let answered = presence.clone();
-    let mut h = live(
-        move |request| {
-            (path(request) == answered).then(|| {
-                if let Some(meanwhile) = hook.borrow_mut().take() {
-                    meanwhile();
-                }
-                json(200, json!({ "online": 3 }))
-            })
-        },
-        vec![],
-    );
-    h.sync.on_ephemeral(EphemeralEvent::PresenceWatching);
-    h.run();
+    let mut h = live(|_| None, vec![]);
+    h.forget_told();
     let watch = h.sync.watch_channel_presence(channel_id());
     h.run();
-    assert_eq!(h.asked(&presence), 1);
-    assert_eq!(h.sync.store().channel_online(channel_id()), Some(3));
-    drop(watch);
-    let (sync, runtime) = (h.sync.clone(), Rc::clone(&h.runtime));
-    *during.borrow_mut() = Some(Box::new(move || {
-        runtime.now.set(NOW + 1_000);
-        sync.on_ephemeral(EphemeralEvent::ChannelOnline {
-            channel_id: channel_id(),
-            online: 7,
-        });
+    assert!(h.told().contains(&ClientMessage::Viewing {
+        channel_ids: vec![channel_id()],
     }));
-    let _watch = h.sync.watch_channel_presence(channel_id());
-    h.run();
-    assert_eq!(h.asked(&presence), 2);
+    h.sync.on_ephemeral(EphemeralEvent::ChannelOnline {
+        channel_id: channel_id(),
+        online: 7,
+    });
     assert_eq!(h.sync.store().channel_online(channel_id()), Some(7));
-}
-
-#[test]
-fn a_channel_shown_while_the_first_whole_read_of_presence_waits_is_read_with_it_once() {
-    let presence = format!("/api/v1/channels/{CHANNEL}/presence");
-    let answered = presence.clone();
-    let mut h = live(
-        move |request| (path(request) == answered).then(|| json(200, json!({ "online": 3 }))),
-        vec![],
-    );
+    drop(watch);
     let _watch = h.sync.watch_channel_presence(channel_id());
-    h.run();
-    assert_eq!(h.asked(&presence), 0);
     h.sync.on_ephemeral(EphemeralEvent::PresenceWatching);
     h.run();
-    assert_eq!(h.asked(&presence), 1);
-    assert_eq!(h.asked("/api/v1/users/statuses"), 1);
-    assert_eq!(h.sync.store().channel_online(channel_id()), Some(3));
+    h.pass(PRESENCE_READ_MS, PRESENCE_POLL);
+    assert_eq!(
+        h.asked("/api/v1/users/statuses"),
+        2,
+        "the whole reads went on"
+    );
+    assert_eq!(h.asked(&presence), 0);
 }
 
 #[test]
@@ -1926,31 +1896,103 @@ fn a_change_to_the_plugins_run_reads_them_again() {
     assert!(h.sync.store().plugin("org.example.checker").is_some());
 }
 
+/// A `ready` for a first connection whose deployment runs the plugin catalogue `revision`.
+fn ready_naming_catalogue(revision: &str) -> Incoming {
+    let Incoming::Text(text) = ready(true, None) else {
+        unreachable!()
+    };
+    let mut frame: Value = serde_json::from_str(&text).unwrap();
+    frame["pluginCatalogue"] = json!(revision);
+    Incoming::Text(frame.to_string())
+}
+
 #[test]
-fn a_connection_made_while_the_bootstrap_reads_reads_the_plugins_once_it_is_installed() {
-    let reads = Rc::new(Cell::new(0));
-    let counted = Rc::clone(&reads);
+fn a_new_connection_reads_the_plugins_again_only_when_their_revision_moved() {
+    let revision = Rc::new(RefCell::new("first"));
+    let answers = Rc::clone(&revision);
+    let named = ["first", "first", "second", "second"];
+    let last = named.len() - 1;
     let mut h = harness(
         move |request| {
-            (path(request) == "/api/v1/plugins").then(|| {
-                counted.set(counted.get() + 1);
-                let plugins = if counted.get() > 1 {
-                    vec![record_json("plugin", json!({}))]
-                } else {
-                    Vec::new()
-                };
-                json(200, json!({ "data": plugins }))
-            })
+            (path(request) == "/api/v1/plugins")
+                .then(|| json(200, json!({ "data": [], "revision": *answers.borrow() })))
         },
-        vec![Connection::open(vec![ready(true, None), caught_up()])],
+        named
+            .into_iter()
+            .enumerate()
+            .map(|(at, named)| {
+                let frames = vec![ready_naming_catalogue(named), caught_up()];
+                if at == last {
+                    Connection::open(frames)
+                } else {
+                    Connection::ending(frames)
+                }
+            })
+            .collect(),
     );
     h.sync.start();
     h.run();
-    assert_eq!(reads.get(), 2);
+    let reconnect = |h: &mut Harness| {
+        for wait in h.runtime.waiting() {
+            h.runtime.end_waits(wait);
+        }
+        h.run();
+        h.asked("/api/v1/plugins")
+    };
+    let bootstrapped = h.asked("/api/v1/plugins");
+    assert_eq!(bootstrapped, 1, "the bootstrap reads the catalogue");
+    assert_eq!(
+        reconnect(&mut h),
+        bootstrapped,
+        "the same revision is not read again"
+    );
+    *revision.borrow_mut() = "second";
+    assert_eq!(
+        reconnect(&mut h),
+        bootstrapped + 1,
+        "a revision that moved is"
+    );
+    assert_eq!(reconnect(&mut h), bootstrapped + 1);
+    assert_eq!(h.connector.sent.borrow().len(), named.len());
+}
+
+#[test]
+fn a_connection_made_while_the_bootstrap_reads_reads_the_plugins_again_only_for_another_revision() {
+    let connected_while_reading = |named: &'static str| {
+        let reads = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&reads);
+        let mut h = harness(
+            move |request| {
+                (path(request) == "/api/v1/plugins").then(|| {
+                    counted.set(counted.get() + 1);
+                    let (plugins, revision) = if counted.get() > 1 {
+                        (vec![record_json("plugin", json!({}))], "second")
+                    } else {
+                        (Vec::new(), "first")
+                    };
+                    json(200, json!({ "data": plugins, "revision": revision }))
+                })
+            },
+            vec![Connection::open(vec![
+                ready_naming_catalogue(named),
+                caught_up(),
+            ])],
+        );
+        h.sync.start();
+        h.run();
+        (h, reads.get())
+    };
+    let (_, reads) = connected_while_reading("first");
+    assert_eq!(
+        reads, 1,
+        "the revision the bootstrap read is not read again"
+    );
+    let (h, reads) = connected_while_reading("second");
+    assert_eq!(reads, 2);
     let paths = h.script.paths();
     let last_read = paths.iter().rposition(|sent| sent == "/api/v1/plugins");
     let me = paths.iter().position(|sent| sent == "/api/v1/users/@me");
-    assert!(last_read > me);
+    assert!(last_read > me, "read again once the bootstrap is installed");
     assert!(h.sync.store().plugin("org.example.checker").is_some());
 }
 
@@ -2441,58 +2483,42 @@ fn a_named_reactor_leaving_when_every_one_left_is_named_reads_nothing() {
     assert_eq!(named_reactors(&h).len(), 3);
 }
 
-fn icon_id() -> aspen_wire::IconId {
-    serde_json::from_value(json!("1c0e1c0e-1c0e-71c0-81c0-0000000c0001")).unwrap()
-}
-
 #[test]
-fn a_files_record_and_an_icons_are_read_once_when_asked_for_together() {
+fn a_files_record_is_read_once_when_asked_for_twice() {
     let attachment = format!("/api/v1/attachments/{}", attachment_id().0);
-    let icon = format!("/api/v1/icons/{}", icon_id().0);
-    let (asked_attachment, asked_icon) = (attachment.clone(), icon.clone());
+    let asked_attachment = attachment.clone();
     let mut h = live(
         move |request| {
-            let path = path(request);
-            if path == asked_attachment {
-                Some(json(
+            (path(request) == asked_attachment).then(|| {
+                json(
                     200,
                     record_json("attachment", json!({ "id": attachment_id() })),
-                ))
-            } else if path == asked_icon {
-                Some(json(200, record_json("icon", json!({ "id": icon_id() }))))
-            } else {
-                None
-            }
+                )
+            })
         },
         vec![],
     );
     h.sync.ensure_attachment(attachment_id());
     h.sync.ensure_attachment(attachment_id());
-    h.sync.ensure_icon(icon_id());
-    h.sync.ensure_icon(icon_id());
     h.run();
     assert!(h.sync.store().attachment(attachment_id()).is_some());
-    assert!(h.sync.store().icon(icon_id()).is_some());
     h.sync.ensure_attachment(attachment_id());
-    h.sync.ensure_icon(icon_id());
     h.run();
     assert_eq!(h.asked(&attachment), 1);
-    assert_eq!(h.asked(&icon), 1);
 }
 
 #[test]
-fn a_file_or_icon_gone_is_marked_missing_and_a_failure_is_asked_again() {
+fn a_file_gone_is_marked_missing_and_a_failure_is_asked_again() {
     for (status, code, missing) in [(404, "notFound", true), (500, "internal", false)] {
         let mut h = live(
             move |request| {
-                let path = path(request);
-                (path.starts_with("/api/v1/attachments/") || path.starts_with("/api/v1/icons/"))
+                path(request)
+                    .starts_with("/api/v1/attachments/")
                     .then(|| problem(status, code))
             },
             vec![],
         );
         h.sync.ensure_attachment(attachment_id());
-        h.sync.ensure_icon(icon_id());
         h.run();
         let store = h.sync.store();
         assert_eq!(
@@ -2500,7 +2526,6 @@ fn a_file_or_icon_gone_is_marked_missing_and_a_failure_is_asked_again() {
             missing,
             "{code}"
         );
-        assert_eq!(store.missing(Missing::Icon(icon_id())), missing, "{code}");
         drop(store);
         h.sync.ensure_attachment(attachment_id());
         h.run();
@@ -3146,51 +3171,42 @@ fn folding_a_category_and_every_category_puts_and_opening_deletes() {
     assert_eq!(methods(&all), put_then_delete);
 }
 
-#[test]
-fn an_icon_is_read_once_and_one_the_deployment_lacks_is_missing() {
-    const HELD: &str = "1c0e1c0e-1c0e-71c0-81c0-000000000001";
-    const GONE: &str = "1c0e1c0e-1c0e-71c0-81c0-000000000002";
-    let mut h = live(
-        |request| {
-            (path(request) == format!("/api/v1/icons/{HELD}"))
-                .then(|| json(200, record_json("icon", json!({ "id": HELD }))))
-        },
-        vec![],
-    );
-    let held: aspen_wire::IconId = serde_json::from_value(json!(HELD)).unwrap();
-    let gone: aspen_wire::IconId = serde_json::from_value(json!(GONE)).unwrap();
-    h.sync.ensure_icon(held);
-    h.sync.ensure_icon(held);
-    h.sync.ensure_icon(gone);
-    h.run();
-    h.sync.ensure_icon(held);
-    h.sync.ensure_icon(gone);
-    h.run();
-    assert_eq!(h.asked(&format!("/api/v1/icons/{HELD}")), 1);
-    assert_eq!(h.asked(&format!("/api/v1/icons/{GONE}")), 1);
-    assert!(h.sync.store().icon(held).is_some());
-    assert!(h.sync.store().missing(Missing::Icon(gone)));
-}
-
 const NOBODY: &str = "11111111-1111-7111-8111-000000000003";
 const BROKEN: &str = "11111111-1111-7111-8111-000000000004";
 
+/// `GET /users`: everyone asked for whom the deployment has, in the order asked; `BROKEN` among
+/// them fails the read.
 fn people(request: &Request) -> Option<Response> {
-    match path(request).strip_prefix("/api/v1/users/")? {
-        AUTHOR => Some(json(
-            200,
-            record_json("user", json!({ "id": AUTHOR, "name": "author" })),
-        )),
-        NOBODY => Some(problem(404, "notFound")),
-        BROKEN => Some(problem(500, "internal")),
-        _ => None,
+    if path(request) != "/api/v1/users" {
+        return None;
     }
+    let asked = the_query(request, "filter[id]").unwrap_or_default();
+    let asked: Vec<&str> = asked.split(',').collect();
+    if asked.contains(&BROKEN) {
+        return Some(problem(500, "internal"));
+    }
+    let found: Vec<Value> = asked
+        .iter()
+        .filter(|id| **id == AUTHOR || **id == FRIEND)
+        .map(|id| record_json("user", json!({ "id": id, "name": format!("name of {id}") })))
+        .collect();
+    Some(json(200, json!({ "data": found })))
+}
+
+const FRIEND: &str = "11111111-1111-7111-8111-000000000005";
+
+fn asked_for(h: &Harness) -> Vec<String> {
+    h.requests("/api/v1/users")
+        .iter()
+        .map(|request| the_query(request, "filter[id]").unwrap_or_default())
+        .collect()
 }
 
 #[test]
-fn people_asked_for_together_are_read_once_and_one_not_there_is_none() {
+fn people_asked_for_together_are_read_once_in_one_read_and_one_not_there_is_none() {
     let mut h = live(people, vec![]);
     h.sync.ensure_user(user_id(AUTHOR));
+    h.sync.ensure_user(user_id(FRIEND));
     let found = h
         .pool
         .run_until(
@@ -3202,17 +3218,40 @@ fn people_asked_for_together_are_read_once_and_one_not_there_is_none() {
         .into_iter()
         .map(|user| user.map(|user| crate::identity::username(&user).to_owned()))
         .collect();
-    assert_eq!(
-        names,
-        vec![Some("author".to_owned()), None, Some("author".to_owned())]
-    );
-    assert_eq!(h.asked(&format!("/api/v1/users/{AUTHOR}")), 1);
-    // Both are known now: neither is asked for again.
+    let author = format!("name of {AUTHOR}");
+    assert_eq!(names, vec![Some(author.clone()), None, Some(author)]);
+    assert_eq!(asked_for(&h), vec![format!("{AUTHOR},{FRIEND},{NOBODY}")]);
+    assert!(h.sync.store().user(user_id(FRIEND)).is_some());
+    // All three are known now: none is asked for again.
     h.pool
         .run_until(h.sync.load_users(&[user_id(AUTHOR), user_id(NOBODY)]))
         .unwrap();
-    assert_eq!(h.asked(&format!("/api/v1/users/{AUTHOR}")), 1);
-    assert_eq!(h.asked(&format!("/api/v1/users/{NOBODY}")), 1);
+    h.sync.ensure_user(user_id(FRIEND));
+    h.run();
+    assert_eq!(h.requests("/api/v1/users").len(), 1);
+    assert!(h.sync.store().missing(Missing::User(user_id(NOBODY))));
+}
+
+#[test]
+fn people_are_read_as_many_at_once_as_the_deployment_allows() {
+    let mut h = live(people, vec![]);
+    let per_read = aspen_wire::limits::LIMITS.users_per_read as usize;
+    let many: Vec<UserId> = (0..per_read + 1)
+        .map(|n| user_id(&format!("11111111-1111-7111-8111-{:012}", 100 + n)))
+        .collect();
+    h.pool.run_until(h.sync.load_users(&many)).unwrap();
+    let reads = asked_for(&h);
+    assert_eq!(
+        reads
+            .iter()
+            .map(|ids| ids.split(',').count())
+            .collect::<Vec<_>>(),
+        vec![per_read, 1]
+    );
+    assert!(
+        many.iter()
+            .all(|id| h.sync.store().missing(Missing::User(*id)))
+    );
 }
 
 #[test]
@@ -3223,12 +3262,13 @@ fn a_read_of_people_that_fails_says_so_and_is_tried_again_when_asked() {
         .run_until(h.sync.load_users(&[user_id(AUTHOR), user_id(BROKEN)]));
     assert!(read.is_err());
     assert!(!h.sync.store().missing(Missing::User(user_id(BROKEN))));
+    assert!(h.sync.store().user(user_id(AUTHOR)).is_none());
     assert!(
         h.pool
             .run_until(h.sync.load_users(&[user_id(BROKEN)]))
             .is_err()
     );
-    assert_eq!(h.asked(&format!("/api/v1/users/{BROKEN}")), 2);
+    assert_eq!(h.requests("/api/v1/users").len(), 2);
 }
 
 fn plugin_event(sequence: u64, plugin: &str) -> Incoming {

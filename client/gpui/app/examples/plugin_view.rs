@@ -41,7 +41,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-use support::drive::{click_label, linger, save, settle};
+use support::drive::{click_channel, linger, listed_channel, save, settle};
 
 const PLUGIN: &str = "com.aspen-chat.calendar";
 const KIND: &str = "com.aspen-chat.calendar:calendar";
@@ -168,9 +168,9 @@ fn main() {
     // The channel pressed in the app's own list shows the plugin's view beneath its header.
     let app = support::drive::sign_in(&mut cx, &io, &origin, &member_name);
     settle(&mut cx, app, |window| {
-        !window.find_all_by_label("calendar").is_empty()
+        listed_channel(window, "calendar").is_some()
     });
-    click_label(&mut cx, app, "calendar");
+    click_channel(&mut cx, app, "calendar");
     settle(&mut cx, app, |window| {
         !window.find_all_by_role(Role::Iframe).is_empty()
     });
@@ -248,10 +248,14 @@ fn done<T: 'static>(cx: &mut HeadlessAppContext, window: AnyWindowHandle, task: 
 
 /// A community `owner` makes, which `member` joins, with a calendar channel; the channel.
 fn calendar(owner: &Client, member: &Client) -> ChannelId {
-    let community = block_on(owner.call(operations::create_community(&request(json!({
-        "name": format!("Plugins {}", fastrand::u16(..)),
-    })))))
+    let community = block_on(owner.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": format!("Plugins {}", fastrand::u16(..)),
+        })),
+    )))
     .expect("making the community")
+    .record
     .id;
     let channel = block_on(owner.call(operations::create_channel(&request(json!({
         "community": community, "name": "calendar", "sortIndex": 1, "ty": "plugin",
@@ -263,6 +267,7 @@ fn calendar(owner: &Client, member: &Client) -> ChannelId {
         .expect("inviting");
     block_on(member.call(operations::join_community(
         &community,
+        &Default::default(),
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining");

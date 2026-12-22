@@ -163,10 +163,12 @@ pub fn post(io: &Io, origin: &str, name: &str, channel: &ChannelId, content: &st
 /// Makes a community `owner` owns and `other` has joined by an invite.
 pub fn shared_community(owner: &Client, other: &Client) -> Community {
     let name = format!("Screens {}", fastrand::u16(..));
-    let community = block_on(owner.call(operations::create_community(&request(
-        json!({ "name": name }),
-    ))))
-    .expect("making the community");
+    let community = block_on(owner.call(operations::create_community(
+        &Default::default(),
+        &request(json!({ "name": name })),
+    )))
+    .expect("making the community")
+    .record;
     join(owner, other, &community);
     community
 }
@@ -180,6 +182,7 @@ pub fn join(owner: &Client, other: &Client, community: &Community) {
     .expect("inviting");
     block_on(other.call(operations::join_community(
         &community.id,
+        &Default::default(),
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining");

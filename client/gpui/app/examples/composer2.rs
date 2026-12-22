@@ -38,8 +38,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use support::drive::{
-    BoxOf, Screen, box_value, click, click_box, click_label, input, linger, press, save, settle,
-    shows_box, sign_in, sign_in_at, type_into,
+    BoxOf, Screen, box_value, click, click_box, click_channel, click_label, input, linger,
+    listed_channel, press, save, settle, shows_box, sign_in, sign_in_at, type_into,
 };
 
 const HOUR_MS: i64 = 60 * 60 * 1000;
@@ -357,9 +357,9 @@ fn main() {
     );
     // A window this narrow opens on the community's channels, one pane at a time.
     settle(&mut cx, narrow, |window| {
-        window.try_find_by_label("general").is_some()
+        listed_channel(window, "general").is_some()
     });
-    click_label(&mut cx, narrow, "general");
+    click_channel(&mut cx, narrow, "general");
     settle(&mut cx, narrow, |window| {
         window.try_find_by_label(&tr::composer_more()).is_some()
     });

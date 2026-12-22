@@ -29,6 +29,7 @@ use aspen_schema::community_user;
 use aspen_schema::message;
 use aspen_schema::message_attachment;
 use aspen_schema::pin;
+use aspen_schema::user;
 use aspen_wire::link_preview::LinkPreview;
 pub use aspen_wire::message::MessageKind;
 use aspen_wire::message_enum;
@@ -125,23 +126,25 @@ pub fn record(
     }
 }
 
-/// Publishes `message`'s `create` event to its channel, with the records of its files beside it
-/// (`MessageIncluded`), read on `conn` inside the transaction that posts it: a reader shows them
-/// from the event, which is published before the commit a read of its own would need. Every
-/// message's `create` is made by [`created`], which this and [`publish_created_without_files`]
-/// alone call (`every_message_create_is_made_by_created` holds it).
+/// Publishes `message`'s `create` event to its channel, with the records of its files and its
+/// author beside it (`MessageIncluded`), read on `conn` inside the transaction that posts it: a
+/// reader shows them from the event, which is published before the commit a read of its own
+/// would need. Every message's `create` is made by [`created`] from what [`included`] reads,
+/// which this and [`publish_created_without_files`] alone call
+/// (`every_message_create_is_made_by_created` holds it).
 pub(crate) async fn publish_created(
     state: &GlobalServerContext,
     conn: &mut AsyncPgConnection,
     message: message_enum::Message,
 ) -> crate::Result<()> {
     let attachments = crate::attachment::records_of(state, conn, &message.attachments).await?;
+    let included = included(conn, &message, attachments).await?;
     let channel = message.channel_id;
     publish_event(
         state,
         conn,
         EventScope::Channel(channel),
-        &created(message, attachments),
+        &created(message, included),
     )
     .await
 }
@@ -155,23 +158,61 @@ pub(crate) async fn publish_created_without_files(
     conn: &mut AsyncPgConnection,
     row: &Message,
 ) -> crate::Result<()> {
+    let message = record(row, Vec::new(), Vec::new());
+    let included = included(conn, &message, Vec::new()).await?;
     publish_event(
         state,
         conn,
         EventScope::Channel(*row.channel.id()),
-        &created(record(row, Vec::new(), Vec::new()), Vec::new()),
+        &created(message, included),
     )
     .await
 }
 
-/// A message's `create` event, carrying `attachments`, the records of the files it names.
-fn created(
-    message: message_enum::Message,
+/// What `message`'s `create` event carries beside it: `attachments`, the records of the files it
+/// names, and its author's record and membership of its channel's community, as a read of the
+/// channel's messages sideloads them (`MessageInclude::Authors`, `Memberships`) for someone who
+/// may not learn the author's presence. Everyone who receives the event may view the channel,
+/// so may read both (`GET /users/{user}`, and the authors' memberships of what they read).
+async fn included(
+    conn: &mut AsyncPgConnection,
+    message: &message_enum::Message,
     attachments: Vec<message_enum::Attachment>,
-) -> ServerEvent {
+) -> crate::Result<message_enum::MessageIncluded> {
+    let memberships = crate::community::announced_authors_memberships(
+        conn,
+        &[(message.channel_id, message.author)],
+    )
+    .await?;
+    let user_communities: Vec<message_enum::UserCommunity> = memberships
+        .iter()
+        .map(message_enum::UserCommunity::from)
+        .collect();
+    let author = match memberships.into_iter().next() {
+        Some(membership) => Some(membership.user),
+        None => user::table
+            .select(crate::user::UserPg::as_select())
+            .filter(user::id.eq(message.author).and(user::deleted_at.is_null()))
+            .first(conn)
+            .await
+            .optional()?
+            .map(|user_pg| crate::user::User {
+                user_pg,
+                online_status: aspen_wire::user::UserOnlineStatus::Offline,
+            }),
+    };
+    Ok(message_enum::MessageIncluded {
+        attachments,
+        users: author.map(message_enum::User::from).into_iter().collect(),
+        user_communities,
+    })
+}
+
+/// A message's `create` event, carrying `included` beside it.
+fn created(message: message_enum::Message, included: message_enum::MessageIncluded) -> ServerEvent {
     ServerEvent::Message(MessageEvent::Create(aspen_wire::Created {
         record: message,
-        included: message_enum::MessageIncluded { attachments },
+        included,
     }))
 }
 
@@ -2218,8 +2259,9 @@ mod create_event_tests {
     const NATS_DEFAULT_MAX_PAYLOAD: usize = 1 << 20;
 
     /// A message's `create` at every limit (the longest text, the most files, each with the
-    /// longest name and description, every character one JSON writes as six bytes, and long
-    /// URLs) fits one NATS message, with room left for the headers and the fields left empty here.
+    /// longest name and description, an author at every limit of their profile and membership,
+    /// every character one JSON writes as six bytes, and long URLs) fits one NATS message, with
+    /// room left for the headers and the fields left empty here.
     #[test]
     fn a_create_at_every_limit_fits_one_nats_message() {
         let limits = aspen_wire::limits::LIMITS;
@@ -2269,7 +2311,45 @@ mod create_event_tests {
             echo: None,
             reply_to: None,
         };
-        let size = serde_json::to_vec(&created(message, attachments))
+        // The author at every limit of their profile, holding every role a community may have.
+        let author = message_enum::User {
+            id: message.author,
+            name: escaped(limits.username_chars),
+            icon: Some(crate::IconId::new()),
+            online_status: aspen_wire::user::UserOnlineStatus::Offline,
+            display_name: Some(escaped(limits.display_name_chars)),
+            pronouns: Some(escaped(limits.pronouns_chars)),
+            bio: Some(escaped(limits.bio_chars)),
+            status: Some(aspen_wire::user::CustomStatus {
+                text: escaped(limits.status_chars),
+                // Longer than any one emoji, joined or toned.
+                emoji: Some("\u{1F468}\u{1F3FF}\u{200D}".repeat(4)),
+            }),
+            bot: true,
+            system: false,
+            bot_owner: Some(UserId::new()),
+            bot_public: true,
+            home_domain: Some("d".repeat(253)),
+            home_id: Some(uuid::Uuid::nil()),
+            name_hue: Some(359),
+            plugin: Some(escaped(limits.name_chars)),
+            public_email: Some("e".repeat(limits.email_address_bytes as usize)),
+        };
+        let membership = message_enum::UserCommunity {
+            community: crate::CommunityId::new(),
+            user: message.author,
+            sort_index: None,
+            roles: (0..crate::community::MAX_ROLES)
+                .map(|_| crate::RoleId::new())
+                .collect(),
+            nickname: Some(escaped(limits.display_name_chars)),
+        };
+        let included = message_enum::MessageIncluded {
+            attachments,
+            users: vec![author],
+            user_communities: vec![membership],
+        };
+        let size = serde_json::to_vec(&created(message, included))
             .unwrap()
             .len();
         assert!(

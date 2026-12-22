@@ -3,13 +3,14 @@
 //! <operator command…>`, where the operator command runs the deployment's operator subcommands,
 //! as `aspen-ul --data <data> --runtime <runtime>` does for Ultra Lite.
 //!
-//! Registers an administrator, given the deployment's top role by `admin grant`, which leaves out
-//! the moderation permissions, so the Reports and File transfers tabs are not theirs. The
-//! dashboard's search: a query nothing matches says so; a tab they may not open is listed as
-//! Access Denied and cannot be picked; a policy below the fold of a tab not open is gone to, its
-//! tab opened, scrolled to the middle, its field focused, and outlined; a tab is gone to as its
-//! link in the rail, focused and outlined. With motion, the scroll glides there over several
-//! frames. A pick whose surface closes before it is drawn is given up: the dashboard opened
+//! Registers an administrator, given the deployment's top role by `admin grant`, with the
+//! moderation permissions denied it while it runs (`admin grant` leaves them out, but a driver
+//! stopped before it put them back may have left them allowed), so the Reports and File transfers
+//! tabs are not theirs. The dashboard's search: a query nothing matches says so; a tab they may not
+//! open is listed as Access Denied and cannot be picked; a policy below the fold of a tab not open
+//! is gone to, its tab opened, scrolled to the middle, its field focused, and outlined; a tab is
+//! gone to as its link in the rail, focused and outlined. With motion, the scroll glides there over
+//! several frames. A pick whose surface closes before it is drawn is given up: the dashboard opened
 //! again outlines nothing. The search, the results, and a jump in the accented pseudo-locale and
 //! right to left. Settings: a pick moves the focus into the setting, and Sign-in and security,
 //! opened by a pick, asks before it loses a half-typed password. The deployment must allow
@@ -35,7 +36,8 @@ use gpui_kit::*;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use support::admin::{
-    Person, SCREENS, WINDOW, open_dashboard, operator, press_role, settle, shows,
+    MODERATION, Person, SCREENS, TopRole, WINDOW, open_dashboard, operator, press_role, settle,
+    shows,
 };
 use support::drive::{click, input, linger, press, save, sign_in_at, within};
 
@@ -459,6 +461,7 @@ fn main() {
     let io = Io::new().unwrap();
     let admin = Person::new(&io, &origin);
     operator(&command, &["admin", "grant", &admin.name]);
+    let _plain = TopRole::denying(&command, &admin.client, &MODERATION);
 
     let mut cx = support::drive::app();
     let window = sign_in_at(&mut cx, &io, &origin, &admin.name, WINDOW);

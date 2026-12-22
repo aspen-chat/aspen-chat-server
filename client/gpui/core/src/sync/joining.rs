@@ -2,15 +2,16 @@
 //! joining with it, making a community, a registration link's community invite, and a
 //! community's invites, a page at a time, as their managers make, change, and revoke them.
 
+use super::reads::COMMUNITY_SIDELOADS;
 use super::{LIST_PAGE, Sync};
 use crate::invite_links::{InviteLinks, share_base};
 use crate::net::Error;
 use crate::store::PagedList;
 use aspen_client_api::operations::{
-    self as ops, GetInviteQuery, GetRegistrationInviteHeaders, GetRegistrationInviteQuery,
-    ListCommunityInvitesQuery,
+    self as ops, CreateCommunityQuery, GetInviteQuery, GetRegistrationInviteHeaders,
+    GetRegistrationInviteQuery, JoinCommunityQuery, ListCommunityInvitesQuery,
 };
-use aspen_client_api::{Included, InviteCreateRequest, InviteInclude};
+use aspen_client_api::{InviteCreateRequest, InviteInclude, JoinInclude};
 use aspen_wire::CommunityId;
 use aspen_wire::message_enum::request::{
     CommunityCreateRequest, InviteUpdateRequest, UserCommunityCreateRequest,
@@ -18,6 +19,22 @@ use aspen_wire::message_enum::request::{
 use aspen_wire::message_enum::server_event::{ServerEvent, UserCommunityEvent};
 use aspen_wire::message_enum::{Community, Invite, UserCommunity};
 use chrono::{DateTime, Utc};
+
+/// What joining a community sideloads: the community, and what a read of it does
+/// ([`COMMUNITY_SIDELOADS`]), so its channels show with no read after.
+pub(super) const JOIN_SIDELOADS: [JoinInclude; 11] = [
+    JoinInclude::Community,
+    JoinInclude::Channels,
+    JoinInclude::Categories,
+    JoinInclude::Members,
+    JoinInclude::Voice,
+    JoinInclude::ReadStates,
+    JoinInclude::Mutes,
+    JoinInclude::Collapses,
+    JoinInclude::Roles,
+    JoinInclude::Notifications,
+    JoinInclude::Emoji,
+];
 
 /// An invite as its screen shows it, with the community it opens.
 #[derive(Debug, Clone)]
@@ -60,24 +77,31 @@ impl Sync {
         })
     }
 
-    /// Joins `community` with the invite `code`, then reads it whole, so its channels show at
-    /// once. Joining one the caller already belongs to succeeds.
+    /// Joins `community` with the invite `code`, with it whole beside the membership, so its
+    /// channels show at once. Joining one the caller already belongs to succeeds.
     pub async fn join_community(&self, community: CommunityId, code: &str) -> Result<(), Error> {
         let request = UserCommunityCreateRequest {
             invite_code: code.to_owned(),
         };
-        let membership = self
+        let query = JoinCommunityQuery {
+            include: Some(JOIN_SIDELOADS.to_vec()),
+        };
+        let since = self.0.runtime.now_ms();
+        self.note_community_read(community);
+        let joined = self
             .0
             .client
-            .call(ops::join_community(&community, &request))
+            .call(ops::join_community(&community, &query, &request))
             .await?;
-        self.hold_membership(membership);
-        self.load_community(community).await
+        self.hold_membership(joined.record);
+        self.write(|store| store.ingest(joined.included, Some(since)));
+        Ok(())
     }
 
     /// Makes a community named `name`, which the deployment joins the caller to and gives its
-    /// first channels, then reads it whole. The deployment tells of the membership by event but
-    /// not of the community, so both are held from the answer.
+    /// first channels, with it whole beside it. The deployment tells of the membership by event
+    /// but not of the community, so both are held from the answer, the caller's membership from
+    /// among the members it sideloads, which always holds it.
     pub async fn create_community(&self, name: String) -> Result<Community, Error> {
         let request = CommunityCreateRequest {
             name,
@@ -85,28 +109,33 @@ impl Sync {
             default_channel: None,
             suppress_join_messages: false,
         };
-        let community = self.0.client.call(ops::create_community(&request)).await?;
-        let (me, held) = {
-            let store = self.store();
-            (store.my_user_id(), store.communities().len())
+        let query = CreateCommunityQuery {
+            include: Some(COMMUNITY_SIDELOADS.to_vec()),
         };
-        if let Some(user) = me {
-            let included = Included {
-                communities: Some(vec![community.clone()]),
-                ..Included::default()
-            };
-            let sort_index = i32::try_from(held).ok();
-            self.write(|store| store.ingest(included, None));
-            // The membership's own event, which follows, names the roles the maker was given.
-            self.hold_membership(UserCommunity {
-                community: community.id,
-                user,
-                sort_index,
-                roles: Vec::new(),
-                nickname: None,
-            });
+        let since = self.0.runtime.now_ms();
+        let made = self
+            .0
+            .client
+            .call(ops::create_community(&query, &request))
+            .await?;
+        self.note_community_read(made.id);
+        let community = made.record;
+        let mut included = made.included;
+        let me = self.store().my_user_id();
+        let mine = included
+            .user_communities
+            .iter()
+            .flatten()
+            .find(|membership| Some(membership.user) == me && membership.community == community.id)
+            .cloned();
+        included
+            .communities
+            .get_or_insert_with(Vec::new)
+            .push(community.clone());
+        self.write(|store| store.ingest(included, Some(since)));
+        if let Some(membership) = mine {
+            self.hold_membership(membership);
         }
-        self.load_community(community.id).await?;
         Ok(community)
     }
 

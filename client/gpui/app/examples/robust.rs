@@ -30,7 +30,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use support::drive::{
-    Kept, answer_yes, click_label, linger, open, save, settle, shows_box, type_into,
+    Kept, answer_yes, click_channel, click_label, linger, open, save, settle, shows_box, type_into,
 };
 
 fn main() {
@@ -138,7 +138,7 @@ fn main() {
     assert!(reactors.data.is_empty(), "the reaction is taken back");
     save(&mut cx, window, &directory, "reaction-taken-back");
 
-    click_label(&mut cx, window, "slow");
+    click_channel(&mut cx, window, "slow");
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::held::label()).is_some()
     });

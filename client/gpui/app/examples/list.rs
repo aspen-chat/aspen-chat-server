@@ -1372,6 +1372,7 @@ fn right_to_left(
     block_on(
         support::signed_in(io, origin, &newcomer).call(operations::join_community(
             &community.id,
+            &Default::default(),
             &serde_json::from_value(json!({ "inviteCode": invite.code })).unwrap(),
         )),
     )

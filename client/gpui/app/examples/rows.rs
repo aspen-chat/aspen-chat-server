@@ -38,8 +38,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use support::admin::Person;
 use support::drive::{
-    click, click_box, click_label, click_summary, linger, message_box, press, save, shows_box,
-    sign_in, sign_in_at, within,
+    click, click_box, click_channel, click_label, click_summary, linger, listed_channel,
+    message_box, press, save, shows_box, sign_in, sign_in_at, within,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -215,6 +215,7 @@ fn main() {
     .expect("inviting");
     block_on(third.client.call(operations::join_community(
         &community.id,
+        &Default::default(),
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining");
@@ -845,17 +846,17 @@ fn member_list_narrower(cx: &mut HeadlessAppContext, io: &Io, cast: &Cast, newes
 
     let narrow = sign_in_at(cx, io, origin, &me.name, size(px(600.), px(720.)));
     settle(cx, narrow, "the community's index", |window| {
-        !shows_box(window, "general") && shows(window, "general")
+        !shows_box(window, "general") && listed_channel(window, "general").is_some()
     });
     shot(cx, narrow, "one-pane-index");
-    click_label(cx, narrow, "general");
+    click_channel(cx, narrow, "general");
     settle(cx, narrow, "the channel alone", |window| {
         shows(window, &tr::back_to_channels()) && row_of(window, newest).is_some()
     });
     shot(cx, narrow, "one-pane-channel");
     click_label(cx, narrow, &tr::back_to_channels());
     settle(cx, narrow, "back at the index", |window| {
-        !shows_box(window, "general") && shows(window, "general")
+        !shows_box(window, "general") && listed_channel(window, "general").is_some()
     });
 }
 

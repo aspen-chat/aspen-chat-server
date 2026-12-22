@@ -142,6 +142,7 @@ fn main() {
     for joining in [&third, &fourth] {
         block_on(joining.client.call(operations::join_community(
             &community,
+            &Default::default(),
             &request(json!({ "inviteCode": invite.code })),
         )))
         .expect("joining");
@@ -233,6 +234,15 @@ fn hover_on(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) {
 
 fn shows(window: &Window, label: &str) -> bool {
     !window.find_all_by_label(label).is_empty()
+}
+
+/// Whether something labelled `label` takes presses: shown, and not busy with what it last asked
+/// the deployment, whose event can show the change before the answer arrives.
+fn takes_presses(window: &Window, label: &str) -> bool {
+    window
+        .find_all_by_label(label)
+        .iter()
+        .any(|found| !found.busy())
 }
 
 fn press(cx: &mut HeadlessAppContext, window: AnyWindowHandle, key: &str) {
@@ -767,7 +777,9 @@ fn threads(
     until_held(cx, window, "the thread unfollowed", follows, |held| {
         !held.contains(&thread)
     });
-    settle(cx, window, |window| shows(window, &tr::threads::follow()));
+    settle(cx, window, |window| {
+        takes_presses(window, &tr::threads::follow())
+    });
     save(cx, window, directory, "thread-unfollowed");
     click_label(cx, window, &tr::threads::follow());
     until_held(cx, window, "the thread followed", follows, |held| {
@@ -896,6 +908,7 @@ fn older_dms_on_sight(
     for joining in std::iter::once(&crowded).chain(&makers) {
         block_on(joining.client.call(operations::join_community(
             community,
+            &Default::default(),
             &request(json!({ "inviteCode": invite })),
         )))
         .expect("joining");
@@ -981,8 +994,12 @@ fn blocking(
     until_held(cx, window, "the block", blocks, |held| {
         held.contains(&pal.id)
     });
+    // The question closes once the deployment answers, which can be after its event shows the
+    // block; until then it stands over Unblock.
     settle(cx, window, |window| {
-        shows(window, &tr::blocking::unblock()) && !shows_box(window, dm_box)
+        shows(window, &tr::blocking::unblock())
+            && !shows_box(window, dm_box)
+            && !shows(window, &tr::blocking::block_title(&pal.name))
     });
     save(cx, window, directory, "blocked");
 
