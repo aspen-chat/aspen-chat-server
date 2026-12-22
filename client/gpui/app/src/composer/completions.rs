@@ -81,29 +81,6 @@ impl Offered {
     }
 }
 
-/// A row's picture where it has no icon: the first letter of what it names, in a circle.
-pub(super) fn initial(name: &str, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let initial: SharedString = name
-        .chars()
-        .next()
-        .map(String::from)
-        .unwrap_or_default()
-        .into();
-    div()
-        .flex_none()
-        .size_5()
-        .rounded_full()
-        .bg(theme.secondary)
-        .text_color(theme.secondary_foreground)
-        .text_xs()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(initial)
-        .into_any_element()
-}
-
 impl Field {
     /// What the word at the caret may complete to, if anything: while the text is a command
     /// line, only what a command line takes.

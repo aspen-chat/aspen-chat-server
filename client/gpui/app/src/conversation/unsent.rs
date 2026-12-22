@@ -15,6 +15,7 @@ use crate::icons::Icon;
 use crate::markdown::{self, Drawing};
 use crate::media::{Fit, Media, Seen};
 use crate::message_text;
+use crate::theme::ActiveTokens as _;
 use crate::theme::Look;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::identity::shown_name;
@@ -187,7 +188,6 @@ impl Conversation {
                 .role(Role::List)
                 .aria_label(tr::pending::label())
                 .w_full()
-                .pb_2()
                 .children(rows)
                 .test_support()
                 .into_any_element(),
@@ -442,8 +442,9 @@ impl Conversation {
             .role(Role::ListItem)
             .aria_label(row_name)
             .w_full()
-            .px_4()
-            .pt_3()
+            .px(super::LIST_SIDES + super::ROW_SIDES)
+            .pt(super::ROW_GAP + rems(0.25))
+            .pb_1()
             .gap_1()
             .child(
                 h_flex()
@@ -456,7 +457,6 @@ impl Conversation {
                         div()
                             .flex_none()
                             .size(super::AVATAR)
-                            .mt_0p5()
                             .flex()
                             .items_center()
                             .justify_center()
@@ -494,7 +494,7 @@ impl Conversation {
                                             .id(key("unsent-status", id.0))
                                             .role(Role::Status)
                                             .text_xs()
-                                            .text_color(theme.muted_foreground)
+                                            .text_color(cx.tokens().ink_faint)
                                             .child(status)
                                     })),
                             )
@@ -504,7 +504,7 @@ impl Conversation {
             )
             .child(
                 v_flex()
-                    .ps(super::AVATAR + rems(0.75), cx)
+                    .ps(super::AVATAR + super::BESIDE_AVATAR, cx)
                     .gap_1()
                     .children(failure_line)
                     .children(error_line)

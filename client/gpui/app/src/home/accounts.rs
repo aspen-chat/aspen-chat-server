@@ -244,7 +244,6 @@ impl Home {
         Some(
             div()
                 .mt_auto()
-                .pt_2()
                 .flex_none()
                 .child(switcher(summaries, self.accounts.clone(), cx)?)
                 .into_any_element(),

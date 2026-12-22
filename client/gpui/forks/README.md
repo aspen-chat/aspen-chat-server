@@ -37,7 +37,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     TypeScript client's. 0.3.0 has the golden ratio throughout, and a step sets its size alone.
   - In `elements/list.rs`, what the message list needs to hold the view still.
     `ListState::scroll_to_center_item` holds an item in the middle of the view through every layout,
-    whatever changes around or inside it, until a scroll lets it go (a message jumped to).
+    whatever changes around or inside it, until a scroll lets it go (a message jumped to);
+    `ListState::scroll_to_center_item_below` centres what lies below a space the item keeps at its
+    top (the gap above a message's row). `ListState::remeasure_items` keeps the share of the item at
+    the top that a `ListState::remeasure` not yet laid out asked for, where upstream's goes back to
+    the offset from before (the message spacing changed, and a row's group with it).
     `ListState::shrinking_keeps_bottom_edge` makes a list scrolled anywhere but its end keep its
     bottom edge as it loses height (to a growing draft), even in the frame its items are remeasured,
     when the move waits until the top item is measured, and judges changes of height within 250 ms

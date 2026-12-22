@@ -246,10 +246,11 @@ impl Home {
         let one_pane = !crate::layout::medium_window(window);
         let members = self.members_button(window, cx);
         let glyph = match kind {
-            GlyphKind::Text => Icon::Hash.sized(18.),
-            GlyphKind::Voice => Icon::SpeakerHigh.sized(16.),
-            GlyphKind::Plugin => glyph(mark).sized(18.),
-            GlyphKind::Other => Icon::CircleDashed.sized(16.),
+            // The character itself, in the name's own weight.
+            GlyphKind::Text => div().child("#").into_any_element(),
+            GlyphKind::Voice => Icon::SpeakerHigh.sized(16.).into_any_element(),
+            GlyphKind::Plugin => glyph(mark).sized(18.).into_any_element(),
+            GlyphKind::Other => Icon::CircleDashed.sized(16.).into_any_element(),
         };
         // The sides give way once the buttons need their room.
         let side = || div().w_4().flex_shrink_1().min_w_0();
@@ -264,7 +265,7 @@ impl Home {
             .items_center()
             .gap(px(6.))
             .font_weight(FontWeight::SEMIBOLD)
-            .child(glyph.flex_none().text_color(tokens.ink_faint))
+            .child(div().flex_none().text_color(tokens.ink_faint).child(glyph))
             .child(div().min_w_0().truncate().child(name.clone()));
         let online = online.map(|count| {
             div()

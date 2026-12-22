@@ -13,7 +13,9 @@
 
 use super::field::{self, Field, StoreNames, Writes};
 use crate::failure::failure_text;
+use crate::layout::toned;
 use crate::message_text::MessageText;
+use crate::theme::ActiveTokens as _;
 use aspen_client_core::composer::LengthNote;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::sync::{Edited, Sync};
@@ -155,7 +157,10 @@ impl Render for MessageEditor {
         let empty = self.field.written().text.trim().is_empty();
         let text = MessageText::current(cx);
         let frame = self.field.frame("message-editor-field", cx);
-        let smiley = field::smiley(&self.field, 18., SMILEY, cx);
+        let smiley = field::smiley(&self.field, 18., SMILEY, cx.tokens().ink_faint, cx).ghost();
+        let tokens = cx.tokens();
+        // Neither button takes a ground of its own while it is pointed at.
+        let bare = |ink| toned(ink, transparent_black(), transparent_black(), cx);
         let theme = cx.theme();
         v_flex()
             .id("message-editor")
@@ -180,20 +185,21 @@ impl Render for MessageEditor {
                     .items_center()
                     .gap_2()
                     .text_xs()
-                    .text_color(theme.muted_foreground)
+                    .text_color(tokens.ink_faint)
                     .child(div().flex_1().child(tr::editing_hint()))
                     .child(smiley)
                     .child(
                         Button::new("edit-cancel")
-                            .ghost()
+                            .custom(bare(tokens.ink_faint).hover_foreground(tokens.ink.into()))
                             .xsmall()
                             .label(tr::cancel())
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Done))),
                     )
                     .child(
                         Button::new("edit-save")
-                            .ghost()
+                            .custom(bare(tokens.accent))
                             .xsmall()
+                            .font_weight(FontWeight::MEDIUM)
                             .label(tr::save())
                             .disabled(self.saving || over || empty)
                             .on_click(cx.listener(|editor, _, window, cx| editor.save(window, cx))),

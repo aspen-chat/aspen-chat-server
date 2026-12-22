@@ -671,12 +671,13 @@ and holds the view by the row at its top and an offset into it. It does what the
   it, the list is held by the row at its top (`ListState::hold_end`), so a page read below comes
   below the view. A message jumped to (`Conversation::jump_to`, the one way to open the list at a
   message) is held in the middle of the view through every layout until the reader scrolls (the gpui
-  fork's `ListState::scroll_to_center_item`), and a list scrolled back keeps its bottom edge as it
-  loses height to a growing draft (`ListState::shrinking_keeps_bottom_edge`), changes of height
-  within 250 ms of one another judged as one, by what they lost or gained in all, as
-  `observeViewport` judges them, so a keyboard coming in steps moves nothing by a step. A list
-  pinned to its end stays there through every step: the pin is the list's want of an anchor, which
-  only a scroll gives it. The gpui fork's tests resize a list in steps, within a burst and apart.
+  fork's `ListState::scroll_to_center_item_below`, the row centred without the gap above it), and a
+  list scrolled back keeps its bottom edge as it loses height to a growing draft
+  (`ListState::shrinking_keeps_bottom_edge`), changes of height within 250 ms of one another judged
+  as one, by what they lost or gained in all, as `observeViewport` judges them, so a keyboard coming
+  in steps moves nothing by a step. A list pinned to its end stays there through every step: the pin
+  is the list's want of an anchor, which only a scroll gives it. The gpui fork's tests resize a list
+  in steps, within a burst and apart.
 - **Past its ends.** What scrolling past an end does is decided once, by system, in
   `app::overscroll`, as each system's own scroll views decide it: on macOS and iOS a touchpad or a
   finger stretches the list like a rubber band (the gpui fork's `Overscroll::Elastic`), which
