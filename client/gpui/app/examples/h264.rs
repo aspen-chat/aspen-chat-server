@@ -283,18 +283,28 @@ mod linux {
         PreferenceStore::new(storage).device(&OPENH264_QUESTION)
     }
 
-    /// Closes the dialog on top by its X.
+    /// Closes the dialog on top by its X, and waits until it has gone, so no later press lands on
+    /// it.
     fn close_dialog(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-        cx.update_window(window, |_, window, cx| {
-            let x = ElementId::Name("close".into());
-            let close = window
-                .find_all_by_label(&tr::close())
-                .into_iter()
-                .rfind(|close| close.path().last() == Some(&x))
-                .expect("the dialog's X");
-            click(window, &close, cx);
-        })
-        .unwrap();
+        let layer = cx
+            .update_window(window, |_, window, cx| {
+                // Within the dialog's layer: a notice's X, over it or not, is labelled Close too.
+                let dialog = window
+                    .find_all_by_role(Role::Dialog)
+                    .pop()
+                    .expect("a dialog");
+                let layer = dialog.path().last().expect("the dialog's layer").clone();
+                let close = window.within(layer.clone()).find_by_label(&tr::close());
+                click(window, &close, cx);
+                layer
+            })
+            .unwrap();
+        until(cx, window, "the dialog closed", |window| {
+            window
+                .find_all_by_role(Role::Dialog)
+                .iter()
+                .all(|dialog| dialog.path().last() != Some(&layer))
+        });
     }
 
     /// Cisco's server, as the drive stands it in: a listener on this machine serving `release` a
