@@ -3496,6 +3496,20 @@ the `gpui` fork's `aria_hidden`), as the web client's is, since the window's tit
 shows. A violation the kit causes and this client does not fork is listed in its `KNOWN`, with the
 reason, and the run fails when one is no longer found.
 
+`desktop/linux/orca/check.py` listens instead of reading: it runs the release app and Orca in a
+sandbox of their own (`sandbox.py`: a nested KWin with nothing on screen, a session bus and an
+AT-SPI bus, and no sound or input device), presses keys through KWin's emulated input as a person
+would, and keeps what Orca presents, which it hands over D-Bus (`reader.py`). It needs no list of
+cases: on each screen it goes round with Tab and Shift+Tab, and through each list, menu, tab list,
+and radio group with the arrows, and fails on a stop Orca says nothing at or says without the
+control's name, its description, or the text drawn in it; it moves each slider and fails when what
+Orca says of it is not the value drawn beside it; it leaves each screen and goes round again on
+coming back; and it walks Settings again under `ar-XB`. Each kind of message is posted through the
+API, reached by End, Up, and Down, and must be said in its words, a hidden spoiler's never. A
+warning libatspi logs fails the screen it came on, since it is how a cache gone out of step with the
+app shows. Signing in must leave the focus on something, and Return on a control that opens
+something must be heard.
+
 ### In a browser
 
 The canvas tells a browser nothing, so the tree is kept as elements over it, which browsers read to

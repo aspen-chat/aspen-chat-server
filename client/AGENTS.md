@@ -598,6 +598,22 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   desktop's; it needs `dbus-run-session`, `at-spi-bus-launcher` (at-spi2-core), and Python's
   `gi.repository.Atspi`. `--example read_aloud -- <origin> <directory>` needs the same, and reads a
   long channel's messages through AT-SPI, those out of view too.
+- **What Orca says.** `python3 gpui/desktop/linux/orca/check.py <origin> <directory> [screen…]`
+  (from `client/`) drives the desktop app with keys while the Orca screen reader reads it, and
+  judges by what Orca says, not by the tree: every stop of Tab, and of the arrows in lists, menus,
+  and tabs, must be said with its name, its description, and the text drawn in it, a slider by the
+  value drawn beside it as it moves, each kind of message in the words posted, a screen as well on
+  coming back to it as at first, and Settings in a language written right to left too; a warning
+  libatspi logs (a signal it cannot read, as a stale cache shows) fails the screen it came on. A
+  full run takes about twenty minutes. The deployment at `<origin>` must be on loopback and allow
+  registration without an invite; the app is
+  `cargo build --release -p aspen-desktop --features loopback-http`'s. It runs in a sandbox of its
+  own (`sandbox.py`), so no window opens, nothing sounds, and an Orca already running is left alone;
+  `<directory>/transcript.txt` holds every key and what it made Orca say. It needs Orca 51 or later,
+  KWin 6, `libei`, bubblewrap, at-spi2-core, Speech Dispatcher, and Python's `dbus` and `gi`.
+  Without one it says so and checks nothing, which `ASPEN_ORCA_REQUIRED` makes a failure. A change
+  to what a message's row is named, to where Tab or the arrows go, or to the `accesskit` forks runs
+  it.
 - **Calls.** Calls need the WebRTC library `scripts/webrtc_build.py build --platform linux` builds
   into `target/webrtc/linux-x64/` at the repository root (about a minute and a half once the Android
   checkout is there); without it `aspen_client_webrtc` builds without calls, and its loopback test
