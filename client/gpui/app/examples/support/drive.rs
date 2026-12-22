@@ -547,6 +547,28 @@ pub fn show_section(cx: &mut HeadlessAppContext, window: AnyWindowHandle, sectio
     });
 }
 
+/// The headings a screen reader moves between in `section` of Settings, each by its text and
+/// level, among the others it has: the section's own name, of level 3 under the window's and
+/// Settings' own, and the groups of a section that has them, of level 4.
+pub fn section_headings(section: Section) -> Vec<(String, usize)> {
+    std::iter::once((section.name(), 3))
+        .chain(match section {
+            Section::Account => Some((tr::accounts::heading(), 4)),
+            Section::Privacy => Some((tr::blocking::blocked_users(), 4)),
+            Section::Notifications
+            | Section::Accessibility
+            | Section::Audio
+            | Section::Appearance
+            | Section::Messages
+            | Section::Language
+            | Section::Fonts
+            | Section::Desktop
+            | Section::OtherServers
+            | Section::Developer => None,
+        })
+        .collect()
+}
+
 /// Shows `section` of Settings and scrolls the control labelled `label` into view in it.
 pub fn reveal_in_settings(
     cx: &mut HeadlessAppContext,

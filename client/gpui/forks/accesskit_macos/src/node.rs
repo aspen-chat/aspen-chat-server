@@ -122,7 +122,10 @@ fn ns_role(node: &Node) -> &'static NSAccessibilityRole {
             Role::Grid => NSAccessibilityTableRole,
             Role::Group => NSAccessibilityGroupRole,
             Role::Header => NSAccessibilityGroupRole,
-            Role::Heading => ns_string!("Heading"),
+            // Aspen fork: AppKit's heading role (`NSAccessibilityHeadingRole`, macOS 26), which
+            // WebKit and Chromium give headings on every release, as AccessKit/accesskit#830 does.
+            // VoiceOver knows no role `Heading`, so cannot tell a heading or move between them.
+            Role::Heading => ns_string!("AXHeading"),
             Role::Iframe => NSAccessibilityGroupRole,
             Role::IframePresentational => NSAccessibilityGroupRole,
             Role::ImeCandidate => NSAccessibilityUnknownRole,
@@ -150,7 +153,9 @@ fn ns_role(node: &Node) -> &'static NSAccessibilityRole {
             Role::Ruby => NSAccessibilityGroupRole,
             Role::RubyAnnotation => NSAccessibilityUnknownRole,
             Role::ScrollBar => NSAccessibilityScrollBarRole,
-            Role::ScrollView => NSAccessibilityUnknownRole,
+            // Aspen fork: a scroll area, as WebKit and Chromium say a scroll view. VoiceOver says
+            // nothing of an unknown role as focus comes into it, nor what it is named.
+            Role::ScrollView => NSAccessibilityScrollAreaRole,
             Role::Search => NSAccessibilityGroupRole,
             Role::Section => NSAccessibilityGroupRole,
             Role::SectionFooter => NSAccessibilityGroupRole,
@@ -285,6 +290,35 @@ fn ns_sub_role(node: &Node) -> &'static NSAccessibilitySubrole {
     }
 }
 
+// Aspen fork: AccessKit/accesskit#830's tables, from here to `table_rows`.
+fn is_table(node: &Node) -> bool {
+    matches!(node.role(), Role::Table | Role::Grid | Role::TreeGrid)
+}
+
+fn is_cell(node: &Node) -> bool {
+    matches!(
+        node.role(),
+        Role::Cell | Role::GridCell | Role::ColumnHeader | Role::RowHeader
+    )
+}
+
+/// A table's rows: its row children, and the rows of its row groups.
+fn table_rows<'a>(node: &Node<'a>) -> Vec<Node<'a>> {
+    let mut rows = Vec::new();
+    for child in node.filtered_children(filter) {
+        match child.role() {
+            Role::Row => rows.push(child),
+            Role::RowGroup => rows.extend(
+                child
+                    .filtered_children(filter)
+                    .filter(|r| r.role() == Role::Row),
+            ),
+            _ => {}
+        }
+    }
+    rows
+}
+
 pub(crate) fn can_be_focused(node: &Node) -> bool {
     filter(node) == FilterResult::Include && node.role() != Role::Window
 }
@@ -328,6 +362,13 @@ impl NodeWrapper<'_> {
             // On Mac, tabs are exposed as radio buttons, and are treated as checkable.
             // Also, `Node::is_selected` is mapped to checked via `accessibilityValue`.
             return Some(Value::Bool(self.0.is_selected().unwrap_or(false)));
+        }
+        // Aspen fork: a heading's value is its level, as WebKit and Chromium give it for macOS
+        // before 26, which has no `AXHeadingLevel` (AccessKit/accesskit#830).
+        if self.0.role() == Role::Heading {
+            if let Some(level) = self.0.level() {
+                return Some(Value::Number(level as f64));
+            }
         }
         if let Some(value) = self.0.value() {
             return Some(Value::String(value));
@@ -1063,12 +1104,19 @@ declare_class!(
         }
 
         #[method_id(accessibilityAttributeValue:)]
-        fn accessibility_attribute_value(&self, attr: &NSString) -> Option<Id<NSString>> {
+        // Aspen fork: an object, not a string, so a heading's level can be a number
+        // (AccessKit/accesskit#830).
+        fn accessibility_attribute_value(&self, attr: &NSString) -> Option<Id<NSObject>> {
             self.resolve(|node| {
                 if attr == ns_string!("AXBrailleLabel") && node.has_braille_label() {
-                    return Some(NSString::from_str(node.braille_label().unwrap()))
+                    return Some(Id::into_super(NSString::from_str(node.braille_label().unwrap())))
                 } else if attr == ns_string!("AXBrailleRoleDescription") && node.has_braille_role_description() {
-                    return Some(NSString::from_str(node.braille_role_description().unwrap()))
+                    return Some(Id::into_super(NSString::from_str(node.braille_role_description().unwrap())))
+                } else if attr == ns_string!("AXHeadingLevel") && node.role() == Role::Heading {
+                    // NSAccessibilityHeadingLevelAttribute (macOS 26): 1-based.
+                    if let Some(level) = node.level() {
+                        return Some(Id::into_super(Id::into_super(NSNumber::new_isize(level as isize))))
+                    }
                 }
 
                 None
@@ -1080,6 +1128,14 @@ declare_class!(
         fn rows(&self) -> Option<Id<NSArray<PlatformNode>>> {
             self.resolve_with_context(|node, _, context| {
                 let wrapper = NodeWrapper(node);
+                // Aspen fork: a table's rows (AccessKit/accesskit#830).
+                if is_table(node) {
+                    let platform_nodes = table_rows(node)
+                        .iter()
+                        .map(|row| context.get_or_create_platform_node(row.id()))
+                        .collect::<Vec<Id<PlatformNode>>>();
+                    return Some(NSArray::from_vec(platform_nodes));
+                }
                 if !wrapper.is_container_with_selectable_children() {
                     return None;
                 }
@@ -1204,6 +1260,71 @@ declare_class!(
             });
         }
 
+        // Aspen fork: AccessKit/accesskit#830's tables, from here to `column_headers`. Counts
+        // and indices come from the provider. Without them a table still answers AXRowCount (the
+        // rows it exposes); every other structural attribute is withheld
+        // (isAccessibilitySelectorAllowed:) rather than reported as 0.
+        #[method(accessibilityRowCount)]
+        fn row_count(&self) -> NSInteger {
+            self.resolve(|node| {
+                node.data()
+                    .row_count()
+                    .unwrap_or_else(|| table_rows(node).len()) as NSInteger
+            })
+            .unwrap_or(0)
+        }
+
+        #[method(accessibilityColumnCount)]
+        fn column_count(&self) -> NSInteger {
+            self.resolve(|node| node.data().column_count().unwrap_or(0) as NSInteger)
+                .unwrap_or(0)
+        }
+
+        #[method(accessibilityIndex)]
+        fn index(&self) -> NSInteger {
+            self.resolve(|node| node.data().row_index().unwrap_or(0) as NSInteger)
+                .unwrap_or(0)
+        }
+
+        #[method(accessibilityRowIndexRange)]
+        fn row_index_range(&self) -> NSRange {
+            self.resolve(|node| {
+                NSRange::new(
+                    node.data().row_index().unwrap_or(0),
+                    node.data().row_span().unwrap_or(1),
+                )
+            })
+            .unwrap_or_else(|| NSRange::new(0, 0))
+        }
+
+        #[method(accessibilityColumnIndexRange)]
+        fn column_index_range(&self) -> NSRange {
+            self.resolve(|node| {
+                NSRange::new(
+                    node.data().column_index().unwrap_or(0),
+                    node.data().column_span().unwrap_or(1),
+                )
+            })
+            .unwrap_or_else(|| NSRange::new(0, 0))
+        }
+
+        #[method_id(accessibilityColumnHeaderUIElements)]
+        fn column_headers(&self) -> Option<Id<NSArray<PlatformNode>>> {
+            self.resolve_with_context(|node, _, context| {
+                if !is_table(node) {
+                    return None;
+                }
+                let platform_nodes = table_rows(node)
+                    .iter()
+                    .flat_map(|row| row.filtered_children(filter))
+                    .filter(|cell| cell.role() == Role::ColumnHeader)
+                    .map(|cell| context.get_or_create_platform_node(cell.id()))
+                    .collect::<Vec<Id<PlatformNode>>>();
+                Some(NSArray::from_vec(platform_nodes))
+            })
+            .flatten()
+        }
+
         #[method(isAccessibilitySelectorAllowed:)]
         fn is_selector_allowed(&self, selector: Sel) -> bool {
             self.resolve(|node| {
@@ -1242,11 +1363,33 @@ declare_class!(
                     let wrapper = NodeWrapper(node);
                     return wrapper.is_item_like();
                 }
+                // Aspen fork: AccessKit/accesskit#830's tables.
+                if selector == sel!(accessibilityRows) && is_table(node) {
+                    return true;
+                }
                 if selector == sel!(accessibilityRows)
                     || selector == sel!(accessibilitySelectedRows)
                 {
                     let wrapper = NodeWrapper(node);
                     return wrapper.is_container_with_selectable_children()
+                }
+                // Aspen fork: AccessKit/accesskit#830's tables.
+                if selector == sel!(accessibilityRowCount)
+                    || selector == sel!(accessibilityColumnHeaderUIElements)
+                {
+                    return is_table(node);
+                }
+                if selector == sel!(accessibilityColumnCount) {
+                    return is_table(node) && node.data().column_count().is_some();
+                }
+                if selector == sel!(accessibilityIndex) {
+                    return node.role() == Role::Row && node.data().row_index().is_some();
+                }
+                if selector == sel!(accessibilityRowIndexRange) {
+                    return is_cell(node) && node.data().row_index().is_some();
+                }
+                if selector == sel!(accessibilityColumnIndexRange) {
+                    return is_cell(node) && node.data().column_index().is_some();
                 }
                 if selector == sel!(setAccessibilitySelected:)
                     || selector == sel!(accessibilityPerformPick)
@@ -1263,7 +1406,10 @@ declare_class!(
                     return node.is_dialog();
                 }
                 if selector == sel!(accessibilityAttributeValue:) {
-                    return node.has_braille_label() || node.has_braille_role_description()
+                    // Aspen fork: a heading's level (AccessKit/accesskit#830).
+                    return (node.role() == Role::Heading && node.level().is_some())
+                        || node.has_braille_label()
+                        || node.has_braille_role_description()
                 }
                 if selector == sel!(accessibilityURL) {
                     return node.supports_url();
@@ -1334,5 +1480,84 @@ impl PlatformNode {
                 .collect::<Vec<Id<PlatformNode>>>();
             NSArray::from_vec(platform_nodes)
         })
+    }
+}
+
+// Aspen fork: what the fork changes, which upstream's adapter has no unit tests of.
+#[cfg(test)]
+mod aspen_tests {
+    use super::*;
+    use accesskit::{Node as NodeData, NodeId as LocalNodeId, TreeId, TreeUpdate};
+
+    /// What reading the first of `nodes`, alone in a window, gives. The rest are the first's
+    /// descendants, numbered from 2 in order.
+    fn read<T>(nodes: Vec<NodeData>, reading: impl FnOnce(&Node<'_>) -> T) -> T {
+        let mut window = NodeData::new(Role::Window);
+        window.set_children(vec![LocalNodeId(1)]);
+        let nodes = std::iter::once((LocalNodeId(0), window))
+            .chain((1..).map(LocalNodeId).zip(nodes))
+            .collect();
+        let tree = Tree::new(
+            TreeUpdate {
+                nodes,
+                tree: Some(accesskit::Tree::new(LocalNodeId(0))),
+                tree_id: TreeId::ROOT,
+                focus: LocalNodeId(0),
+            },
+            true,
+        );
+        let node = tree.state().root().children().next().unwrap();
+        reading(&node)
+    }
+
+    #[test]
+    fn a_heading_is_one_voiceover_knows_and_says_its_level() {
+        let mut heading = NodeData::new(Role::Heading);
+        heading.set_label("Settings");
+        heading.set_level(2);
+        let (role, value) = read(vec![heading], |node| {
+            (ns_role(node).to_string(), NodeWrapper(node).value())
+        });
+        assert_eq!(role, "AXHeading");
+        assert!(value == Some(Value::Number(2.0)));
+
+        let (role, value) = read(vec![NodeData::new(Role::Heading)], |node| {
+            (ns_role(node).to_string(), NodeWrapper(node).value())
+        });
+        assert_eq!(role, "AXHeading");
+        assert!(value.is_none(), "a heading without a level has no value");
+    }
+
+    #[test]
+    fn a_scroll_view_is_a_scroll_area() {
+        let mut list = NodeData::new(Role::ScrollView);
+        list.set_label("Messages");
+        let role = read(vec![list], |node| ns_role(node).to_string());
+        assert_eq!(role, "AXScrollArea");
+    }
+
+    #[test]
+    fn a_table_has_its_rows_and_those_of_its_row_groups() {
+        // The table holds a row, a row group holding a row, and a row holding a cell.
+        let mut table = NodeData::new(Role::Table);
+        table.set_children(vec![LocalNodeId(2), LocalNodeId(3), LocalNodeId(5)]);
+        let mut group = NodeData::new(Role::RowGroup);
+        group.set_children(vec![LocalNodeId(4)]);
+        let mut cell = NodeData::new(Role::Cell);
+        cell.set_label("a cell");
+        let mut row = NodeData::new(Role::Row);
+        row.set_children(vec![LocalNodeId(6)]);
+        let rows = read(
+            vec![
+                table,
+                NodeData::new(Role::Row),
+                group,
+                NodeData::new(Role::Row),
+                row,
+                cell,
+            ],
+            |node| table_rows(node).len(),
+        );
+        assert_eq!(rows, 3);
     }
 }

@@ -645,15 +645,16 @@ jobs:
 
   # The GPUI client built for macOS (`client/gpui`): its lints and tests on the Mac, where its
   # platform is AppKit and Core Text rather than Linux's, the macOS platform fork's tests, which
-  # open real windows, and the app bundle `desktop/macos/bundle.py` assembles, unsigned. Every crate
-  # compiles its Metal shaders at run time here, as the gpui-component fork's dev-dependencies ask,
-  # and the bundle does too, so the job needs no Metal Toolchain, which Xcode leaves to a download
-  # of its own. The bundle fails when its app cannot read every fallback face from it, and the
-  # text checks run again drawing with the faces it carries (`ASPEN_FONTS`). The browser helper's
-  # frame tests run last, against the helper inside the bundle: CEF on macOS loads its framework
-  # and helper apps from an app bundle's layout, which only the bundle has. The doc tests are `gpui-client`'s, and the drivers in `app/examples` are linted,
-  # not linked; nothing here is debugged, so the build leaves out debug information to fit a Mac
-  # runner's smaller disk.
+  # open real windows, AccessKit's macOS adapter fork's, and the app bundle
+  # `desktop/macos/bundle.py` assembles, unsigned. Every crate compiles its Metal shaders at run
+  # time here, as the gpui-component fork's dev-dependencies ask, and the bundle does too, so the
+  # job needs no Metal Toolchain, which Xcode leaves to a download of its own. The bundle fails when
+  # its app cannot read every fallback face from it, and the text checks run again drawing with the
+  # faces it carries (`ASPEN_FONTS`). The browser helper's frame tests run last, against the helper
+  # inside the bundle: CEF on macOS loads its framework and helper apps from an app bundle's layout,
+  # which only the bundle has. The doc tests are `gpui-client`'s, and the drivers in `app/examples`
+  # are linted, not linked; nothing here is debugged, so the build leaves out debug information to
+  # fit a Mac runner's smaller disk.
   gpui-macos:
     name: GPUI client (macOS) — lint, test, the platform fork's tests, and the app bundle
     needs: servers
@@ -698,12 +699,13 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace --exclude aspen-browser --lib --bins --tests
       - run: cargo test --locked -p aspen-browser --bins
-      - name: The macOS platform fork's tests, and Core Text's painting of colour fonts
+      - name: The macOS forks' tests, and Core Text's painting of colour fonts
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/client/gpui/target
         run: |
-          for fork in gpui_platform_macos gpui_platform_apple; do cp Cargo.lock forks/$fork/; done
+          for fork in gpui_platform_macos accesskit_macos gpui_platform_apple; do cp Cargo.lock forks/$fork/; done
           (cd forks/gpui_platform_macos && cargo test --features runtime_shaders,test-support)
+          (cd forks/accesskit_macos && cargo test)
           (cd forks/gpui_platform_apple && cargo test --features runtime_shaders,font-kit --test colr)
       - run: python3 desktop/macos/bundle.py --runtime-shaders
       - name: The text checks, drawing with the fallback faces in the bundle

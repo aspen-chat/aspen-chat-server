@@ -33,6 +33,9 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/AccessKit/accesskit"
 resolver = "2"
 
+# Aspen fork: a workspace of its own, as every fork in `client/gpui/forks` is.
+[workspace]
+
 [package.metadata.docs.rs]
 default-target = "x86_64-apple-darwin"
 
