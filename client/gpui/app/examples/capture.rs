@@ -51,8 +51,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
-    click_label, click_menu_item, click_within, linger, menu_item, press, save, settle, settle_on,
-    shows_within, sign_in,
+    click_channel, click_label, click_menu_item, click_within, linger, listed_channel, menu_item,
+    press, save, settle, settle_on, shows_within, sign_in,
 };
 use voice_client::sounds::SoundCue;
 use voice_client::state::{CallObserver, CallState};
@@ -380,7 +380,7 @@ fn main() {
     });
     let window = sign_in(&mut cx, &io, &origin, &first);
     settle(&mut cx, window, |window| {
-        window.try_find_by_label("Lounge").is_some()
+        listed_channel(window, "Lounge").is_some()
     });
 
     let other = support::signed_in(&io, &origin, &second);
@@ -400,7 +400,7 @@ fn main() {
     cx.update(|cx| cx.foreground_executor().spawn(answering).detach());
     other_engine.join(channel);
 
-    click_label(&mut cx, window, "Lounge");
+    click_channel(&mut cx, window, "Lounge");
     settle(&mut cx, window, |window| {
         window.try_find_by_label(&tr::voice::connected()).is_some()
     });

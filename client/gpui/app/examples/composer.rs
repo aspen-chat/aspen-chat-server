@@ -25,8 +25,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use support::drive::{
-    BoxOf, Screen, clear_box, click_label, hover_newest, input, linger, message_box, paste, press,
-    save, settle, shows_box, sign_in, type_into_box,
+    BoxOf, Screen, clear_box, click_channel, click_label, hover_newest, input, linger, message_box,
+    paste, press, save, settle, shows_box, sign_in, type_into_box,
 };
 
 /// The deployment's default limit on a message's characters (`message_chars`).
@@ -138,9 +138,9 @@ fn main() {
     // What is written stays with its channel while another is open.
     input(&mut cx, window, "A draft to come back to");
     linger(&mut cx, window, Duration::from_secs(1));
-    click_label(&mut cx, window, "random");
+    click_channel(&mut cx, window, "random");
     settle(&mut cx, window, |window| shows_box(window, "random"));
-    click_label(&mut cx, window, "general");
+    click_channel(&mut cx, window, "general");
     settle(&mut cx, window, |window| shows_box(window, "general"));
     linger(&mut cx, window, Duration::from_millis(500));
     assert_eq!(screen.value(&mut cx, window), "A draft to come back to");

@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 use support::drive::{
-    click, click_label, find_with_role, linger, save, shows_box, sign_in, type_into,
+    click, click_label, find_with_role, linger, listed_channel, save, shows_box, sign_in, type_into,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -111,7 +111,7 @@ fn main() {
             find_with_role(window, "Archive", Role::Button).expanded(),
             Some(false)
         );
-        assert!(window.try_find_by_label("old-news").is_none());
+        assert!(listed_channel(window, "old-news").is_none());
         assert_eq!(
             find_with_role(window, "Projects", Role::Button).expanded(),
             Some(true)
@@ -411,7 +411,7 @@ fn expanding_a_category(
     })
     .unwrap();
     settle(cx, window, |window| {
-        window.try_find_by_label("old-news").is_some()
+        listed_channel(window, "old-news").is_some()
     });
     until_held(
         cx,
@@ -424,7 +424,7 @@ fn expanding_a_category(
     // The toggle took focus with the click; Enter folds it again.
     press(cx, window, "enter");
     settle(cx, window, |window| {
-        window.try_find_by_label("old-news").is_none()
+        listed_channel(window, "old-news").is_none()
     });
     until_held(
         cx,
@@ -524,7 +524,7 @@ fn the_category_menu(
         Vec::is_empty,
     );
     settle(cx, window, |window| {
-        window.try_find_by_label("old-news").is_some()
+        listed_channel(window, "old-news").is_some()
     });
 }
 

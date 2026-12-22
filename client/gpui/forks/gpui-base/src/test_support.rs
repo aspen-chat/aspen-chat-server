@@ -37,6 +37,7 @@ pub struct ElementSnapshot {
     focused_itself: Option<bool>,
     focus_action: bool,
     disabled: Option<bool>,
+    busy: bool,
     label: Option<SharedString>,
     description: Option<SharedString>,
     placeholder: Option<SharedString>,
@@ -69,6 +70,7 @@ impl fmt::Debug for ElementSnapshot {
             .field("focused_itself", &self.focused_itself)
             .field("focus_action", &self.focus_action)
             .field("disabled", &self.disabled)
+            .field("busy", &self.busy)
             .field("label", &self.label)
             .field("description", &self.description)
             .field("placeholder", &self.placeholder)
@@ -139,6 +141,11 @@ impl ElementSnapshot {
     /// Absence is not evidence that a control accepts input.
     pub fn disabled(&self) -> Option<bool> {
         self.disabled
+    }
+    /// Aspen fork: whether the element tells assistive technology it is busy, as a button waiting
+    /// on what it asked for does, which takes no presses until it is answered.
+    pub fn busy(&self) -> bool {
+        self.busy
     }
     /// The accessibility label; it can intentionally differ from visible text.
     pub fn label(&self) -> Option<&str> {
@@ -247,6 +254,7 @@ impl Registration {
             focused_itself: semantics.focused_itself,
             focus_action: semantics.focus_action,
             disabled: semantics.disabled,
+            busy: semantics.busy,
             label: semantics.label.clone(),
             description: semantics.description.clone(),
             placeholder: semantics.placeholder.clone(),
@@ -541,6 +549,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
             focused_itself: self.focus.as_ref().map(|focus| focus.is_focused(window)),
             focus_action: node.supports_action(gpui::accesskit::Action::Focus),
             disabled: node.is_disabled().then_some(true),
+            busy: node.is_busy(),
             label: node.label().map(|label| label.to_owned().into()),
             description: node.description().map(|text| text.to_owned().into()),
             placeholder: node.placeholder().map(|text| text.to_owned().into()),
