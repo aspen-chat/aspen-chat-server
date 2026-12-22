@@ -339,9 +339,7 @@ impl Home {
                 }));
             }
             ConnectionStep::CallOff => connections[at].grace = None,
-            ConnectionStep::Play(sound) => {
-                crate::sounds::play(sound, &notification_output(&self.home_sync), cx);
-            }
+            ConnectionStep::Play(sound) => self.play_connection_sound(sound, cx),
         }
     }
 
@@ -356,8 +354,14 @@ impl Home {
             .find(|connection| connection.sync.upgrade().is_some_and(|held| held.is(&sync)))
             .and_then(|connection| connection.sounds.grace_passed());
         if let Some(sound) = heard {
-            crate::sounds::play(sound, &notification_output(&self.home_sync), cx);
+            self.play_connection_sound(sound, cx);
         }
+    }
+
+    /// Logged, since what is heard of a connection is otherwise known only to whoever hears it.
+    fn play_connection_sound(&self, sound: Sound, cx: &mut Context<Self>) {
+        log::info!("a deployment's connection sound: {sound:?}");
+        crate::sounds::play(sound, &notification_output(&self.home_sync), cx);
     }
 }
 

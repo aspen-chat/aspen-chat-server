@@ -461,7 +461,12 @@ impl EventStream {
         let received_at_ms = self.runtime.now_ms();
         self.status.set(Status::Open);
         *attempt = 0;
-        *in_outage = false;
+        if std::mem::take(in_outage) {
+            log::info!(
+                "event stream back, {}",
+                if resumed { "resumed" } else { "not resumed" }
+            );
+        }
         let had_position = self.state.borrow().last_sequence.is_some();
         if had_position && !resumed {
             self.state.borrow_mut().last_sequence = None;
