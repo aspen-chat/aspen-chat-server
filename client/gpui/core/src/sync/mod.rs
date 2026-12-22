@@ -66,8 +66,7 @@ use crate::net::{Client, Error, Runtime, Spawn, Storage, server_delay};
 use crate::preferences::PreferenceStore;
 use crate::store::{ChosenPresence, RecordStore, Topic};
 use aspen_client_api::operations::{
-    self as ops, AuthMethodsHeaders, ListBlocksQuery, ListDmsQuery, ListHeldMessagesQuery,
-    ListUserCommunitiesQuery,
+    self as ops, ListBlocksQuery, ListDmsQuery, ListHeldMessagesQuery, ListUserCommunitiesQuery,
 };
 use aspen_client_api::{BlockInclude, CommunityInclude, DmInclude};
 use aspen_wire::ephemeral::EphemeralEvent;
@@ -117,6 +116,11 @@ fn made_at_ms(id: uuid::Uuid) -> Option<i64> {
 
 /// How many DMs one read of the DM list asks for, the most the server lists at once.
 pub const DM_PAGE: i64 = 100;
+/// How recently the deployment's profile and ways to sign in may have been read for a sync's
+/// first bootstrap to take them rather than ask again: long enough to cover the sign-in screen's
+/// reads of a sign-in finished at once, as a password manager's is, and short enough that a
+/// deployment upgraded meanwhile is hardly ever met.
+pub const SIGN_IN_ANSWER_AGE: Duration = Duration::from_secs(30);
 /// How many records one read of a list the deployment pages by cursor asks for (held
 /// messages). Whether another page follows is the answer's `nextCursor` to say, never how many
 /// records it holds.
@@ -1005,6 +1009,13 @@ impl Sync {
     async fn read_bootstrap(&self) -> Result<BootstrapRead, Error> {
         let client = &self.0.client;
         let me = String::from("@me");
+        // A later bootstrap reads them afresh: it follows a lost connection, as an upgrade of the
+        // deployment loses every one, and is held to the deployment it then reaches.
+        let answer_age = if self.store().me().is_none() {
+            SIGN_IN_ANSWER_AGE
+        } else {
+            Duration::ZERO
+        };
         let (
             me,
             communities,
@@ -1066,9 +1077,8 @@ impl Sync {
                     Some(_) => Ok(None),
                 }
             },
-            client.call(ops::auth_methods(&AuthMethodsHeaders::default())),
-            // Read with each bootstrap, so a deployment upgraded meanwhile is held to its own.
-            client.deployment_profile(),
+            client.recent_auth_methods(answer_age),
+            client.recent_deployment_profile(answer_age),
         );
         Ok(BootstrapRead {
             me: me?,

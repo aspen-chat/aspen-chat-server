@@ -1,7 +1,7 @@
 use super::*;
 use crate::net::{
-    ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, Request, Response, Session,
-    SessionStore, UnrecordedSession,
+    ClientOptions, DeviceCredentialStore, MemoryDeviceCredentialStore, MemorySessionStore, Request,
+    Response, Session, SessionStore, UnrecordedSession,
 };
 use crate::testing::{Script, ScriptedTransport, Solved, TestRuntime, json, path, problem};
 use futures::executor::LocalPool;
@@ -79,6 +79,9 @@ fn client(base_url: &str, script: &Rc<Script>, runtime: &Rc<TestRuntime>, held: 
     if held {
         sessions.save(&session());
     }
+    // These deployments answer without a device credential; one held earns none first.
+    let devices = MemoryDeviceCredentialStore::default();
+    devices.save("held");
     Client::new(ClientOptions {
         base_url: base_url.into(),
         loopback_plain_text: false,
@@ -86,7 +89,7 @@ fn client(base_url: &str, script: &Rc<Script>, runtime: &Rc<TestRuntime>, held: 
         runtime: Rc::clone(runtime) as Rc<dyn Runtime>,
         sessions: Box::new(sessions),
         unrecorded_session: UnrecordedSession::Adopt,
-        devices: Box::new(MemoryDeviceCredentialStore::default()),
+        devices: Box::new(devices),
         clock: None,
         solver: Rc::new(Solved(None)),
     })

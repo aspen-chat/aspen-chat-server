@@ -2166,8 +2166,12 @@ when the list opened, a label rather than a timer. Without Manage invites the de
 caller's own alone, so the list is read again when that permission changes. Links are made under the
 deployment's web client as `GET /deployment` names it, naming the deployment with `?at=` where
 `GET /auth/methods` gives it a federation domain (`Sync::invite_links`), which each bootstrap reads
-and the sync holds; where the profile cannot be read, under the page in a browser and `aspen://app`
-in the apps, as `shareUrl` makes them. No link or code shows before the deployment has answered.
+and the sync holds (a sync's first bootstrap takes the answer the sign-in screen or the check of
+another deployment read under `SIGN_IN_ANSWER_AGE` before, as it takes the profile's, through
+`Client::recent_auth_methods`; a later bootstrap follows a lost connection, as an upgrade of the
+deployment loses every one, and reads both afresh); where the profile cannot be read, under the page
+in a browser and `aspen://app` in the apps, as `shareUrl` makes them. No link or code shows before
+the deployment has answered.
 
 A QR code (`core::qr`, drawn by `app::qr`) is laid out as `qrDrawing.ts` lays it out
 ([QR codes](qr-codes.md)): error correction high, a four-module quiet zone, black on white whatever
@@ -2565,7 +2569,15 @@ it.
   ([Device credentials](../../../docs/architecture/sign-in-and-security/device-credentials.md)). The
   desktop and phones solve the puzzle on a thread per core, up to eight, each searching the range
   `puzzle_ranges` gives it, which `spec/device_puzzle_range_vectors.json` holds to `puzzleRanges`
-  (`ThreadSolver`), and the web build solves it the same way in workers (`io`'s `WorkerSolver`).
+  (`ThreadSolver`), and the web build solves it the same way in workers (`io`'s `WorkerSolver`). A
+  request sent without a session whose operation the OpenAPI document says takes `Aspen-Device`
+  (`Call::asks_device`, which `api/build.rs` sets from the document) earns a credential before it is
+  sent when the device holds none, rather than be refused for lacking one first, so signing in sends
+  neither `GET /auth/methods` nor `POST /auth/login` twice. The document declares the header on
+  every operation the built-in limits ask a credential for, so a deployment whose operator exempts
+  more may have one earned that it would not have asked for; one that asks for more refuses the
+  request, which earns one and is sent again, as every request is. The TypeScript client earns one
+  only once refused.
 
 `app/examples/signin.rs` drives each of these against a deployment as the other drivers do, changing
 its settings with its operator command and reading its mail from Mailpit.

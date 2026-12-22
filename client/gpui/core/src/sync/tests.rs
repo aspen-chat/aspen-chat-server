@@ -439,6 +439,47 @@ fn a_replay_that_may_lack_events_reads_again_and_holds_what_arrives_meanwhile() 
 }
 
 #[test]
+fn a_first_bootstrap_takes_the_profile_and_sign_in_ways_read_just_before_and_a_resync_reads_them() {
+    let first = |since: Duration| {
+        let mut h = harness(
+            |_| None,
+            vec![
+                Connection::ending(vec![ready(true, None), caught_up()]),
+                Connection::open(vec![ready(false, None), caught_up()]),
+            ],
+        );
+        // As the sign-in screen reads them.
+        let client = h.sync.client().clone();
+        assert!(h.pool.run_until(client.deployment_profile()).is_ok());
+        assert!(h.pool.run_until(client.auth_methods()).is_ok());
+        h.runtime
+            .now
+            .set(h.runtime.now.get() + since.as_millis() as i64);
+        h.sync.start();
+        h.run();
+        assert_eq!(h.sync.status(), Status::Reconnecting);
+        let asked = (
+            h.asked("/api/v1/deployment"),
+            h.asked("/api/v1/auth/methods"),
+        );
+        (h, asked)
+    };
+    let (_, asked) = first(SIGN_IN_ANSWER_AGE - Duration::from_millis(1));
+    assert_eq!(asked, (1, 1));
+    let (mut h, asked) = first(SIGN_IN_ANSWER_AGE);
+    assert_eq!(asked, (2, 2));
+    // The connection made again could not replay all it missed: everything is read again.
+    for wait in h.runtime.waiting() {
+        h.runtime.end_waits(wait);
+    }
+    h.run();
+    assert!(h.heard.statuses.borrow().contains(&Status::Resyncing));
+    assert_eq!(h.sync.status(), Status::Live);
+    assert_eq!(h.asked("/api/v1/deployment"), 3);
+    assert_eq!(h.asked("/api/v1/auth/methods"), 3);
+}
+
+#[test]
 fn a_replay_begun_after_the_bootstrap_reads_again_and_one_begun_before_does_not() {
     let reads = |replayed_since: &str| {
         let mut h = harness(

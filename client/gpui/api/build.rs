@@ -1038,6 +1038,7 @@ fn operation_fn(
     let mut query_pushes = Vec::new();
     let mut header_fields = Vec::new();
     let mut header_pushes = Vec::new();
+    let mut asks_device = false;
     for parameter in &parameters {
         let name = parameter["name"].as_str().unwrap();
         let field = rust_field(name);
@@ -1080,6 +1081,8 @@ fn operation_fn(
                 }
             }
             "header" => {
+                // HTTP's field names are matched without regard to case.
+                asks_device |= name.eq_ignore_ascii_case("aspen-device");
                 header_fields.push(quote!(#[doc = #field_doc] pub #field: ::std::option::Option<::std::string::String>));
                 header_pushes.push(quote!(if let Some(value) = &self.#field {
                     headers.push((#name, value.clone()));
@@ -1217,6 +1220,7 @@ fn operation_fn(
         }
     };
     let path_lit = path.to_owned();
+    let device = asks_device.then(|| quote!(.asking_device()));
 
     quote! {
         #definitions
@@ -1227,7 +1231,7 @@ fn operation_fn(
             #query_build
             #header_build
             #body_build
-            crate::Call::new(crate::Method::#method_ident, #id, path, query, headers, body, #decode)
+            crate::Call::new(crate::Method::#method_ident, #id, path, query, headers, body, #decode)#device
         }
     }
 }
