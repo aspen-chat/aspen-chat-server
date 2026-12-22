@@ -2483,10 +2483,13 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   focus or goes out of sight. Sight is the window's visibility as the platform tells it
   (`Window::observe_window_visibility`: a page's `visibilityState` on the web, minimized, hidden to
   the tray, or, on macOS, covered on the desktop), told to every deployment of every account
-  (`Sync::set_shown`): out of sight the presence polls keep their time but read nothing, and coming
-  back into sight reads at once, as `#pollPresence` does over `visibilitychange`. A sync made abroad
-  starts as its home stands. The presence of everyone shown is read whole every two minutes
-  (`PRESENCE_POLL`); a channel's online count is never read: the header's channel is named in
+  (`Sync::set_shown`): out of sight a connection's whole read of presence waits, and coming back
+  into sight makes it at once. A sync made abroad starts as its home stands. The presence of
+  everyone shown is read whole once a connection, once the server took up its watch list
+  (`presenceWatching`), and again after `PRESENCE_RETRY` (thirty seconds) only when that read
+  failed: the stream tells every change after, the server noticing a hint lost between servers and
+  telling everything watched again (`app::presence_feed`), where the TypeScript client also reads it
+  every two minutes. A channel's online count is never read: the header's channel is named in
   `viewing`, and the stream tells its count at once and as it changes, at most once each ten seconds
   (`app::channel_presence::live` on the server), where the TypeScript client reads it with every
   thirty-second poll.

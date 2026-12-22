@@ -1451,6 +1451,74 @@ def lost_presence_keys(world: World, check: Checks) -> None:
     world.as_owner("DELETE", "/users/@me/presence-override")
 
 
+def lost_presence_hints(world: World, check: Checks) -> None:
+    if world.stack.ul:
+        # Its servers are one process, whose hints go through its own memory and are never lost.
+        say("presence hints lost between servers: not for aspen-ul, which has one server and no NATS")
+        return
+    say("a presence hint lost between servers is noticed by number, and everything watched told again")
+    owner = world.owner["id"]
+
+    def valkey(command: str, kind: str) -> int:
+        """`command` over the owner's presence key `kind`, as in `lost_presence_keys`."""
+        return valkey_integer(command, f"user:{owner}:{kind}")
+
+    def told(seconds: float = 3.0) -> str | None:
+        """What the member's stream, watching the owner, is told of them next, within `seconds`."""
+        seen = len(world.stream.ephemeral)
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            world.stream.gather(0.2)
+            for event in world.stream.ephemeral[seen:]:
+                for status in event.get("statuses", []) if event.get("type") == "presence" else []:
+                    if status["id"] == owner:
+                        return status["onlineStatus"]
+        return None
+
+    # A process of NATS's own numbering: hints from no server, so what they say is only whether
+    # one was missed. Its first batch is taken up wherever it starts.
+    origin = str(uuid.uuid4())
+
+    def hint(sequence: int, lost: bool = False) -> None:
+        headers = {"Aspen-Presence-Origin": origin, "Aspen-Presence-Sequence": str(sequence)}
+        if lost:
+            headers["Aspen-Presence-Lost"] = "1"
+        world.stack.publish_core("aspen.presence", headers, b"[]")
+
+    world.as_owner("PUT", "/users/@me/presence-override", {"presenceOverride": "invisible"})
+    # Connected and using Aspen, so that without what they chose they are online, and without
+    # their activity away.
+    connected = world.stack.events(world.owner["token"])
+    connected.send({"type": "activity"})
+    world.stream.send({"type": "watchPresence", "userIds": [owner]})
+    world.stream.gather(1.5)
+    world.stream.send({"type": "watchPresence", "userIds": []})
+    world.stream.gather(1.5)
+    world.stream.send({"type": "watchPresence", "userIds": [owner]})
+    check("the member watches the invisible owner, told of them as offline", told() == "offline")
+    check("the owner is online and active, with what they chose in Valkey",
+          eventually(lambda: [valkey("EXISTS", kind) for kind in ("online", "active", "override")] == [1, 1, 1]),
+          [valkey("EXISTS", kind) for kind in ("online", "active", "override")])
+
+    # Changed in Valkey alone, as a change whose hint was lost would be.
+    valkey("DEL", "override")
+    check("a change no hint tells is told to no one", told() is None)
+    hint(1)
+    check("nor is it told on a first numbered batch", told() is None)
+    hint(3)
+    now = told()
+    check("a batch whose number shows one was missed has the change told", now == "online", now)
+
+    valkey("DEL", "active")
+    check("again, a change no hint tells is told to no one", told() is None)
+    hint(4, lost=True)
+    now = told()
+    check("a batch marked as following hints its publisher lost has it told", now == "away", now)
+    connected.close()
+    world.as_owner("DELETE", "/users/@me/presence-override")
+    world.stream.send({"type": "watchPresence", "userIds": []})
+
+
 def chosen_presence(world: World, check: Checks) -> None:
     say("a chosen status: what it was reaches only its chooser, and invisible is offline to the rest")
 
@@ -5313,7 +5381,7 @@ def widened_access(world: World, check: Checks) -> None:
 SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_and_categories, hidden_categories, hidden_managers,
              role_grants, view_all_channels, widened_access,
              poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, lost_voice_servers, attachments,
-             operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, plugin_catalogue, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
+             operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, lost_presence_hints, channel_online, plugin_catalogue, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
              passkeys, security_changes, patches_that_change_nothing,
              nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, deployment_ban_sign_ins, bot_transfers, moderator_ranks, ban_deletions, standing_bans, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
              group_dm_moderators, plugins, profile_annotations, calendar_channels, blackjack_tables, plugin_removal, email, invite_previews,

@@ -151,8 +151,19 @@ away, each of them reads its whole state again, ten reads at once. See
   changes nothing. The server that marks a user online re-arms the timers of all three keys on each
   mark, and a server whose router reads the user for a telling arms them from the keys' time left,
   so a restart loses one server's timers and the next mark or telling rebuilds them.
-- **Clients still read presence whole now and then.** It catches what a lost hint or the 500-user
-  cap left behind.
+- **Lost hints are noticed by number and answered by telling everything again.** Core NATS keeps
+  nothing, and hints are lost where it cannot help it (a full queue, a publish while it is
+  unreachable, a subscriber it drops as slow). Putting hints on JetStream would make each one a
+  stored, acknowledged write for something whose value lasts a second, and still leave the queue
+  before it. Clients reading everyone whole every couple of minutes would cost every connection's
+  whole list on a timer to catch a rare loss, and leave it shown wrong until then. Numbering each
+  process's batches, marking one sent after its own drops, and beating when quiet shows every loss
+  within seconds to every server it reaches, which reads what it watches from Valkey once: a cost
+  paid only on a loss, by the servers that had one. Telling again rather than finding what was lost
+  needs no record of what each batch held. See [Losses](presence.md#losses).
+- **What one connection cannot watch is read once.** Users past the 500 a connection watches are
+  read whole when it connects and told from when a later watch list takes them up, as the reader
+  comes to show them.
 - **A connection's first watch list is told only of changes; its client reads those users over
   REST.** Telling them as they are would put every reconnecting connection's whole list, hundreds of
   users each, on one router task per server that cannot turn work away. A REST read is a request:

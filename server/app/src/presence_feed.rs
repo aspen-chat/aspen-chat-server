@@ -33,9 +33,15 @@
 //!   little while), and sends each connection one `presence` frame holding what differs from
 //!   what it was last told. Someone a watcher may no longer learn the presence of is told to them
 //!   as offline.
-//!
-//! A hint lost (a full queue, NATS dropping a core message) leaves a watcher behind until the
-//! next change, the next of its own timers, or its client's slower full read.
+//! - **Losses.** Core NATS keeps nothing, so a hint can be lost: a full queue here, a publish
+//!   while NATS is unreachable, a subscriber NATS drops as slow or that is reconnecting. Each
+//!   process numbers what it publishes ([`ORIGIN_HEADER`], [`SEQUENCE_HEADER`]), marks the next
+//!   batch when it dropped or failed to publish hints itself ([`LOST_HEADER`]), and publishes an
+//!   empty batch every [`HEARTBEAT`] it has published nothing, so a loss at the end of a burst
+//!   shows too. A router that misses a number, reads a mark, or was itself cut off from NATS
+//!   ([`HintFeed`]) tells every pair it watches again from Valkey, as many a telling as
+//!   [`MAX_PAIRS_PER_TELLING`] allows, and decides afresh who may learn what. So a client reads
+//!   presence whole only when it connects.
 
 use crate::UserId;
 use crate::database::Pool;
@@ -45,7 +51,7 @@ pub use aspen_wire::ephemeral::{MAX_WATCHED_PRESENCE, PRESENCE_WINDOW_MILLIS};
 use aspen_wire::user::{UserOnlineStatus, UserStatusRecord};
 use futures_util::StreamExt;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc};
@@ -56,6 +62,29 @@ use tracing::{error, warn};
 /// JSON array of user ids. It lies outside `events::SUBJECT_ROOT`, whose subjects JetStream
 /// keeps.
 pub const PRESENCE_SUBJECT: &str = "aspen.presence";
+
+/// Names the process that published a batch of hints: random, chosen as it starts.
+pub const ORIGIN_HEADER: &str = "Aspen-Presence-Origin";
+
+/// The batch's number among its origin's, from one, each batch one more than the last.
+pub const SEQUENCE_HEADER: &str = "Aspen-Presence-Sequence";
+
+/// Present on a batch published after its origin dropped hints or failed to publish some.
+pub const LOST_HEADER: &str = "Aspen-Presence-Lost";
+
+/// How long a process that has published nothing waits before publishing an empty batch, so a
+/// batch lost after its last shows as a missed number within this long.
+pub const HEARTBEAT: Duration = Duration::from_secs(5);
+
+/// How long into a subscription an origin heard first, past its first batch, shows that the
+/// batch before was missed: longer than two [`HEARTBEAT`]s, the most an origin goes between
+/// batches, with time for one to cross NATS.
+const FIRST_HEARD_AFTER: Duration = HEARTBEAT.saturating_mul(3);
+
+/// How long an origin may be silent before a router forgets its number: many heartbeats, so only
+/// a process that stopped is forgotten. One heard again afterwards, past its first batch, is a
+/// loss ([`Continuity::follows`]).
+const ORIGIN_FORGOTTEN_AFTER: Duration = Duration::from_secs(60);
 
 /// How long changes are gathered before connections are told of them.
 const WINDOW: Duration = Duration::from_millis(PRESENCE_WINDOW_MILLIS);
@@ -128,6 +157,9 @@ pub enum Expiry {
 #[derive(Clone)]
 pub struct PresenceFeed {
     hints: mpsc::Sender<UserId>,
+    /// Set when a hint, or an expiry that would make one, was dropped here; the next batch
+    /// published says so ([`LOST_HEADER`]).
+    lost: Arc<AtomicBool>,
     /// `None` on a server that routes nothing (`Role::PrivateWorker`).
     expiries: Option<mpsc::Sender<(UserId, Expiry, Instant)>>,
     router: Option<RouterHandle>,
@@ -164,16 +196,22 @@ impl PresenceFeed {
         route: bool,
     ) -> Self {
         let (hints, published) = mpsc::channel(HINT_QUEUE);
-        tokio::spawn(publish_hints(bus.clone(), published));
+        let lost = Arc::new(AtomicBool::new(false));
+        tokio::spawn(publish_hints(
+            bus.clone(),
+            published,
+            Numbering::new(lost.clone()),
+        ));
         if !route {
             return PresenceFeed {
                 hints,
+                lost,
                 expiries: None,
                 router: None,
             };
         }
         let (expiries, asked) = mpsc::channel(EXPIRY_QUEUE);
-        tokio::spawn(keep_expiries(asked, hints.clone()));
+        tokio::spawn(keep_expiries(asked, hints.clone(), lost.clone()));
         let (registrations, registered) = mpsc::unbounded_channel();
         let lists = Arc::new(Mutex::new(HashMap::new()));
         let listed = Arc::new(Notify::new());
@@ -181,13 +219,17 @@ impl PresenceFeed {
             bus,
             ephemeral,
             pool,
-            expiries.clone(),
+            ExpiryTimers {
+                asked: expiries.clone(),
+                lost: lost.clone(),
+            },
             registered,
             lists.clone(),
             listed.clone(),
         ));
         PresenceFeed {
             hints,
+            lost,
             expiries: Some(expiries),
             router: Some(RouterHandle {
                 registrations,
@@ -198,16 +240,23 @@ impl PresenceFeed {
         }
     }
 
-    /// Says `user`'s presence may have changed. Best effort: a full queue drops it.
+    /// Says `user`'s presence may have changed. A full queue drops it, and the next batch says
+    /// hints were lost.
     pub fn changed(&self, user: UserId) {
-        let _ = self.hints.try_send(user);
+        if self.hints.try_send(user).is_err() {
+            self.lost.store(true, Ordering::Release);
+        }
     }
 
     /// Says what of `user`'s presence runs out `after` from now, when a hint will be made. Each
     /// replaces the last for the same user and kind.
     pub fn expires(&self, user: UserId, kind: Expiry, after: Duration) {
         if let Some(expiries) = &self.expiries {
-            let _ = expiries.try_send((user, kind, expiry_at(after)));
+            ExpiryTimers {
+                asked: expiries.clone(),
+                lost: self.lost.clone(),
+            }
+            .ask(user, kind, after);
         }
     }
 
@@ -276,29 +325,253 @@ impl Drop for PresenceWatch {
     }
 }
 
-/// Publishes the hints made on this server, those made meanwhile together.
-async fn publish_hints(bus: aspen_bus::Bus, mut hints: mpsc::Receiver<UserId>) {
-    let mut batch: HashSet<UserId> = HashSet::new();
-    while let Some(user) = hints.recv().await {
-        batch.insert(user);
-        while batch.len() < HINT_BATCH {
-            match hints.try_recv() {
-                Ok(user) => {
-                    batch.insert(user);
+/// How this process numbers the batches it publishes.
+struct Numbering {
+    origin: String,
+    sequence: u64,
+    lost: Arc<AtomicBool>,
+}
+
+impl Numbering {
+    fn new(lost: Arc<AtomicBool>) -> Self {
+        Numbering {
+            origin: uuid::Uuid::new_v4().to_string(),
+            sequence: 0,
+            lost,
+        }
+    }
+
+    /// The headers of the next batch: its number, and the mark when hints were lost since the
+    /// last.
+    fn next(&mut self) -> aspen_bus::Headers {
+        self.sequence += 1;
+        let mut headers = aspen_bus::Headers::new();
+        headers.insert(ORIGIN_HEADER, self.origin.as_str());
+        headers.insert(SEQUENCE_HEADER, self.sequence.to_string());
+        if self.lost.swap(false, Ordering::AcqRel) {
+            headers.insert(LOST_HEADER, "1");
+        }
+        headers
+    }
+}
+
+/// Publishes the hints made on this server, those made meanwhile together, and an empty batch
+/// each [`HEARTBEAT`] nothing else was published. A batch that fails to publish has used its
+/// number, and the next says hints were lost.
+async fn publish_hints(
+    bus: aspen_bus::Bus,
+    mut hints: mpsc::Receiver<UserId>,
+    mut numbering: Numbering,
+) {
+    let mut heartbeat = tokio::time::interval(HEARTBEAT);
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut published_since_beat = false;
+    loop {
+        let users: Vec<UserId> = tokio::select! {
+            user = hints.recv() => {
+                let Some(user) = user else {
+                    return;
+                };
+                let mut batch = HashSet::from([user]);
+                while batch.len() < HINT_BATCH {
+                    match hints.try_recv() {
+                        Ok(user) => {
+                            batch.insert(user);
+                        }
+                        Err(_) => break,
+                    }
                 }
-                Err(_) => break,
+                published_since_beat = true;
+                batch.into_iter().collect()
+            },
+            _ = heartbeat.tick() => {
+                if std::mem::take(&mut published_since_beat) {
+                    continue;
+                }
+                Vec::new()
+            },
+        };
+        let headers = numbering.next();
+        let published = match serde_json::to_vec(&users) {
+            Ok(payload) => bus
+                .publish_with_headers(PRESENCE_SUBJECT, headers, payload.into())
+                .await
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        if let Err(e) = published {
+            numbering.lost.store(true, Ordering::Release);
+            warn!("presence hints could not be published: {e}");
+        }
+    }
+}
+
+/// What a batch of hints says of where it came from, when its publisher numbers its batches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Numbered {
+    origin: String,
+    sequence: u64,
+    lost: bool,
+}
+
+impl Numbered {
+    fn of(headers: &aspen_bus::Headers) -> Option<Self> {
+        Some(Numbered {
+            origin: headers.get(ORIGIN_HEADER)?.to_string(),
+            sequence: headers.get(SEQUENCE_HEADER)?.parse().ok()?,
+            lost: headers.get(LOST_HEADER).is_some(),
+        })
+    }
+}
+
+/// The last number heard from each origin, so a missed one shows.
+struct Continuity {
+    origins: HashMap<String, (u64, Instant)>,
+    /// When the subscription these batches arrive on began.
+    since: Instant,
+}
+
+impl Continuity {
+    fn since(since: Instant) -> Self {
+        Continuity {
+            origins: HashMap::new(),
+            since,
+        }
+    }
+
+    /// Notes a batch heard `now`; whether hints were lost before it. An origin heard for the
+    /// first time, or again after it was forgotten, is taken up from this batch, unless its
+    /// number shows that one before it was published while this was listening: an origin
+    /// publishes at least every two [`HEARTBEAT`]s, so a batch past its first, heard
+    /// [`FIRST_HEARD_AFTER`] into a subscription, had one before it that the subscription should
+    /// have heard. A batch whose publisher numbers none (an older server's) shows nothing.
+    fn follows(&mut self, numbered: Option<Numbered>, now: Instant) -> bool {
+        let Some(Numbered {
+            origin,
+            sequence,
+            lost,
+        }) = numbered
+        else {
+            return false;
+        };
+        let missed = match self.origins.insert(origin, (sequence, now)) {
+            Some((last, _)) => sequence != last + 1,
+            None => sequence > 1 && now.duration_since(self.since) >= FIRST_HEARD_AFTER,
+        };
+        missed || lost
+    }
+
+    /// Forgets origins silent for [`ORIGIN_FORGOTTEN_AFTER`] by `now`: processes that stopped.
+    fn forget_silent(&mut self, now: Instant) {
+        self.origins
+            .retain(|_, (_, heard)| now.duration_since(*heard) < ORIGIN_FORGOTTEN_AFTER);
+    }
+}
+
+/// Whether this server was cut off from NATS since it last looked. While cut off, its
+/// subscription hears nothing published, and NATS keeps none of it.
+#[derive(Default)]
+struct Reach {
+    cut_off: bool,
+}
+
+impl Reach {
+    /// Notes whether the bus is `connected` now; whether it is back after being cut off.
+    fn back(&mut self, connected: bool) -> bool {
+        if connected {
+            std::mem::take(&mut self.cut_off)
+        } else {
+            self.cut_off = true;
+            false
+        }
+    }
+}
+
+/// What a router hears of presence hints.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Heard {
+    /// These users' presence may have changed.
+    Hinted(Vec<UserId>),
+    /// Hints were lost on their way here, these users' among what came with the news: every
+    /// user watched may have changed.
+    Lost(Vec<UserId>),
+}
+
+/// A router's subscription to presence hints, which says when some were lost: a batch missed or
+/// marked lost, the subscription ended and made again, or this server cut off from NATS.
+pub(crate) struct HintFeed {
+    bus: aspen_bus::Bus,
+    subscriber: aspen_bus::Subscriber,
+    continuity: Continuity,
+    check: tokio::time::Interval,
+    reach: Reach,
+}
+
+impl HintFeed {
+    /// Subscribes, retried until the bus answers.
+    pub(crate) async fn subscribe(bus: &aspen_bus::Bus) -> Self {
+        let mut check = tokio::time::interval(HEARTBEAT);
+        check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let subscriber = subscribe_hints(bus).await;
+        HintFeed {
+            bus: bus.clone(),
+            subscriber,
+            continuity: Continuity::since(Instant::now()),
+            check,
+            reach: Reach::default(),
+        }
+    }
+
+    /// What is heard next. Cancel safe: nothing is taken from the subscription unless answered.
+    pub(crate) async fn next(&mut self) -> Heard {
+        loop {
+            tokio::select! {
+                message = self.subscriber.next() => {
+                    let Some(message) = message else {
+                        error!("the presence hint subscription ended, subscribing again");
+                        self.subscriber = subscribe_hints(&self.bus).await;
+                        return self.start_over();
+                    };
+                    let numbered = Numbered::of(&message.headers);
+                    let missed = self.continuity.follows(numbered, Instant::now());
+                    return match serde_json::from_slice::<Vec<UserId>>(&message.payload) {
+                        Ok(users) if missed => Heard::Lost(users),
+                        Ok(users) => Heard::Hinted(users),
+                        Err(e) => {
+                            warn!("a presence hint could not be read: {e}");
+                            Heard::Lost(Vec::new())
+                        }
+                    };
+                },
+                _ = self.check.tick() => {
+                    self.continuity.forget_silent(Instant::now());
+                    if self.reach.back(self.bus.connected()) {
+                        return self.start_over();
+                    }
+                },
             }
         }
-        let users: Vec<UserId> = batch.drain().collect();
-        let payload = match serde_json::to_vec(&users) {
-            Ok(payload) => payload,
-            Err(e) => {
-                warn!("a presence hint could not be written: {e}");
-                continue;
-            }
-        };
-        if let Err(e) = bus.publish(PRESENCE_SUBJECT, payload.into()).await {
-            warn!("a presence hint could not be published: {e}");
+    }
+
+    /// Everything this feed heard of may have been missed: it is a loss, and what is heard
+    /// after it is numbered afresh, so the gaps of what was missed are not a second loss.
+    fn start_over(&mut self) -> Heard {
+        self.continuity = Continuity::since(Instant::now());
+        Heard::Lost(Vec::new())
+    }
+}
+
+/// Where expiries are asked for, which marks hints lost when the queue is full.
+#[derive(Clone)]
+struct ExpiryTimers {
+    asked: mpsc::Sender<(UserId, Expiry, Instant)>,
+    lost: Arc<AtomicBool>,
+}
+
+impl ExpiryTimers {
+    fn ask(&self, user: UserId, kind: Expiry, after: Duration) {
+        if self.asked.try_send((user, kind, expiry_at(after))).is_err() {
+            self.lost.store(true, Ordering::Release);
         }
     }
 }
@@ -342,6 +615,7 @@ impl Expiries {
 async fn keep_expiries(
     mut asked: mpsc::Receiver<(UserId, Expiry, Instant)>,
     hints: mpsc::Sender<UserId>,
+    lost: Arc<AtomicBool>,
 ) {
     let mut expiries = Expiries::default();
     loop {
@@ -360,7 +634,9 @@ async fn keep_expiries(
                 }
             } => {
                 for user in expiries.take_due(Instant::now()) {
-                    let _ = hints.try_send(user);
+                    if hints.try_send(user).is_err() {
+                        lost.store(true, Ordering::Release);
+                    }
                 }
             }
         }
@@ -447,6 +723,10 @@ impl Decisions {
         (visible, undecided)
     }
 
+    fn forget(&self) {
+        self.decided.invalidate_all();
+    }
+
     /// Keeps the decisions of `pairs` begun `at`, `visible` holding those that may.
     fn note(&self, pairs: &[(UserId, UserId)], visible: &HashSet<(UserId, UserId)>, at: Instant) {
         for pair in pairs {
@@ -527,6 +807,18 @@ impl Router {
                 self.due();
             }
         }
+    }
+
+    /// Hints were lost on their way here: every pair watched is told again whatever it is, a
+    /// telling's share at a time, and who may learn whose presence is decided afresh, since a
+    /// lost hint may have been a block's.
+    fn hints_lost(&mut self) {
+        for (id, watcher) in &self.watchers {
+            self.fresh
+                .extend(watcher.told.keys().map(|user| (*id, *user)));
+        }
+        self.decisions.forget();
+        self.due();
     }
 
     /// Takes up each connection's latest watch list, one per telling however many it sent. The
@@ -741,7 +1033,7 @@ async fn read(
 }
 
 /// Subscribes to presence hints, retried until the bus answers.
-pub(crate) async fn subscribe_hints(bus: &aspen_bus::Bus) -> aspen_bus::Subscriber {
+async fn subscribe_hints(bus: &aspen_bus::Bus) -> aspen_bus::Subscriber {
     let mut wait = Duration::from_millis(250);
     loop {
         match bus.subscribe(PRESENCE_SUBJECT).await {
@@ -788,12 +1080,12 @@ async fn route_presence(
     bus: aspen_bus::Bus,
     ephemeral: aspen_ephemeral::Ephemeral,
     pool: Pool,
-    expiries: mpsc::Sender<(UserId, Expiry, Instant)>,
+    expiries: ExpiryTimers,
     mut registrations: mpsc::UnboundedReceiver<Registration>,
     lists: Arc<Mutex<HashMap<u64, Vec<UserId>>>>,
     listed: Arc<Notify>,
 ) {
-    let mut hints = subscribe_hints(&bus).await;
+    let mut hints = HintFeed::subscribe(&bus).await;
     let mut router = Router::default();
     let mut reading: Option<tokio::task::JoinHandle<Reading>> = None;
     loop {
@@ -836,7 +1128,7 @@ async fn route_presence(
                 match read {
                     Ok((statuses, runs_out, visible)) => {
                         for (user, kind, left) in runs_out {
-                            let _ = expiries.try_send((user, kind, expiry_at(left)));
+                            expiries.ask(user, kind, left);
                         }
                         router.decisions.note(&decided, &visible, began);
                         known.extend(visible);
@@ -849,17 +1141,14 @@ async fn route_presence(
                     }
                 }
             },
-            message = hints.next() => {
-                let Some(message) = message else {
-                    error!("the presence hint subscription ended, subscribing again");
-                    hints = subscribe_hints(&bus).await;
-                    continue;
-                };
-                match serde_json::from_slice::<Vec<UserId>>(&message.payload) {
-                    Ok(users) => router.hinted(users),
-                    Err(e) => warn!("a presence hint could not be read: {e}"),
+            heard = hints.next() => match heard {
+                Heard::Hinted(users) => router.hinted(users),
+                Heard::Lost(users) => {
+                    warn!("presence hints were lost on their way here; telling every watcher again");
+                    router.hinted(users);
+                    router.hints_lost();
                 }
-            }
+            },
             () = async {
                 match tell_at {
                     Some(at) => tokio::time::sleep_until(at).await,
@@ -1158,6 +1447,171 @@ mod tests {
         assert_eq!(undecided, vec![(bob, alice)]);
         decisions.hinted(bob, began + Duration::from_millis(1));
         let (visible, undecided) = decisions.split(vec![(alice, bob), (alice, carol)]);
+        assert!(visible.is_empty());
+        assert_eq!(undecided, vec![(alice, bob)]);
+    }
+
+    fn numbered(origin: &str, sequence: u64, lost: bool) -> Option<Numbered> {
+        Some(Numbered {
+            origin: origin.to_string(),
+            sequence,
+            lost,
+        })
+    }
+
+    #[test]
+    fn batches_are_numbered_and_the_one_after_a_loss_says_so() {
+        let lost = Arc::new(AtomicBool::new(false));
+        let mut numbering = Numbering::new(lost.clone());
+        let first = Numbered::of(&numbering.next()).unwrap();
+        assert_eq!((first.sequence, first.lost), (1, false));
+        lost.store(true, Ordering::Release);
+        let second = Numbered::of(&numbering.next()).unwrap();
+        assert_eq!((second.sequence, second.lost), (2, true));
+        assert_eq!(second.origin, first.origin);
+        let third = Numbered::of(&numbering.next()).unwrap();
+        assert_eq!((third.sequence, third.lost), (3, false), "said once");
+        assert_ne!(
+            Numbering::new(lost).next().get(ORIGIN_HEADER),
+            Some(first.origin.as_str()),
+            "each process is an origin of its own"
+        );
+    }
+
+    #[test]
+    fn a_missed_number_or_a_mark_shows_a_loss() {
+        let now = Instant::now();
+        let mut continuity = Continuity::since(now);
+        assert!(
+            !continuity.follows(numbered("a", 7, false), now),
+            "a first batch heard as a subscription begins is taken up wherever it starts"
+        );
+        assert!(!continuity.follows(numbered("a", 8, false), now));
+        assert!(!continuity.follows(numbered("b", 1, false), now));
+        assert!(
+            continuity.follows(numbered("a", 10, false), now),
+            "9 missed"
+        );
+        assert!(!continuity.follows(numbered("a", 11, false), now));
+        assert!(
+            continuity.follows(numbered("b", 2, true), now),
+            "marked lost"
+        );
+        assert!(
+            continuity.follows(numbered("a", 11, false), now),
+            "a repeat is out of order"
+        );
+        assert!(
+            !continuity.follows(None, now),
+            "an unnumbered batch shows nothing"
+        );
+        let settled = now + FIRST_HEARD_AFTER;
+        assert!(
+            !continuity.follows(numbered("started", 1, false), settled),
+            "a process that started meanwhile is heard from its first"
+        );
+        assert!(
+            continuity.follows(numbered("unheard", 2, false), settled),
+            "its first was published while this listened"
+        );
+        let barely = now + FIRST_HEARD_AFTER - Duration::from_millis(1);
+        assert!(!Continuity::since(now).follows(numbered("older", 2, false), barely));
+    }
+
+    #[test]
+    fn an_origin_silent_past_many_heartbeats_is_forgotten_and_its_return_is_a_loss() {
+        let then = Instant::now();
+        let mut continuity = Continuity::since(then);
+        continuity.follows(numbered("stopped", 3, false), then);
+        continuity.follows(numbered("beating", 3, false), then);
+        let later = then + ORIGIN_FORGOTTEN_AFTER - Duration::from_secs(1);
+        continuity.follows(numbered("beating", 4, false), later);
+        continuity.forget_silent(then + ORIGIN_FORGOTTEN_AFTER);
+        assert_eq!(
+            continuity.origins.keys().collect::<Vec<_>>(),
+            vec!["beating"]
+        );
+        assert!(
+            continuity.follows(numbered("stopped", 40, false), later),
+            "its heartbeats went unheard"
+        );
+        assert!(!continuity.follows(numbered("stopped", 41, false), later));
+        assert!(continuity.follows(numbered("beating", 40, false), later));
+    }
+
+    #[test]
+    fn a_server_back_from_being_cut_off_says_so_once() {
+        let mut reach = Reach::default();
+        assert!(!reach.back(true));
+        assert!(!reach.back(false));
+        assert!(!reach.back(false));
+        assert!(reach.back(true));
+        assert!(!reach.back(true));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_publisher_beats_and_a_feed_hears_what_it_missed() {
+        let bus = aspen_bus::Bus::Memory(aspen_bus::Memory::new(None));
+        let mut feed = HintFeed::subscribe(&bus).await;
+        let (hints, published) = mpsc::channel(HINT_QUEUE);
+        let lost = Arc::new(AtomicBool::new(false));
+        tokio::spawn(publish_hints(
+            bus.clone(),
+            published,
+            Numbering::new(lost.clone()),
+        ));
+        // The interval's first tick is at once, and the feed has heard nothing before it.
+        assert_eq!(feed.next().await, Heard::Hinted(Vec::new()));
+        hints.send(user(1)).await.unwrap();
+        assert_eq!(feed.next().await, Heard::Hinted(vec![user(1)]));
+        // Quiet for a heartbeat: an empty batch, numbered on.
+        assert_eq!(feed.next().await, Heard::Hinted(Vec::new()));
+        // A hint this process dropped is admitted by the next batch.
+        lost.store(true, Ordering::Release);
+        hints.send(user(2)).await.unwrap();
+        assert_eq!(feed.next().await, Heard::Lost(vec![user(2)]));
+        // A batch another process published that this feed missed shows at its next.
+        let mut numbering = Numbering::new(Arc::default());
+        for (sequence, user) in [(1, user(3)), (3, user(4))] {
+            let mut headers = numbering.next();
+            if sequence == 3 {
+                headers = numbering.next();
+            }
+            bus.publish_with_headers(
+                PRESENCE_SUBJECT,
+                headers,
+                serde_json::to_vec(&[user]).unwrap().into(),
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(feed.next().await, Heard::Hinted(vec![user(3)]));
+        assert_eq!(feed.next().await, Heard::Lost(vec![user(4)]));
+    }
+
+    #[test]
+    fn hints_lost_tell_every_pair_watched_again_and_decide_afresh() {
+        let (alice, bob, carol) = (user(1), user(2), user(3));
+        let (mut router, _received) = router_with(&[(0, alice), (1, bob)]);
+        router.named(0, vec![bob, carol]);
+        router.named(1, vec![carol]);
+        router.take_up_watches();
+        assert!(
+            router.fresh.is_empty(),
+            "a first list is read whole, not told"
+        );
+        let began = Instant::now();
+        router
+            .decisions
+            .note(&[(alice, bob)], &HashSet::from([(alice, bob)]), began);
+        router.tell_at = None;
+        router.hints_lost();
+        assert_eq!(
+            router.fresh,
+            HashSet::from([(0, bob), (0, carol), (1, carol)])
+        );
+        assert!(router.tell_at.is_some());
+        let (visible, undecided) = router.decisions.split(vec![(alice, bob)]);
         assert!(visible.is_empty());
         assert_eq!(undecided, vec![(alice, bob)]);
     }

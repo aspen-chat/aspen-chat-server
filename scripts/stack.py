@@ -660,6 +660,27 @@ class Stack(Deployment):
         """The addresses both servers are given for NATS."""
         return [f"nats://127.0.0.1:{self.ports.nats}"]
 
+    def publish_core(self, subject: str, headers: dict[str, str], payload: bytes) -> None:
+        """Publishes one core NATS message with `headers` on the stack's NATS, as a server would,
+        spoken over a socket so no client is needed; returns once NATS has taken it (its `PONG`
+        after the publish), and fails on its `-ERR`."""
+        block = "NATS/1.0\r\n" + "".join(f"{name}: {value}\r\n" for name, value in headers.items()) + "\r\n"
+        head = block.encode()
+        with socket.create_connection(("127.0.0.1", self.ports.nats), timeout=5) as conn:
+            lines = conn.makefile("rb")
+            info = lines.readline()
+            if not info.startswith(b"INFO "):
+                raise Failed(f"NATS opened with {info!r}, not INFO")
+            connect = {"verbose": False, "pedantic": False, "headers": True, "auth_token": "aspen_test"}
+            conn.sendall(
+                f"CONNECT {json.dumps(connect)}\r\n".encode()
+                + f"HPUB {subject} {len(head)} {len(head) + len(payload)}\r\n".encode()
+                + head + payload + b"\r\nPING\r\n"
+            )
+            while (line := lines.readline()) != b"PONG\r\n":
+                if not line or line.startswith(b"-ERR"):
+                    raise Failed(f"NATS answered the publish on {subject} with {line!r}")
+
     def nats_arguments(self) -> list[str]:
         """What `docker run` takes after the container's name and its client port: the image and
         how NATS is started, after any options of the container's own."""
