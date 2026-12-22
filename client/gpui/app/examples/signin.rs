@@ -239,14 +239,14 @@ fn main() {
     save(&mut cx, first, &directory, "device-link-approved");
     // A typed code could have been read off a stranger's screen, so the device that showed it
     // names the account and its person confirms it before it is signed in.
-    let account = match block_on(phone.claim_device_link(&link.id, &verifier, None)) {
+    let account = match block_on(phone.claim_device_link(&link.id, &verifier, None, None)) {
         Ok(DeviceLinkClaimed::ConfirmAccount(account)) => account,
         other => panic!("the other device is asked to confirm the account, not {other:?}"),
     };
     assert_eq!(account.user_name, name, "the account offered is this one");
     assert!(
         matches!(
-            block_on(phone.claim_device_link(&link.id, &verifier, Some(account.user_id))),
+            block_on(phone.claim_device_link(&link.id, &verifier, Some(account.user_id), None)),
             Ok(DeviceLinkClaimed::SignedIn)
         ),
         "the other device is signed in once it confirms the account"
@@ -280,7 +280,7 @@ fn main() {
     save(&mut cx, first, &directory, "device-link-scanned");
     tap(&mut cx, first, &tr::device_link::approve());
     settle_for(&mut cx, first, |_| {
-        match block_on(tablet.claim_device_link(&taken.id, &verifier, None)) {
+        match block_on(tablet.claim_device_link(&taken.id, &verifier, None, None)) {
             Ok(DeviceLinkClaimed::SignedIn) => Some(()),
             Ok(_) => None,
             Err(error) => panic!("claiming the offered code: {error}"),

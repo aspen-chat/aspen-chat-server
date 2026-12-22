@@ -207,9 +207,11 @@ endpoints = [
 ]
 limits = { ip = { requests = 3000, per_seconds = 60, burst = 1000, bucket = "sign_in" } }
 
-# Asked every couple of seconds while a sign-in code shows (`app::device_link`), for five
-# minutes at most; counted per code, so a device making codes one after another is held by the
-# `sign_in` limit on making them.
+# Asked after while a sign-in code shows (`app::device_link`), for five minutes at most: every
+# couple of seconds by a client that does not wait, and by one that does (`?wait=`), again as
+# each answer comes, which is at least as seldom. Counted per code, so a device making codes one
+# after another is held by the `sign_in` limit on making them, and the requests waiting on one
+# code at once by this one.
 [rate_limits.groups.device_link_polling]
 endpoints = [
   "GET /auth/device-links/{link}",

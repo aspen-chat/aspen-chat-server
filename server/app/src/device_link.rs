@@ -25,24 +25,36 @@
 //! confirm the giver's account before its claim succeeds (`Claim::ConfirmAccount`), since a
 //! giver who guessed a stranger's code would otherwise sign the stranger in to the guesser's
 //! account.
+//!
+//! Each side asks after the link while it waits for the other (`progress`, `claim`), and may
+//! ask to wait (`Watch`): the read then answers once the link stands otherwise than the asker
+//! last heard, or after at most `MOST_WAIT_SECONDS` with how it stands then. Every step that
+//! changes a link tells so on its core NATS subject beneath `SUBJECT_ROOT` once the change is
+//! written, which wakes the reads waiting on it on every server. Nothing keeps those words, so a
+//! read that misses one (the bus lost it) answers at the end of its wait instead, which a client
+//! asking again in a moment does not notice.
 
 use crate::CHACHA_RNG;
 use crate::UserId;
 use crate::context::GlobalServerContext;
-use crate::ephemeral_token::token_key;
+use crate::ephemeral_token::{token_digest, token_key};
 use crate::login::{self, Session, SignInMethod};
 use crate::t;
 use crate::two_factor::Caller;
 use aspen_ephemeral::{Condition, Expiry};
 use aspen_schema::{refresh_token, user};
+pub use aspen_wire::device_link::MOST_WAIT_SECONDS;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
+use futures_util::StreamExt as _;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::future::Future;
+use std::time::Duration;
 use subtle::ConstantTimeEq;
 use unicode_normalization::UnicodeNormalization;
 
@@ -79,6 +91,12 @@ pub const CODE_LENGTH: usize = 8;
 /// How many codes are drawn before giving up on one no live link holds. Even with a hundred
 /// thousand links live, a draw collides once in a quarter of a million.
 const CODE_DRAWS: usize = 8;
+/// The core NATS subjects a link's changes are told on: one beneath it for each link, named by
+/// the digest of its id (`token_digest`), so the bus never carries the secret.
+pub const SUBJECT_ROOT: &str = "aspen.device-links";
+/// What a read that waits leaves of `[connections] request_seconds` for answering after the
+/// wait: reading the link again, and for a claim, signing in.
+const WAIT_SPARE_SECONDS: u64 = 5;
 
 /// Which side started the link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +178,119 @@ pub enum Progress {
     Scanned { device_name: String },
     /// Confirmed, and the receiver's sign-in is ready to claim.
     Approved,
+}
+
+impl Progress {
+    fn status(&self) -> Status {
+        match self {
+            Progress::Waiting => Status::Waiting,
+            Progress::Scanned { .. } => Status::Scanned,
+            Progress::Approved => Status::Approved,
+        }
+    }
+}
+
+/// Where a link stood when its reader last heard, which a read may wait for it to leave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Not scanned.
+    Waiting,
+    /// Scanned, and waiting for the giver to confirm.
+    Scanned,
+    /// Confirmed by the giver.
+    Approved,
+}
+
+/// A read that waits for its link to stand otherwise than `heard`, and answers at once when it
+/// already does.
+#[derive(Debug, Clone, Copy)]
+pub struct Watch {
+    heard: Status,
+    wait: Duration,
+}
+
+impl Watch {
+    /// Waiting `seconds`, at most `MOST_WAIT_SECONDS`, and never so long that
+    /// `[connections] request_seconds` cuts the answer off.
+    pub fn new(state: &GlobalServerContext, heard: Status, seconds: u64) -> Self {
+        let most = MOST_WAIT_SECONDS.min(
+            state
+                .config
+                .connections
+                .request_seconds
+                .saturating_sub(WAIT_SPARE_SECONDS),
+        );
+        Self {
+            heard,
+            wait: Duration::from_secs(seconds.min(most)),
+        }
+    }
+
+    /// Waits until the link `id` stands otherwise than `heard` by `status_of`, which answers
+    /// `None` for a link the read will refuse, or the wait ends. A link gone, or one the read
+    /// will refuse, ends it at once, for the read to answer so.
+    async fn until_left(
+        self,
+        state: &GlobalServerContext,
+        id: &str,
+        status_of: impl Fn(&Link) -> Option<Status>,
+    ) {
+        let heard = self.heard;
+        let left = || async {
+            match read(state, id).await {
+                Ok(link) => status_of(&link) != Some(heard),
+                Err(_) => true,
+            }
+        };
+        until_changed(&state.bus, subject(id), self.wait, left).await;
+    }
+}
+
+/// The subject the link `id`'s changes are told on.
+fn subject(id: &str) -> String {
+    format!("{SUBJECT_ROOT}.{}", token_digest(id))
+}
+
+/// Tells whoever waits on the link `id` that it changed, once the change is written. A word
+/// the bus does not take costs a waiting read the rest of its wait and nothing more, so it is
+/// logged rather than failing the step that was made.
+async fn changed(state: &GlobalServerContext, id: &str) {
+    if let Err(e) = state.bus.publish(subject(id), bytes::Bytes::new()).await {
+        tracing::warn!("could not tell of a device link's change: {e}");
+    }
+}
+
+/// Waits until `left` says what it watches has changed, asking it first and then again each
+/// time `subject` tells of a change, or until `wait` passes. It listens before it first asks,
+/// and the bus confirms it listens (`flush`), so a change written after that first answer is
+/// heard. Without the bus it answers at once: the reader asks again in a moment.
+async fn until_changed<F, Fut>(bus: &aspen_bus::Bus, subject: String, wait: Duration, left: F)
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    if wait.is_zero() {
+        return;
+    }
+    let deadline = tokio::time::Instant::now() + wait;
+    let mut wakes = match bus.subscribe(subject).await {
+        Ok(wakes) => wakes,
+        Err(e) => {
+            tracing::warn!("could not wait for a device link to change: {e}");
+            return;
+        }
+    };
+    if let Err(e) = bus.flush().await {
+        tracing::warn!("could not wait for a device link to change: {e}");
+        return;
+    }
+    while !left().await {
+        match tokio::time::timeout_at(deadline, wakes.next()).await {
+            Ok(Some(_)) => {}
+            // The bus ended the subscription, or the wait is over.
+            Ok(None) | Err(_) => return,
+        }
+    }
 }
 
 /// Which side of a link a device scanning or typing its code is.
@@ -406,6 +537,7 @@ async fn take(
         Side::Receiver(receiver) => link.receiver = Some(receiver),
     }
     rewrite(state, id, &link, CONFIRM_SECONDS).await?;
+    changed(state, id).await;
     Ok(Scanned {
         kind: link.kind,
         device_name: match link.kind {
@@ -491,12 +623,22 @@ fn ensure_giver(link: &Link, caller: &Caller) -> crate::Result<()> {
     }
 }
 
-/// Where the link stands, for its giver.
+/// Where the link stands, for its giver, once it stands otherwise than `watch` heard.
 pub async fn progress(
     state: &GlobalServerContext,
     id: &str,
     caller: &Caller,
+    watch: Option<Watch>,
 ) -> crate::Result<Progress> {
+    if let Some(watch) = watch {
+        watch
+            .until_left(state, id, |link| {
+                ensure_giver(link, caller)
+                    .is_ok()
+                    .then(|| progress_of(link).status())
+            })
+            .await;
+    }
     let link = read(state, id).await?;
     ensure_giver(&link, caller)?;
     Ok(progress_of(&link))
@@ -528,6 +670,7 @@ pub async fn approve(state: &GlobalServerContext, id: &str, caller: &Caller) -> 
             CLAIM_SECONDS
         };
         rewrite(state, id, &link, ttl).await?;
+        changed(state, id).await;
     }
     Ok(())
 }
@@ -539,6 +682,7 @@ pub async fn approve(state: &GlobalServerContext, id: &str, caller: &Caller) -> 
 /// other link is given it meanwhile.
 pub async fn cancel(state: &GlobalServerContext, id: &str) -> crate::Result<()> {
     state.ephemeral.del(token_key(LINK_PREFIX, id)).await?;
+    changed(state, id).await;
     Ok(())
 }
 
@@ -553,24 +697,37 @@ pub enum Claim {
 
 /// The receiver asks for its sign-in with the verifier whose SHA-256 it gave: the progress
 /// until the giver approves, then the sign-in, once. A request taken by a typed code also asks
-/// the receiver to confirm the giver's account, which it does by naming it as `account`.
+/// the receiver to confirm the giver's account, which it does by naming it as `account`. With
+/// `watch`, a claim whose link stands as it heard waits for it to change; one whose verifier
+/// does not match answers at once, so waiting tells someone holding only the id nothing that
+/// asking again would not.
 pub async fn claim(
     state: &GlobalServerContext,
     id: &str,
     code_verifier: &str,
     account: Option<UserId>,
+    watch: Option<Watch>,
 ) -> crate::Result<Claim> {
+    if let Some(watch) = watch {
+        watch
+            .until_left(state, id, |link| {
+                match (&link.receiver, verified(link, code_verifier)) {
+                    (None, _) => Some(Status::Waiting),
+                    (Some(_), false) => None,
+                    (Some(_), true) => match before_taking(link, account) {
+                        Some(Claim::Pending(progress)) => Some(progress.status()),
+                        Some(Claim::ConfirmAccount(_) | Claim::SignedIn(_)) | None => None,
+                    },
+                }
+            })
+            .await;
+    }
     let link = read(state, id).await?;
-    let Some(receiver) = &link.receiver else {
+    if link.receiver.is_none() {
         // An offer nobody has scanned has no receiver to answer to yet.
         return Ok(Claim::Pending(Progress::Waiting));
-    };
-    let answered = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
-    if !bool::from(
-        answered
-            .as_bytes()
-            .ct_eq(receiver.code_challenge.as_bytes()),
-    ) {
+    }
+    if !verified(&link, code_verifier) {
         return Err(crate::Error::VerificationFailed);
     }
     if let Some(answer) = before_taking(&link, account) {
@@ -581,6 +738,7 @@ pub async fn claim(
         .map(|raw| serde_json::from_str(&raw))
         .transpose()?
         .ok_or(crate::Error::DeviceLinkExpired)?;
+    changed(state, id).await;
     if unaccepted_giver(&link, account).is_some() {
         return Err(crate::Error::DeviceLinkExpired);
     }
@@ -600,6 +758,19 @@ pub async fn claim(
         )
         .await?,
     ))
+}
+
+/// Whether `code_verifier` is the verifier behind the challenge the link's receiver gave; never,
+/// for a link no receiver has taken.
+fn verified(link: &Link, code_verifier: &str) -> bool {
+    let Some(receiver) = &link.receiver else {
+        return false;
+    };
+    let answered = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
+    answered
+        .as_bytes()
+        .ct_eq(receiver.code_challenge.as_bytes())
+        .into()
 }
 
 /// What the receiver's claim answers while the link cannot yet be taken: its progress until the
@@ -642,6 +813,93 @@ async fn sign_in_stands(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn memory_bus() -> aspen_bus::Bus {
+        aspen_bus::Bus::Memory(aspen_bus::Memory::new(None))
+    }
+
+    #[tokio::test]
+    async fn a_wait_for_what_already_changed_asks_once_and_ends_at_once() {
+        let asked = std::cell::Cell::new(0);
+        let begun = std::time::Instant::now();
+        until_changed(
+            &memory_bus(),
+            subject("link"),
+            Duration::from_secs(30),
+            || {
+                asked.set(asked.get() + 1);
+                async { true }
+            },
+        )
+        .await;
+        assert_eq!(asked.get(), 1);
+        assert!(begun.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn a_wait_ends_when_its_links_change_is_told_and_only_its_own() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let bus = memory_bus();
+        let moved = Arc::new(AtomicBool::new(false));
+        let teller = {
+            let (bus, moved) = (bus.clone(), Arc::clone(&moved));
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                // Another link's change wakes nothing here.
+                bus.publish(subject("other"), bytes::Bytes::new())
+                    .await
+                    .unwrap();
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                AtomicBool::store(&moved, true, Ordering::SeqCst);
+                bus.publish(subject("link"), bytes::Bytes::new())
+                    .await
+                    .unwrap();
+            })
+        };
+        let asked = std::cell::Cell::new(0);
+        let begun = std::time::Instant::now();
+        until_changed(&bus, subject("link"), Duration::from_secs(30), || {
+            asked.set(asked.get() + 1);
+            let moved = AtomicBool::load(&moved, Ordering::SeqCst);
+            async move { moved }
+        })
+        .await;
+        teller.await.unwrap();
+        assert!(
+            begun.elapsed() < Duration::from_secs(10),
+            "woken, not timed out"
+        );
+        assert_eq!(
+            asked.get(),
+            2,
+            "asked first, then once on its own link's word"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_wait_nothing_changes_ends_when_its_time_is_up() {
+        let begun = std::time::Instant::now();
+        until_changed(
+            &memory_bus(),
+            subject("link"),
+            Duration::from_millis(200),
+            || async { false },
+        )
+        .await;
+        let waited = begun.elapsed();
+        assert!(waited >= Duration::from_millis(200), "{waited:?}");
+        assert!(waited < Duration::from_secs(5), "{waited:?}");
+    }
+
+    #[test]
+    fn a_links_subject_names_it_by_its_digest_alone() {
+        let id = new_id();
+        let named = subject(&id);
+        assert!(named.starts_with(&format!("{SUBJECT_ROOT}.")));
+        assert!(!named.contains(&id));
+        assert_eq!(named, subject(&id));
+    }
 
     #[test]
     fn device_names_are_bounded_and_printable() {

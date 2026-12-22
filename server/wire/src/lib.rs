@@ -45,6 +45,7 @@ pub mod bulk_ban;
 pub mod channel;
 pub mod created;
 pub mod deployment;
+pub mod device_link;
 pub mod ephemeral;
 pub mod event_stream;
 pub mod federation;

@@ -10,10 +10,13 @@ use sha2::{Digest, Sha256};
 /// sign-in names it by `login::sign_in_id`, never by its refresh or session token, and one that
 /// waits on another secret here names it by its key (`login::TicketKey`).
 pub fn token_key(prefix: &str, token: &str) -> String {
-    format!(
-        "{prefix}:{}",
-        data_encoding::HEXLOWER.encode(&Sha256::digest(token.as_bytes()))
-    )
+    format!("{prefix}:{}", token_digest(token))
+}
+
+/// The digest a token is named by wherever it is named but not used: its SHA-256, in lowercase
+/// hexadecimal.
+pub fn token_digest(token: &str) -> String {
+    data_encoding::HEXLOWER.encode(&Sha256::digest(token.as_bytes()))
 }
 
 /// Stores a short-lived value under `token_key(prefix, token)`.

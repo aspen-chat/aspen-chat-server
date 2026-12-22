@@ -15,7 +15,7 @@ use aspen_client_core::emoji::custom_id_of;
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::media::{Shown, Sorted};
 use aspen_client_core::plugins::plugin_text;
-use aspen_client_core::polls::choice_name;
+use aspen_client_core::polls::{self, choice_name};
 use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Sync;
 use aspen_client_markup::{Document, KnownHosts};
@@ -25,6 +25,8 @@ use aspen_wire::{AttachmentId, ChannelId, CommunityId, CustomEmojiId, MessageId,
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::Duration;
+use web_time::Instant;
 
 /// How many of a message's emoji reactions are said, the most used first; the rest are counted.
 const SAID_REACTIONS: usize = 5;
@@ -63,6 +65,9 @@ pub(crate) struct Heard {
     pub from: Vec<MessageId>,
     /// The thread whose replies it counts.
     pub thread: Option<ChannelId>,
+    /// When what it says next changes with time alone, as a poll's time left does; it is read
+    /// again then.
+    pub until: Option<Instant>,
 }
 
 impl Heard {
@@ -137,6 +142,9 @@ impl Teller<'_> {
             author: Some(self.author(message)),
             content,
             since: self.since(message),
+            until: self
+                .changes_in(message)
+                .map(|left| Instant::now() + Duration::from_millis(left.unsigned_abs())),
             sent,
             from: message
                 .reply_to
@@ -250,6 +258,48 @@ impl Teller<'_> {
             vouched(self.store, message.author),
             self,
         )
+    }
+
+    /// What a poll's card says of it beneath its choices, as it says it: the votes cast, how it
+    /// is answered, and how long it stays open.
+    fn poll_state(&self, message: &Message) -> Vec<String> {
+        let poll = message
+            .poll
+            .filter(|_| message.kind == MessageKind::Poll)
+            .and_then(|poll| self.store.poll(poll));
+        let Some(poll) = poll else {
+            return Vec::new();
+        };
+        let now = self.sync.client().server_now_ms();
+        let when = if polls::is_open(poll, now) {
+            tr::poll::closes_in(polls::remaining_text(
+                poll.closes_at.timestamp_millis(),
+                now,
+            ))
+        } else {
+            tr::poll::closed()
+        };
+        [
+            Some(tr::poll::votes_total(polls::total_votes(poll))),
+            poll.multiple_choice.then(tr::poll::multiple_tag),
+            poll.anonymous.then(tr::poll::anonymous_tag),
+            Some(when),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// How many milliseconds until what `message` says changes with time alone: a poll's time
+    /// left, while it is open.
+    fn changes_in(&self, message: &Message) -> Option<i64> {
+        let poll = message
+            .poll
+            .filter(|_| message.kind == MessageKind::Poll)
+            .and_then(|poll| self.store.poll(poll))
+            .filter(|poll| poll.closed_at.is_none())?;
+        let now = self.sync.client().server_now_ms();
+        polls::remaining_text_changes_in(poll.closes_at.timestamp_millis(), now)
     }
 
     fn poll(&self, poll: PollId) -> Option<String> {
@@ -373,6 +423,7 @@ impl Teller<'_> {
     fn since(&self, message: &Message) -> Vec<String> {
         let store = self.store;
         let mut said = Vec::new();
+        said.extend(self.poll_state(message));
         if store.mentions_me(message) {
             said.push(tr::heard::tags_you());
         }

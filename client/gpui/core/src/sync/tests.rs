@@ -2021,7 +2021,7 @@ fn a_connection_made_while_the_bootstrap_reads_reads_the_plugins_again_only_for_
 }
 
 #[test]
-fn what_plugins_say_of_someone_is_read_only_where_the_catalogue_read_has_a_plugin_on() {
+fn what_plugins_say_of_someone_is_read_only_where_the_catalogue_read_lists_one_noting_people() {
     let annotations = format!("/api/v1/users/{AUTHOR}/annotations");
     let read_with = |catalogue: Option<Value>| {
         let mut h = live(
@@ -2051,6 +2051,23 @@ fn what_plugins_say_of_someone_is_read_only_where_the_catalogue_read_has_a_plugi
         json!({ "data": [record_json("plugin", json!({}))], "revision": "r" }),
     ));
     assert_eq!(one_on.asked(&annotations), 1);
+    let none_noting = read_with(Some(json!({
+        "data": [record_json("plugin", json!({ "annotatesUsers": false }))],
+        "revision": "r",
+    })));
+    assert_eq!(
+        none_noting.asked(&annotations),
+        0,
+        "plugins on, none granted to note people"
+    );
+    let mut older = record_json("plugin", json!({}));
+    older.as_object_mut().unwrap().remove("annotatesUsers");
+    let unsaid = read_with(Some(json!({ "data": [older], "revision": "r" })));
+    assert_eq!(
+        unsaid.asked(&annotations),
+        1,
+        "a deployment that does not say may answer notes"
+    );
     let unread = read_with(None);
     assert_eq!(
         unread.asked(&annotations),
@@ -3742,6 +3759,46 @@ fn a_block_reads_again_the_read_state_of_every_dm_held() {
     h.run();
     h.commit();
     assert_eq!((mentions(&h, 0), mentions(&h, 1)), (Some(0), Some(0)));
+}
+
+#[test]
+fn a_block_answered_after_its_event_and_a_slow_commit_is_read_again() {
+    let blocked = Rc::new(Cell::new(false));
+    let deployment = blocking_deployment(Rc::clone(&blocked), Rc::new(Cell::new(200)));
+    let block = format!("/api/v1/users/@me/blocks/{AUTHOR}");
+    let mut h = live(
+        move |request| {
+            if path(request) == block && request.method == crate::net::Method::Put {
+                return Some(json(
+                    201,
+                    json!({ "user": AUTHOR, "createdAt": "2026-01-01T00:00:00Z" }),
+                ));
+            }
+            deployment(request)
+        },
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.load_more_dms()).is_ok());
+    h.sync.on_event(blocked_event(true));
+    h.run();
+    h.commit();
+    assert_eq!(
+        mentions(&h, 0),
+        Some(3),
+        "the event's read came before the commit"
+    );
+    blocked.set(true);
+    assert!(
+        h.pool
+            .run_until(h.sync.set_blocked(author_id(), true))
+            .is_ok()
+    );
+    h.run();
+    assert_eq!(
+        (mentions(&h, 0), mentions(&h, 1)),
+        (Some(0), Some(0)),
+        "the answer, which proves the commit, reads again though the store held the block"
+    );
 }
 
 #[test]

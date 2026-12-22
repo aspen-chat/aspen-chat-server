@@ -37,6 +37,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 
 from software_authenticator import totp
@@ -1983,6 +1984,58 @@ def device_links(world: World, check: Checks) -> None:
     check("and once", claim(link) == 404)
 
 
+def device_link_waits(world: World, check: Checks) -> None:
+    say("sign-in codes: a read that waits answers as the code moves on, and only to its own side")
+    stack = world.stack
+    verifier = "w" * 43
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+
+    def timed(method: str, path: str, body: dict | None = None, token: str | None = None) -> tuple[int, dict, float]:
+        begun = time.monotonic()
+        status, text = stack.request(method, path, body, token)
+        return status, (json.loads(text) if text else {}), time.monotonic() - begun
+
+    def meanwhile(method: str, path: str, body: dict | None, token: str | None,
+                  then: Callable[[], None]) -> tuple[int, dict, float]:
+        """`path` asked while `then` runs a second after it is sent."""
+        answered: list[tuple[int, dict, float]] = []
+        waiting = threading.Thread(target=lambda: answered.append(timed(method, path, body, token)))
+        waiting.start()
+        time.sleep(1.0)
+        then()
+        waiting.join(20)
+        return answered[0] if answered else (0, {}, 99.0)
+
+    giver = world.sign_in(world.member["name"])
+    link = stack.api("POST", "/auth/device-links", {}, giver["token"])["id"]
+    progress = f"/auth/device-links/{link}"
+    status, said, took = timed("GET", f"{progress}?wait=2&status=waiting", token=giver["token"])
+    check("a wait nothing ends answers the code as it stands once its time is up",
+          status == 200 and said.get("status") == "waiting" and 1.5 <= took < 10, (status, said, took))
+    stranger = world.sign_in(world.owner["name"])
+    status, said, took = timed("GET", f"{progress}?wait=10&status=waiting", token=stranger["token"])
+    check("someone else's wait on the code is refused at once, as their read of it is",
+          status == 404 and said.get("code") == "deviceLinkExpired" and took < 3, (status, said, took))
+    status, said, took = meanwhile(
+        "GET", f"{progress}?wait=10&status=waiting", None, giver["token"],
+        lambda: stack.api("POST", f"{progress}/scan", {"deviceName": "Phone", "codeChallenge": challenge}))
+    check("the giver's wait answers as soon as the code is scanned",
+          status == 200 and said.get("status") == "scanned" and 0.9 <= took < 5, (status, said, took))
+    status, said, took = timed("GET", f"{progress}?wait=10&status=waiting", token=giver["token"])
+    check("and a wait from a status the code has left answers at once",
+          status == 200 and said.get("status") == "scanned" and took < 3, (status, said, took))
+    claim = f"{progress}/claim?wait=10&status=scanned"
+    status, said, took = timed("POST", claim, {"codeVerifier": "x" * 43})
+    check("a claim with the wrong verifier is refused at once, never waiting",
+          status == 403 and said.get("code") == "verificationFailed" and took < 3, (status, said, took))
+    status, said, took = meanwhile(
+        "POST", claim, {"codeVerifier": verifier}, None,
+        lambda: stack.api("PUT", f"{progress}/approval", token=giver["token"]))
+    check("the receiver's wait answers with its sign-in as soon as the code is approved",
+          status == 200 and said.get("status") == "signedIn" and said.get("userId") == world.member["id"]
+          and 0.9 <= took < 5, (status, said.get("status"), took))
+
+
 def typed_device_links(world: World, check: Checks) -> None:
     say("typed sign-in codes: the same stops as scanned ones, and the receiver confirming its giver")
     stack = world.stack
@@ -3511,7 +3564,14 @@ def profile_annotations(world: World, check: Checks) -> None:
     say("a plugin's annotation of a person is shown only where the plugin runs, to those who share it")
     stack, member = world.stack, world.member
     start_plugin(world, word_filter(), WORD_FILTER_ID)
-    # No example plugin annotates people, so the row is written as a plugin's would be.
+    listed = [p for p in stack.api("GET", "/plugins", token=member["token"])["data"] if p["id"] == WORD_FILTER_ID]
+    check("the catalogue says a plugin not granted users.annotate notes nobody",
+          len(listed) == 1 and listed[0].get("annotatesUsers") is False, listed)
+    # No example plugin annotates people, so the grant and the row are written as a plugin's would
+    # be.
+    grant = f"UPDATE plugin SET granted = array_append(granted, 'users.annotate') WHERE id = '{WORD_FILTER_ID}'"
+    ungrant = f"UPDATE plugin SET granted = array_remove(granted, 'users.annotate') WHERE id = '{WORD_FILTER_ID}'"
+    stack.sql(grant)
     stack.sql("INSERT INTO user_annotation (id, plugin, \"user\", kind, severity, label) "
               f"VALUES (gen_random_uuid(), '{WORD_FILTER_ID}', '{member['id']}', 'checked', 'info', "
               "'{\"key\": \"checked\"}')")
@@ -3531,11 +3591,18 @@ def profile_annotations(world: World, check: Checks) -> None:
           stack.api("GET", path, token=world.owner["token"])["data"] == []
           and stack.api("GET", path, token=member["token"])["data"] == [])
     world.as_owner("PUT", plugin_here, {"settings": {"watchWords": [], "words": []}, "grant": []})
+    check("turned on again, it is read again", len(stack.api("GET", path, token=member["token"])["data"]) == 1)
+    stack.sql(ungrant)
+    check("nor where it runs once the plugin is no longer granted to note people",
+          stack.api("GET", path, token=world.owner["token"])["data"] == []
+          and stack.api("GET", path, token=member["token"])["data"] == [])
+    stack.sql(grant)
     world.as_owner("DELETE", f"/communities/{world.community}/members/{member['id']}")
     check("nor to anyone they no longer share a community with",
           stack.api("GET", path, token=world.owner["token"])["data"] == [])
     world.as_owner("DELETE", plugin_here)
     stack.command("plugins", "disable", WORD_FILTER_ID)
+    stack.sql(ungrant)
     stack.sql(f"DELETE FROM user_annotation WHERE \"user\" = '{member['id']}'")
 
 
@@ -5381,7 +5448,7 @@ def widened_access(world: World, check: Checks) -> None:
 SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_and_categories, hidden_categories, hidden_managers,
              role_grants, view_all_channels, widened_access,
              poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, lost_voice_servers, attachments,
-             operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, lost_presence_hints, channel_online, plugin_catalogue, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
+             operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, lost_presence_hints, channel_online, plugin_catalogue, typing, channel_mana, name_colours, dual_invites, device_links, device_link_waits, typed_device_links,
              passkeys, security_changes, patches_that_change_nothing,
              nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, deployment_ban_sign_ins, bot_transfers, moderator_ranks, ban_deletions, standing_bans, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
              group_dm_moderators, plugins, profile_annotations, calendar_channels, blackjack_tables, plugin_removal, email, invite_previews,

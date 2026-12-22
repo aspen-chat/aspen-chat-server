@@ -8,6 +8,9 @@
 - its community settings fields;
 - the permissions its principal asks for;
 - whether it runs in DMs;
+- whether it may note things on people's profiles (`annotatesUsers`, granted `users.annotate`).
+  `GET /users/{user}/annotations` answers only those plugins' notes, so a client whose catalogue
+  lists none reads nothing there;
 - its messages in the reader's language (a pseudo-locale is made from its default language);
 - each kind of channel it declares (see
   [Channel types and views](channel-types-and-views.md#in-the-catalogue)).

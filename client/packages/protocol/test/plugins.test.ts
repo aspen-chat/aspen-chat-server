@@ -20,6 +20,7 @@ const plugin: PluginInfo = {
   description: "Filters",
   author: null,
   homepage: null,
+  annotatesUsers: false,
   mode: "optIn",
   dms: false,
   principal: null,
