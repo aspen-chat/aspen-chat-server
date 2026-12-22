@@ -197,6 +197,31 @@ pub fn open_app_link(cx: &mut HeadlessAppContext, window: AnyWindowHandle, url: 
     .unwrap();
 }
 
+/// The rail's entry for the DMs, named "Direct messages" and then what is unread in them.
+pub fn dms_entry(window: &Window) -> Option<ElementSnapshot> {
+    window
+        .find_all_by_role(Role::Link)
+        .into_iter()
+        .find(|link| {
+            link.label()
+                .is_some_and(|label| label.starts_with(&tr::dms::label()))
+        })
+}
+
+/// Opens the DMs from the rail, and waits for their list.
+pub fn open_dms(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    settle(cx, window, |window| dms_entry(window).is_some());
+    cx.update_window(window, |_, window, cx| {
+        let entry = dms_entry(window).expect("the rail's DMs entry");
+        click(window, &entry, cx);
+    })
+    .unwrap();
+    settle(cx, window, |window| {
+        dms_entry(window).is_some_and(|entry| entry.selected() == Some(true))
+            && window.try_find_by_label(&tr::dms::new_message()).is_some()
+    });
+}
+
 /// The page address of what `window` shows ([`Root::shown_path`]), as the web build's address
 /// bar would hold it.
 pub fn shown_path(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<String> {

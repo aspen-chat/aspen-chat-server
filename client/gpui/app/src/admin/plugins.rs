@@ -11,7 +11,7 @@ use super::held;
 use super::parts::{Read, note, read_failed, section};
 use crate::failure::failure_text;
 use crate::icons::Icon;
-use crate::layout::{IconButton as _, medium_window};
+use crate::layout::{IconButton as _, medium_window, touch_only};
 use crate::manage::{failed, hint, labelled};
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::plugins::settings_form::{OnSave, SettingsForm};
@@ -292,6 +292,8 @@ impl Plugins {
             let toggled = id.clone();
             h_flex()
                 .gap_1()
+                // Further apart under a finger, or one arrow's room is its neighbour's.
+                .when(touch_only(), |line| line.gap_3())
                 .when(at > 0, |line| line.child(arrow(true, cx)))
                 .when(at + 1 < count, |line| line.child(arrow(false, cx)))
                 .child(

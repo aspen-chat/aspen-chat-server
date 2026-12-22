@@ -261,7 +261,7 @@ impl Dialog {
             .pl(insets.left)
             .pr(insets.right)
             .pb(insets.bottom)
-            .bg(cx.theme().tokens.background)
+            .bg(cx.theme().tokens.popover)
             .border_t_1()
             .border_color(cx.theme().border)
             .rounded_t(px(12.))

@@ -147,7 +147,8 @@ impl Size {
     pub fn input_px(&self) -> Pixels {
         match self {
             Self::Large => px(12.),
-            Self::Medium => px(10.),
+            // Aspen fork: as wide as the TypeScript client's fields and selects have it.
+            Self::Medium => px(12.),
             Self::Small => px(8.),
             Self::XSmall => px(4.),
             _ => px(8.),

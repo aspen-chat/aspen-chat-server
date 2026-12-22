@@ -23,6 +23,7 @@ pub(crate) mod marks;
 mod members;
 mod pane;
 mod rail;
+mod room;
 pub(crate) mod rows;
 mod telling;
 mod user_bar;
@@ -218,7 +219,8 @@ pub struct Home {
     thread: Option<Entity<ThreadPanel>>,
     /// The thread panel's width.
     thread_pane: Pane,
-    /// The member list's pane, drawn on a large window while `members_open`, and its width.
+    /// The member list's pane, drawn while `members_open` where it stands beside the channel
+    /// ([`room`]), and its width.
     members: Option<Entity<crate::members::MemberList>>,
     members_open: bool,
     members_pane: Pane,
@@ -1070,9 +1072,18 @@ impl Home {
                 cx,
             )
         });
-        self._thread_events = Some(cx.subscribe(&thread, |home, _, _: &CloseThread, cx| {
-            home.close_thread(cx)
-        }));
+        self._thread_events = Some(cx.subscribe_in(
+            &thread,
+            window,
+            move |home, _, _: &CloseThread, window, cx| {
+                home.close_thread(cx);
+                if let Some(conversation) = home.conversation.clone() {
+                    conversation.update(cx, |conversation, cx| {
+                        conversation.come_back_to(starter, window, cx)
+                    });
+                }
+            },
+        ));
         self.thread = Some(thread);
         cx.notify();
     }
@@ -1548,6 +1559,7 @@ impl Render for Home {
         // On one pane an open thread's panel is the page in its channel's place, the whole width
         // with no edge to drag (`ThreadPanel`); beside its channel it is complementary.
         let thread_alone = one_pane && self.thread.is_some() && !screen_failed;
+        self.give_way(!one_pane && self.admin.is_none() && !screen_failed, window);
         let thread = self
             .thread
             .clone()
@@ -1571,7 +1583,7 @@ impl Render for Home {
                         cx,
                     );
                     pane.role(Role::Complementary)
-                        .w(px(self.thread_pane.width(&self.sync)))
+                        .w(px(self.thread_pane.drawn_width(&self.sync)))
                         .flex_none()
                         .child(edge)
                 };
@@ -1607,7 +1619,7 @@ impl Render for Home {
         }
         let width = match &self.admin {
             Some(_) => self.admin_pane.width(&self.home_sync),
-            None => self.pane.width(&self.sync),
+            None => self.pane.drawn_width(&self.sync),
         };
         let (call_bar, bar_beneath) = match above {
             true => (None, call_bar),

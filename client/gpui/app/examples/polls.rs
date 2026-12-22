@@ -302,6 +302,13 @@ fn create(
     });
     linger(cx, window, Duration::from_millis(200));
     save(cx, window, directory, "create-filled");
+    // The form runs past a short window, and its button with it.
+    support::drive::reveal_in(
+        cx,
+        window,
+        &tr::poll::create(),
+        support::drive::dialog_surface,
+    );
     click_label(cx, window, &tr::poll::create());
     let card = tr::poll::label(QUESTION);
     settle(cx, window, |window| {

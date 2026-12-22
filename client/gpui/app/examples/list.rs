@@ -407,6 +407,36 @@ fn main() {
         "the stop focused again",
         |window| focused_row_itself(window) == Some(stop),
     );
+    // Scrolled so far that the store's window lets the row go, focus comes back to a row in view.
+    let mut presses = 0;
+    while cx
+        .update_window(window, |_, window, _| focused_in_row(window))
+        .unwrap()
+        .is_some()
+    {
+        press(&mut cx, window, "tab");
+        settle(&mut cx, window, |_| true);
+        presses += 1;
+        assert!(presses < 20, "Tab never left the row");
+    }
+    let mut wheels = 0;
+    while cx
+        .update_window(window, |_, window, _| row_bounds(window, stop))
+        .unwrap()
+        .is_some()
+    {
+        wheel(&mut cx, window, 3000.);
+        linger(&mut cx, window, Duration::from_millis(500));
+        wheels += 1;
+        assert!(wheels < 40, "the store's window never let the row go");
+    }
+    let came_back = back(&mut cx);
+    assert_ne!(came_back, stop, "the row let go is no longer held");
+    assert!(
+        row_bounds_in_view(&mut cx, window, came_back).is_some(),
+        "focus came back to a row in view"
+    );
+    shot(&mut cx, window, &directory, "back-after-the-row-went");
     press(&mut cx, window, "home");
     awaited(
         &mut cx,

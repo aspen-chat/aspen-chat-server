@@ -170,6 +170,9 @@ pub fn field(input: &Entity<InputState>) -> impl IntoElement {
         .aria_label(tr::setting_search::label())
         .prefix(Icon::MagnifyingGlass.sized(16.))
         .cleanable(true)
+        .text_sm()
+        .h(rems(2.375))
+        .max_w(rems(24.))
 }
 
 /// What the search found, in place of the surface's content: each a button that `on_pick` takes

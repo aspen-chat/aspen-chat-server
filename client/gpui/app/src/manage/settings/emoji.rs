@@ -8,6 +8,7 @@
 //! since scaling it would lose its frames.
 
 use crate::custom_emoji::Glyph;
+use crate::dialogs::plane;
 use crate::edit_profile::{pick_named_picture, within};
 use crate::failure::failure_text;
 use crate::manage::{failed, hint, labelled};
@@ -454,15 +455,10 @@ impl Emoji {
             None => tr::emoji_panel::choose_picture(),
             Some(_) => tr::emoji_panel::change_picture(),
         };
-        let form = v_flex()
+        let form = plane(cx)
             .id("emoji-add")
             .role(Role::Group)
             .aria_label(tr::emoji_panel::add_heading())
-            .gap_2()
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(border)
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
@@ -645,7 +641,6 @@ impl Render for Emoji {
         // What a row held for an emoji since removed goes with it.
         self.rows
             .retain(|id, _| listed.iter().any(|emoji| emoji.id == *id));
-        let border = cx.theme().border;
         let heading = tr::emoji_panel::list_heading(listed.len());
         let list = if listed.is_empty() {
             hint(
@@ -673,12 +668,7 @@ impl Render for Emoji {
         };
         let add = manage.then(|| self.add_form(cx));
         v_flex().gap_3().children(add).child(
-            v_flex()
-                .gap_2()
-                .p_3()
-                .rounded_md()
-                .border_1()
-                .border_color(border)
+            plane(cx)
                 .child(div().font_weight(FontWeight::MEDIUM).child(heading))
                 .child(list),
         )

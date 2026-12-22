@@ -4,7 +4,7 @@
 //! arrangement at once. Holders of Manage channels move, rename, and delete channels; holders of
 //! Manage categories do the same to categories and make new ones.
 
-use crate::dialogs::Enter;
+use crate::dialogs::{Enter, plane};
 use crate::failure::failure_text;
 use crate::home::CarriedRow as _;
 use crate::home::rows::{RowKey, Rows, drag_handle, row_key};
@@ -498,7 +498,8 @@ impl Render for Layout {
             .child(hint(tr::channel_layout::hint(), cx))
             .children(failed("layout-failed", self.error.clone(), cx))
             .child(
-                v_flex()
+                plane(cx)
+                    .gap_0p5()
                     .id("layout-list")
                     .role(Role::List)
                     .aria_label(tr::channel_layout::list_label())
