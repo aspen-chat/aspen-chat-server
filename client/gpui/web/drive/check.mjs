@@ -64,6 +64,25 @@ const operator =
 
 const browser = await launch();
 let failed = 0;
+// A promise a scenario let go of that fails is a failure of the scenario running, or last run,
+// reported with it, rather than the end of every scenario after it, which Node's default is.
+let let_go = [];
+process.on("unhandledRejection", (error) => {
+  let_go.push(error);
+});
+/** Reports what `scenario` let go of that failed, the turn of the event loop that tells of a
+ *  rejection having come first, counting the scenario as failed once whatever else it failed by:
+ *  `before` is how many had failed before it. */
+const unhandled = async (scenario, before) => {
+  await new Promise((resolve) => setImmediate(resolve));
+  if (let_go.length > 0) {
+    failed = before + 1;
+    for (const error of let_go) {
+      console.log(`FAIL ${scenario}, a promise nothing waited for: ${error?.stack ?? error}`);
+    }
+  }
+  let_go = [];
+};
 // The deployment limits how often one address signs in, so the scenarios share an account, and
 // the sessions of `signed_in` a browser storage.
 const [name, other] = register();
@@ -104,6 +123,7 @@ for (const scenario of asked.length > 0 ? asked : known) {
     return app;
   };
   const start = Date.now();
+  const before = failed;
   try {
     await run({
       browser,
@@ -118,7 +138,7 @@ for (const scenario of asked.length > 0 ? asked : known) {
     });
     console.log(`PASS ${scenario} (${((Date.now() - start) / 1000).toFixed(1)} s)`);
   } catch (error) {
-    failed += 1;
+    failed = before + 1;
     console.log(`FAIL ${scenario}: ${error.stack}`);
     for (const app of opened) {
       await app.shot("failed").catch(() => undefined);
@@ -126,13 +146,17 @@ for (const scenario of asked.length > 0 ? asked : known) {
   }
   for (const app of opened) {
     await app.close().catch((error) => {
-      failed += 1;
+      failed = before + 1;
       console.log(`FAIL ${scenario}, closing: ${error.stack}`);
     });
   }
   for (const own of launched) {
-    await own.close();
+    await own.close().catch((error) => {
+      failed = before + 1;
+      console.log(`FAIL ${scenario}, closing its browser: ${error.stack}`);
+    });
   }
+  await unhandled(scenario, before);
 }
 await browser.close();
 console.log(failed === 0 ? "every scenario passed" : `${failed} failed`);
