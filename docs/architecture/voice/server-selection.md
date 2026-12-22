@@ -41,6 +41,10 @@ The client (`VoiceCall` in `client/packages/protocol/src/voice.ts`):
 2. tries them nearest first,
 3. reports a server that fails to start its session.
 
+The call engine of the GPUI and mobile apps (`voice_client::call`) does the same, and keeps each set
+of candidates' ranking for `RANKING_KEPT` (five minutes): a join offering the same servers within it
+tries them in that order with no pings. A ranking none of them answered is not kept.
+
 ## Failure reports
 
 `POST /voice-servers/{server}/failures` reports a server that failed to start the session.
