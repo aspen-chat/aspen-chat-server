@@ -379,7 +379,9 @@ impl InviteManager {
                 form.child(
                     labelled(
                         tr::custom_invite_code().into(),
-                        Input::new(&self.code).aria_label(tr::custom_invite_code()),
+                        Input::new(&self.code)
+                            .code_font(cx)
+                            .aria_label(tr::custom_invite_code()),
                     )
                     .children(max.map(|max| hint(tr::custom_invite_code_hint(max), cx))),
                 )

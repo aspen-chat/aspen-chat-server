@@ -899,7 +899,9 @@ impl SecurityPanel {
                     )
                     .child(labelled(
                         tr::security::confirm_code_label().into(),
-                        Input::new(&setup.code).aria_label(tr::security::confirm_code_label()),
+                        Input::new(&setup.code)
+                            .code_font(cx)
+                            .aria_label(tr::security::confirm_code_label()),
                     ))
                     .children(failed("security-totp-error", setup.error.clone(), cx))
                     .child(
@@ -1454,7 +1456,37 @@ pub(crate) fn field(
     error: Option<String>,
     cx: &App,
 ) -> Div {
-    labelled(label.clone().into(), Input::new(input).aria_label(label)).map(|this| match error {
+    hinted(id, label, Input::new(input), hint_text, error, cx)
+}
+
+/// A [`field`] a code is typed in, in the code font, as the TypeScript client's are (`font-mono`).
+pub(crate) fn code_field(
+    id: &'static str,
+    label: String,
+    input: &Entity<InputState>,
+    hint_text: Option<String>,
+    error: Option<String>,
+    cx: &App,
+) -> Div {
+    hinted(
+        id,
+        label,
+        Input::new(input).code_font(cx),
+        hint_text,
+        error,
+        cx,
+    )
+}
+
+fn hinted(
+    id: &'static str,
+    label: String,
+    input: Input,
+    hint_text: Option<String>,
+    error: Option<String>,
+    cx: &App,
+) -> Div {
+    labelled(label.clone().into(), input.aria_label(label)).map(|this| match error {
         Some(error) => this.children(failed(id, Some(error), cx)),
         None => this.children(hint_text.map(|text| hint(text, cx))),
     })

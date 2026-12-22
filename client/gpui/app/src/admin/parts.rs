@@ -3,6 +3,7 @@
 //! read again, a read the tab holds while it shows it, and tables.
 
 use crate::failure::failure_text;
+use crate::fonts::CodeFont as _;
 use crate::manage::field_label;
 use crate::sideways::Sideways;
 use crate::spoken;
@@ -644,14 +645,39 @@ pub fn field(
     input: &Entity<gpui_kit::component::input::InputState>,
     cx: &App,
 ) -> AnyElement {
+    helped(
+        id,
+        label,
+        hint,
+        gpui_kit::component::input::Input::new(input),
+        cx,
+    )
+}
+
+/// A [`field`] a code, key, or address is typed in, in the code font, as the TypeScript client's
+/// are (`font-mono`).
+pub fn code_field(
+    id: impl Into<ElementId>,
+    label: String,
+    hint: Option<String>,
+    input: &Entity<gpui_kit::component::input::InputState>,
+    cx: &App,
+) -> AnyElement {
+    let input = gpui_kit::component::input::Input::new(input).code_font(cx);
+    helped(id, label, hint, input, cx)
+}
+
+fn helped(
+    id: impl Into<ElementId>,
+    label: String,
+    hint: Option<String>,
+    input: gpui_kit::component::input::Input,
+    cx: &App,
+) -> AnyElement {
     v_flex()
         .gap_1()
         .child(field_label(label.clone()))
-        .child(
-            gpui_kit::component::input::Input::new(input)
-                .id(id)
-                .aria_label(label),
-        )
+        .child(input.id(id).aria_label(label))
         .children(hint.map(|hint| {
             div()
                 .text_xs()

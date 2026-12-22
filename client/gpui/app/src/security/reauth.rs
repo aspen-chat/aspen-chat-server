@@ -6,6 +6,7 @@
 
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
+use crate::fonts::CodeFont as _;
 use crate::handoff::{self, Passkeys, ProviderFlow};
 use crate::manage::{failed, hint, labelled};
 use aspen_client_api::{
@@ -308,7 +309,17 @@ impl Render for ReauthDialog {
             .map(|this| match &typed {
                 Some((prompt, label)) => this.child(hint(prompt.clone(), cx)).child(labelled(
                     label.clone().into(),
-                    Input::new(&self.input).aria_label(label.clone()),
+                    Input::new(&self.input)
+                        // A second factor's code, in the code font, as the TypeScript client's
+                        // is (`font-mono`).
+                        .when(
+                            match self.typed {
+                                Typed::Factor(_) => true,
+                                Typed::Password | Typed::Nothing => false,
+                            },
+                            |input| input.code_font(cx),
+                        )
+                        .aria_label(label.clone()),
                 )),
                 None if passwordless && !two_factor => {
                     this.child(hint(tr::security::reauth_no_password(), cx))

@@ -8,6 +8,7 @@
 use super::parts::{field, read_failed, section, subheading, typed, typed_count};
 use crate::edit_profile::{crop, pick_picture, within};
 use crate::failure::failure_text;
+use crate::fonts::CodeFont as _;
 use crate::manage::failed;
 use crate::manage::field_label;
 use crate::media::{Fit, Media, Seen};
@@ -625,7 +626,9 @@ impl Render for Documents {
                             .id(SharedString::from(format!("{id}-form")))
                             .gap_2()
                             .child(field_label(title.clone()))
-                            .child(Textarea::new(&editor.body).aria_label(title))
+                            // Markdown, in the code font, as the TypeScript client's is
+                            // (`font-mono`).
+                            .child(Textarea::new(&editor.body).code_font(cx).aria_label(title))
                             .child(div().text_xs().text_color(cx.tokens().ink_muted).child(
                                 if saved.is_none() {
                                     tr::admin::document_unpublished()

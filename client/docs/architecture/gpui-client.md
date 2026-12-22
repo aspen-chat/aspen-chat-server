@@ -172,7 +172,11 @@ the other's files or both run the same vectors.
   before Noto Sans, none of which a Linux browser has, so there it draws what Intel One Mono lacks
   in Noto Sans. A family the app adds hides the system's faces of the same name, as an `@font-face`
   rule hides a browser's, so an Intel One Mono the system has installed, of another release, never
-  draws in place of the bundled one (see `gpui_renderer_wgpu` in `client/gpui/forks/README.md`).
+  draws in place of the bundled one (see `gpui_renderer_wgpu` in `client/gpui/forks/README.md`). The
+  fields the TypeScript client sets in `font-mono` are in the code font too: a second factor's code,
+  invite codes, the codes mailed to verify an address or reset a password, a device link's typed
+  code, an identity provider's issuer, client id, and secret, and the Markdown of the deployment's
+  documents and newsletter.
 
 - **The reader's fonts** ([fonts.md](fonts.md), The user's own fonts), on Linux, FreeBSD, and macOS,
   and in a browser, where GPUI's text system reads faces from memory. Settings' Fonts

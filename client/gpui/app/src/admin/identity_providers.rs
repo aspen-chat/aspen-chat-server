@@ -6,7 +6,7 @@
 //! without letting them change. The client secret is write-only: an edit may replace it, never
 //! show it.
 
-use super::parts::{choice_checkbox, field, read_failed, section, subheading};
+use super::parts::{choice_checkbox, code_field, field, read_failed, section, subheading};
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
 use crate::layout::BesideLarge as _;
@@ -340,7 +340,7 @@ impl IdentityProviders {
             div()
                 .flex_1()
                 .min_w(px(240.))
-                .child(field(
+                .child(code_field(
                     SharedString::from(format!("{id}-secret")),
                     if editing {
                         a::new_secret()
@@ -378,8 +378,14 @@ impl IdentityProviders {
                 )
                 .into_any_element()
         };
-        let text_field = |key: &str, label: String, hint: Option<String>, input| {
-            div().flex_1().min_w(px(240.)).child(field(
+        // `make` is `field`, or `code_field` for what is copied from the provider's own settings,
+        // in the code font, as the TypeScript client's fields are (`font-mono`).
+        let text_field = |make: fn(_, _, _, _, &App) -> AnyElement,
+                          key: &str,
+                          label: String,
+                          hint: Option<String>,
+                          input| {
+            div().flex_1().min_w(px(240.)).child(make(
                 SharedString::from(format!("{id}-{key}")),
                 label,
                 hint,
@@ -432,18 +438,21 @@ impl IdentityProviders {
                     .items_start()
                     .gap_3()
                     .child(text_field(
+                        field,
                         "name",
                         a::name(),
                         Some(a::name_hint()),
                         &form.name,
                     ))
                     .child(text_field(
+                        code_field,
                         "issuer",
                         a::issuer(),
                         fixed_hint(Some(a::issuer_hint())),
                         &form.issuer,
                     ))
                     .child(text_field(
+                        code_field,
                         "client-id",
                         a::client_id(),
                         fixed_hint(None),

@@ -951,7 +951,9 @@ impl Render for Typing {
             ))
             .child(labelled(
                 tr::device_link::type_field().into(),
-                Input::new(&self.input).aria_label(tr::device_link::type_field()),
+                Input::new(&self.input)
+                    .code_font(cx)
+                    .aria_label(tr::device_link::type_field()),
             ))
             .children(failed("device-link-type-error", self.error.clone(), cx))
             .child(

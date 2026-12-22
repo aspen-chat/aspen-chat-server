@@ -7,7 +7,7 @@
 
 use crate::failure::failure_text;
 use crate::manage::{failed, hint};
-use crate::security::{field, short_password};
+use crate::security::{code_field, field, short_password};
 use crate::sign_in::title;
 use crate::signed_out::Go;
 use crate::waiting;
@@ -373,7 +373,7 @@ impl Render for Register {
                 }
             })
             .when(self.asks_invite(), |form| {
-                form.child(field(
+                form.child(code_field(
                     "register-invite-error",
                     tr::invite_code_label(),
                     &self.invite,
@@ -598,7 +598,7 @@ impl Render for ProviderAccount {
                     .child(tr::identity_providers::display_name_note(name))
             }))
             .when(offer.invite_required, |form| {
-                form.child(field(
+                form.child(code_field(
                     "provider-account-invite-error",
                     tr::invite_code_label(),
                     &self.invite,

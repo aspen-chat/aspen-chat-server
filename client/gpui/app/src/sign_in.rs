@@ -1,4 +1,5 @@
 use crate::failure::failure_text;
+use crate::fonts::CodeFont as _;
 use crate::handoff::{self, Passkeys};
 use crate::icons::Icon;
 use crate::manage::field_label;
@@ -336,8 +337,8 @@ impl SignIn {
         v_flex()
             .gap_4()
             .child(title("login-heading", tr::login_heading()))
-            .child(field(tr::username_label(), &self.username))
-            .child(field(tr::password_label(), &self.password))
+            .child(field(tr::username_label(), Input::new(&self.username)))
+            .child(field(tr::password_label(), Input::new(&self.password)))
             .children(
                 self.notice
                     .clone()
@@ -470,7 +471,8 @@ impl SignIn {
             .child(title("two-factor-heading", tr::two_factor::heading()))
             .when(typed, |step| {
                 step.child(div().child(prompt))
-                    .child(field(label, &self.code))
+                    // A code, in the code font, as the TypeScript client's is (`font-mono`).
+                    .child(field(label, Input::new(&self.code).code_font(cx)))
             })
             .children(self.error_line(cx))
             .when(typed, |step| {
@@ -542,11 +544,11 @@ pub(crate) fn title(id: &'static str, text: String) -> impl IntoElement {
         .test_support()
 }
 
-fn field(label: String, input: &Entity<InputState>) -> impl IntoElement {
+fn field(label: String, input: Input) -> impl IntoElement {
     v_flex()
         .gap_1()
         .child(field_label(label.clone()))
-        .child(Input::new(input).aria_label(label))
+        .child(input.aria_label(label))
 }
 
 /// The rule between the password and the other ways in, which says "or" to the eye alone.
