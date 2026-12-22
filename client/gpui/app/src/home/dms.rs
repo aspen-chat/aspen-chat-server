@@ -387,7 +387,7 @@ impl Home {
                     "dms-loading",
                     tr::loading(),
                     6,
-                    waiting::SMALL_PICTURE,
+                    waiting::LARGE_PICTURE,
                 ))
             })
             .child(
@@ -933,8 +933,8 @@ pub(super) fn round_entry(
         .relative()
         .flex()
         .justify_center()
+        .flex_none()
         .w(px(56.))
-        .py_1()
         .cursor_pointer()
         .track_focus(&focus.tab_stop(true))
         .test_support()

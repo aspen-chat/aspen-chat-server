@@ -179,7 +179,7 @@ pub(crate) fn snapshot(
     cx: &App,
 ) -> AnyElement {
     let shown = name_shown(profile.display_name.as_deref(), &profile.name).to_owned();
-    let picture = avatar(&shown, profile.icon, AvatarSize::Lg, sync, cx);
+    let picture = avatar(&shown, profile.icon, AvatarSize::Md, sync, cx);
     let tokens = cx.tokens();
     let marked = |aspect: ProfileAspect, part: Div| {
         if aspects.contains(&aspect) {

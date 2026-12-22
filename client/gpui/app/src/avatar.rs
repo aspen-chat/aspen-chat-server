@@ -23,12 +23,10 @@ pub enum AvatarSize {
     /// The author of a message shown inside another, and someone in a call under its voice
     /// channel.
     Sm,
-    /// A person beside their DM in the list.
+    /// The author of a message, a person in the member list, and one beside their DM.
     Md,
-    /// A community on the rail, and the caller in the user bar.
+    /// A community on the rail, the caller in the user bar, and a person in the profile editor.
     Lg,
-    /// A person in the profile editor.
-    Xl,
     /// A person on their profile card: a square as wide as what holds it, its picture read at
     /// the across [`AvatarSize::measures`] gives.
     Fill,
@@ -41,9 +39,8 @@ impl AvatarSize {
         match self {
             AvatarSize::Xs => (px(20.), px(8.)),
             AvatarSize::Sm => (px(28.), px(12.)),
-            AvatarSize::Md => (px(32.), px(12.)),
+            AvatarSize::Md => (px(44.), px(15.)),
             AvatarSize::Lg => (px(48.), px(16.)),
-            AvatarSize::Xl => (px(80.), px(28.)),
             AvatarSize::Fill => (px(320.), px(72.)),
         }
     }

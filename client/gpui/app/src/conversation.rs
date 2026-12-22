@@ -85,12 +85,27 @@ use web_time::Instant;
 
 /// How far past the visible rows the list lays messages out, so a scroll shows them at once.
 const OVERDRAW: Pixels = px(800.);
-/// What a message's picture, and the gaps beside it, take of a row's width: the column its
-/// text sets in begins after them.
-const BESIDE_COLUMN: Rems = rems(4.);
-const AVATAR: Rems = rems(2.25);
-/// What a row keeps clear at its end, after the column its body is drawn in.
-const ROW_END: Rems = rems(1.);
+/// What the list keeps clear on either side of its rows (`MessageList`'s `px-4`).
+const LIST_SIDES: Rems = rems(1.);
+/// What stands between one row and the next, above each row (`in_the_list`), which centring a
+/// row leaves out.
+const ROW_GAP: Rems = rems(0.25);
+/// What a row's ground reaches past what it holds, at its sides, above and below a group of an
+/// author's messages, and above and below each message within one (`MessageItem`).
+const ROW_SIDES: Rems = rems(0.5);
+const GROUP_ENDS: Rems = rems(0.375);
+const WITHIN_GROUP: Rems = rems(0.125);
+/// The picture of a message's author, and the gap between it and what they wrote.
+const AVATAR: Rems = rems(2.75);
+const BESIDE_AVATAR: Rems = rems(0.75);
+/// What a notice, which has no author, leaves empty where a picture would be (`NoticeRow`).
+const NOTICE_COLUMN: Rems = rems(2.5);
+/// From the list's edge to the column a message's text sets in.
+const BESIDE_COLUMN: Rems = rems(LIST_SIDES.0 + ROW_SIDES.0 + AVATAR.0 + BESIDE_AVATAR.0);
+/// From the end of the column a message's body is drawn in to the list's edge.
+const ROW_END: Rems = rems(LIST_SIDES.0 + ROW_SIDES.0);
+/// What the list keeps clear above its first row and below its last.
+const LIST_ENDS: Rems = rems(0.75);
 
 /// What a message's row is called where it fails to draw.
 const A_MESSAGE: &str = "a message";
@@ -197,6 +212,9 @@ pub struct Conversation {
     /// or not, kept while it stays in the window (`groups::continuations`).
     decided: HashMap<MessageId, bool>,
     continuing: HashSet<MessageId>,
+    /// The oldest and the newest messages of the window where nothing lies beyond them: the row of
+    /// each keeps the list's end clear, and the oldest's says that the channel begins there.
+    ends: (Option<MessageId>, Option<MessageId>),
     line: NewMessagesLine,
     /// The message the "New Messages" line goes under, as `line` last placed it.
     line_after: Option<MessageId>,
@@ -526,6 +544,7 @@ impl Conversation {
             text,
             decided: HashMap::new(),
             continuing: HashSet::new(),
+            ends: (None, None),
             line: NewMessagesLine::default(),
             line_after: None,
             seen_soon: false,
@@ -812,6 +831,7 @@ impl Conversation {
         let (ids, at_latest) = window.unwrap_or((Vec::new(), true));
         if ids == self.ids {
             self.held_at_latest = at_latest;
+            self.settle_ends();
             // Read again and found empty: what was kept for it is of messages since deleted.
             if read && ids.is_empty() {
                 self.forget_gone();
@@ -868,6 +888,7 @@ impl Conversation {
         }
         self.reshape();
         self.regroup();
+        self.settle_ends();
         cx.notify();
     }
 
@@ -895,6 +916,31 @@ impl Conversation {
             actions: self.actions_focus_of(id, false),
             next,
         });
+    }
+
+    /// Finds afresh which rows stand at the ends of the conversation, and lays out again those
+    /// that came to or went from one.
+    fn settle_ends(&mut self) {
+        let ends = {
+            let store = self.sync.store();
+            let window = store.messages(self.channel);
+            (
+                window
+                    .filter(|window| !window.has_older)
+                    .and_then(|_| self.ids.first().copied()),
+                window
+                    .filter(|window| window.at_latest)
+                    .and_then(|_| self.ids.last().copied()),
+            )
+        };
+        let before = std::mem::replace(&mut self.ends, ends);
+        for (was, is) in [(before.0, ends.0), (before.1, ends.1)] {
+            if was != is {
+                for id in was.into_iter().chain(is) {
+                    self.remeasure(id);
+                }
+            }
+        }
     }
 
     /// Drops what is kept of each message that is no longer in the window, nor linked to from it.
@@ -1158,7 +1204,7 @@ impl Conversation {
             // A message in a run of blocked ones opens the run to be shown.
             self.reshape();
             self.regroup();
-            self.list.scroll_to_center_item(at);
+            self.list.scroll_to_center_item_below(at, ROW_GAP);
             cx.notify();
             return;
         }
@@ -2030,10 +2076,11 @@ impl Conversation {
             &mut self.decided,
             &day,
         );
-        // A row that gained or lost its head changed height.
+        // A row that gained or lost its head changed height, as did the one before it, which ends
+        // its group or not.
         for (at, id) in self.ids.iter().enumerate() {
             if continuing.contains(id) != self.continuing.contains(id) {
-                self.list.remeasure_items(at..at + 1);
+                self.list.remeasure_items(at.saturating_sub(1)..at + 1);
             }
         }
         self.continuing = continuing;
@@ -2387,7 +2434,7 @@ impl Conversation {
                     // which way they are going.
                     conversation.heading = None;
                     if let Some(at) = conversation.ids.iter().position(|id| *id == message) {
-                        conversation.list.scroll_to_center_item(at);
+                        conversation.list.scroll_to_center_item_below(at, ROW_GAP);
                     }
                 }
                 conversation.failure = result
@@ -2484,10 +2531,28 @@ impl Conversation {
                 .children(below)
                 .into_any_element()
         };
-        match (at == 0).then(|| self.head_row(cx)).flatten() {
-            Some(head) => v_flex().w_full().child(head).child(row).into_any_element(),
-            None => row,
-        }
+        let head = (at == 0).then(|| self.head_row(cx)).flatten();
+        let begins = id.is_some() && self.ends.0 == id;
+        let latest = id.is_some() && self.ends.1 == id;
+        v_flex()
+            .w_full()
+            .when(begins, |rows| rows.pt(LIST_ENDS))
+            .when(latest, |rows| rows.pb(LIST_ENDS))
+            .map(|rows| match head {
+                Some(head) => rows.child(head),
+                None => rows.when(begins, |rows| rows.child(channel_start(cx))),
+            })
+            .child(row)
+            .into_any_element()
+    }
+
+    /// Whether the message after `id` runs on from it, in its author's group.
+    fn continued(&self, id: MessageId) -> bool {
+        self.ids
+            .iter()
+            .position(|held| *held == id)
+            .and_then(|at| self.ids.get(at + 1))
+            .is_some_and(|next| self.continuing.contains(next))
     }
 
     /// The message at `at` drawn as `message`, its height noted as it is laid out, for the space
@@ -2516,12 +2581,11 @@ impl Conversation {
         match self.shape_at(at) {
             Shape::Plain => self.message_row_of(id, false, cx),
             Shape::Folded => div().into_any_element(),
-            Shape::Closed { count } => self
-                .row_frame(id, false, cx)
-                .aria_label(tr::blocking::blocked_messages(count))
-                .w_full()
-                .child(self.run_line(RunOf::Window(start), count, false, cx))
-                .into_any_element(),
+            Shape::Closed { count } => in_the_list(
+                self.row_frame(id, false, cx)
+                    .aria_label(tr::blocking::blocked_messages(count))
+                    .child(self.run_line(RunOf::Window(start), count, false, cx)),
+            ),
             Shape::OpenFirst { count } => v_flex()
                 .w_full()
                 .child(
@@ -2529,7 +2593,7 @@ impl Conversation {
                         .w_full()
                         .tab_stops_while_focused(&self.row_focus[&id])
                         .child(in_open_run(
-                            self.run_line(RunOf::Window(start), count, true, cx),
+                            in_the_list(self.run_line(RunOf::Window(start), count, true, cx)),
                             cx,
                         )),
                 )
@@ -2556,11 +2620,11 @@ impl Conversation {
         Some(if open {
             v_flex()
                 .w_full()
-                .child(in_open_run(line, cx))
+                .child(in_open_run(in_the_list(line), cx))
                 .child(in_open_run(self.message_row_of(message, true, cx), cx))
                 .into_any_element()
         } else {
-            div().w_full().child(line).into_any_element()
+            in_the_list(line)
         })
     }
 
@@ -2597,7 +2661,7 @@ impl Conversation {
             .w_full()
             .items_center()
             .gap_2()
-            .px_4()
+            .px(ROW_SIDES)
             .when(open, |line| line.py_1())
             .when(!open, |line| line.py_1p5())
             .text_sm()
@@ -2653,15 +2717,15 @@ impl Conversation {
                 (message.content.clone(), name)
             })
             .unwrap_or_default();
-        self.row_frame(id, starter, cx)
-            .aria_label(name)
-            .w_full()
-            .ps(BESIDE_COLUMN, cx)
-            .pe(ROW_END, cx)
-            .py_1p5()
-            .text_size(message_text::BODY)
-            .child(content)
-            .into_any_element()
+        in_the_list(
+            self.row_frame(id, starter, cx)
+                .aria_label(name)
+                .px(ROW_SIDES)
+                .ps(ROW_SIDES + AVATAR + BESIDE_AVATAR, cx)
+                .py(GROUP_ENDS)
+                .text_size(message_text::BODY)
+                .child(content),
+        )
     }
 
     fn drawn_message_row(&self, id: MessageId, starter: bool, cx: &App) -> AnyElement {
@@ -2676,15 +2740,15 @@ impl Conversation {
         if let Some(notice) =
             crate::notices::notice(message, community, &self.sync, &self.on_jump, cx)
         {
-            return self
-                .row_frame(id, starter, cx)
-                .aria_label(self.row_name(message, community, starter, &store))
-                .w_full()
-                .ps(BESIDE_COLUMN, cx)
-                .pe(ROW_END, cx)
-                .py_1p5()
-                .child(notice)
-                .into_any_element();
+            return in_the_list(
+                self.row_frame(id, starter, cx)
+                    .aria_label(self.row_name(message, community, starter, &store))
+                    .px(ROW_SIDES)
+                    .ps(ROW_SIDES + NOTICE_COLUMN + BESIDE_AVATAR, cx)
+                    .py(GROUP_ENDS)
+                    .on_hover(self.on_pointer(Under::Row, id))
+                    .child(notice),
+            );
         }
         let permissions = store.channel_access(self.channel);
         let editing = self
@@ -2914,9 +2978,7 @@ impl Conversation {
         let contents = if grouped {
             div()
                 .relative()
-                .ps(BESIDE_COLUMN, cx)
-                .pe(ROW_END, cx)
-                .py_0p5()
+                .ps(AVATAR + BESIDE_AVATAR, cx)
                 .child(body)
                 .into_any_element()
         } else {
@@ -2966,8 +3028,13 @@ impl Conversation {
         let row = self
             .row_frame(id, starter, cx)
             .aria_label(row_name)
-            .relative()
-            .w_full()
+            .px(ROW_SIDES)
+            .pt(if grouped { WITHIN_GROUP } else { GROUP_ENDS })
+            .pb(if !starter && self.continued(id) {
+                WITHIN_GROUP
+            } else {
+                GROUP_ENDS
+            })
             .when(!touch, |row| row.on_hover(self.on_pointer(Under::Row, id)))
             .when(touch && editing.is_none(), |row| {
                 row.aria_description(tr::long_press_for_actions())
@@ -3015,12 +3082,12 @@ impl Conversation {
             })
             .into_any_element()
         };
-        match arriving.filter(|_| !starter) {
+        in_the_list(match arriving.filter(|_| !starter) {
             Some(started) => {
                 motion::appearing_since(started, motion::Appear::Rise, row, cx).into_any_element()
             }
             None => row,
-        }
+        })
     }
 
     /// What has a finger held on message `id`'s row, and on nothing in it that a press opens
@@ -3180,14 +3247,25 @@ impl Conversation {
     }
 
     /// A row of the list as the keyboard and assistive technology reach it: an article, one of
-    /// the rows the keyboard moves through, shaded while focus is in it, whose controls are stops of
-    /// the Tab key only while it is.
+    /// the rows the keyboard moves through, on a ground of its own while the pointer is over it or
+    /// focus is in it, whose controls are stops of the Tab key only while it is. A message that tags
+    /// the reader keeps the ground it has (`tagged_mark`).
     fn row_frame(&self, id: MessageId, starter: bool, cx: &App) -> ObservedElement<Stateful<Div>> {
-        let tokens = cx.tokens();
+        let ground = Hsla::from(cx.tokens().surface_hover).opacity(0.6);
+        let tags_me = {
+            let store = self.sync.store();
+            store
+                .message(id)
+                .is_some_and(|message| store.mentions_me(message))
+        };
+        let pointed = self.pointer.over() == Some(id) && !crate::layout::touch_only();
         div()
             .id(row_id(id))
             .test_support()
             .role(Role::Article)
+            .relative()
+            .w_full()
+            .rounded_md()
             .when(!starter, |row| {
                 let this = self.this.clone();
                 row.on_a11y_action(AccessibleAction::ScrollIntoView, move |_, window, cx| {
@@ -3202,11 +3280,12 @@ impl Conversation {
                 let stop = starter || self.stop == Some(id);
                 row.track_focus(&focus.clone().tab_stop(stop))
                     .tab_stops_while_focused(focus)
-                    .focus_visible(|row| row.bg(tokens.surface_hover))
+                    .when(!tags_me, |row| row.focus_visible(|row| row.bg(ground)))
             })
-            .when(self.focused_in(id, starter), |row| {
-                row.bg(tokens.surface_hover)
-            })
+            .when(
+                !tags_me && (pointed || self.focused_in(id, starter)),
+                |row| row.bg(ground),
+            )
     }
 
     /// The focus of `id`'s row, in the list or, for a `starter`, at the head of its thread's
@@ -3297,13 +3376,12 @@ impl Conversation {
         store: &RecordStore,
         cx: &App,
     ) -> AnyElement {
-        let theme = cx.theme();
         let Some(held) = store.message(reply) else {
             if store.missing(Missing::Message(reply)) {
                 return div()
                     .text_sm()
                     .italic()
-                    .text_color(theme.muted_foreground)
+                    .text_color(cx.tokens().ink_faint)
                     .child(tr::threads::reply_deleted())
                     .into_any_element();
             }
@@ -3453,9 +3531,6 @@ impl Conversation {
         let theme = cx.theme();
         v_flex()
             .w_full()
-            .px_4()
-            .pt_3()
-            .pb_0p5()
             .gap_0p5()
             .children(reply_line)
             .child(
@@ -3467,7 +3542,6 @@ impl Conversation {
                     .child(if coming {
                         waiting::skeleton()
                             .size(AVATAR)
-                            .mt_0p5()
                             .flex_none()
                             .rounded_full()
                             .into_any_element()
@@ -3483,7 +3557,6 @@ impl Conversation {
                         )
                         .flex_none()
                         .size(AVATAR)
-                        .mt_0p5()
                         .into_any_element()
                     })
                     .child(
@@ -3563,7 +3636,7 @@ impl Conversation {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(theme.muted_foreground)
+                                            .text_color(cx.tokens().ink_faint)
                                             .child(sent.to_owned()),
                                     )
                                     // On a touch screen alone; elsewhere the mark
@@ -3726,18 +3799,45 @@ enum RunOf {
 /// Part of an open run of blocked messages, which a rule along its start edge holds together
 /// (`BlockedRun`'s open frame).
 fn in_open_run(row: AnyElement, cx: &App) -> AnyElement {
-    let line = cx.tokens().line;
+    const RULE: Pixels = px(2.);
     div()
+        .relative()
         .w_full()
-        .ps(rems(1.), cx)
+        // The row keeps the list's sides clear itself (`in_the_list`).
+        .ps(RULE, cx)
+        .child(div().w_full().ps(rems(0.5), cx).child(row))
         .child(
             div()
-                .w_full()
-                .border_s(px(2.), cx)
-                .border_color(line)
-                .ps(rems(0.5), cx)
-                .child(row),
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .inset_s(LIST_SIDES, cx)
+                .w(RULE)
+                .bg(cx.tokens().line),
         )
+        .into_any_element()
+}
+
+/// `row` where the list draws it: clear of the list's sides, and of the row above it.
+fn in_the_list(row: impl IntoElement) -> AnyElement {
+    div()
+        .w_full()
+        .px(LIST_SIDES)
+        .pt(ROW_GAP)
+        .child(row)
+        .into_any_element()
+}
+
+/// Above a channel's first message, that there is nothing older (`MessageList`'s `channelStart`).
+fn channel_start(cx: &App) -> AnyElement {
+    div()
+        .w_full()
+        .px(LIST_SIDES)
+        .py_2()
+        .text_sm()
+        .text_center()
+        .text_color(cx.tokens().ink_faint)
+        .child(tr::channel_start())
         .into_any_element()
 }
 
@@ -3761,16 +3861,10 @@ fn tagged_mark(cx: &App) -> AnyElement {
         .test_support()
         .absolute()
         .inset_0()
+        .rounded_md()
         .bg(Hsla::from(tokens.accent_soft).opacity(0.5))
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .inset_s(px(0.), cx)
-                .w(px(2.))
-                .bg(tokens.accent),
-        )
+        .border_s(px(2.), cx)
+        .border_color(tokens.accent)
         .into_any_element()
 }
 
@@ -3779,7 +3873,7 @@ fn tagged_mark(cx: &App) -> AnyElement {
 /// client holds it.
 fn flash(message: MessageId, cx: &App) -> AnyElement {
     let tint = cx.tokens().accent_soft;
-    let ground = div().absolute().inset_0().bg(tint);
+    let ground = div().absolute().inset_0().rounded_md().bg(tint);
     if cx.reduce_motion() {
         return ground.into_any_element();
     }
@@ -3803,8 +3897,9 @@ fn new_messages_line(cx: &App) -> impl IntoElement {
         .aria_label(tr::new_messages())
         .items_center()
         .gap_2()
-        .px_4()
-        .py_1()
+        .px(LIST_SIDES)
+        .pt(ROW_GAP + rems(0.25))
+        .pb_1()
         .text_xs()
         .font_semibold()
         .text_color(accent)
@@ -3914,22 +4009,30 @@ pub(crate) fn channel_skeleton(window: &Window, cx: &App) -> AnyElement {
 }
 
 impl Conversation {
-    /// The note a thread with no replies shows where they would be.
-    fn no_replies(&self, cx: &App) -> Option<AnyElement> {
+    /// What stands where a conversation's messages would be while it has none: that a thread has
+    /// no replies, or that the channel begins here.
+    fn nothing_said(&self, cx: &App) -> Option<AnyElement> {
         let store = self.sync.store();
-        let thread = store.channel(self.channel)?;
-        let empty = thread.parent_channel.is_some()
-            && store
-                .messages(self.channel)
-                .is_some_and(|window| window.ids.is_empty() && !window.has_older);
-        empty.then(|| {
-            div()
+        let channel = store.channel(self.channel)?;
+        let empty = store
+            .messages(self.channel)
+            .is_some_and(|window| window.ids.is_empty() && !window.has_older);
+        empty.then(|| match channel.parent_channel {
+            Some(_) => div()
                 .px_4()
                 .py_3()
                 .text_sm()
-                .text_color(cx.theme().muted_foreground)
+                .text_color(cx.tokens().ink_faint)
                 .child(tr::threads::no_replies())
-                .into_any_element()
+                .into_any_element(),
+            None => div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .pb(LIST_ENDS)
+                .child(channel_start(cx))
+                .into_any_element(),
         })
     }
 }
@@ -4073,7 +4176,7 @@ impl Render for Conversation {
                             v_flex()
                                 .w_full()
                                 .children(self.head_row(cx))
-                                .children(self.no_replies(cx)),
+                                .children(self.nothing_said(cx)),
                         )
                     })
                     .children(self.scroll_watch.before_list(&self.list))

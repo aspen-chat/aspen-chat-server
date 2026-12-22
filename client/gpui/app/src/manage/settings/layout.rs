@@ -438,6 +438,7 @@ impl Render for Layout {
                                 14.,
                                 None,
                                 true,
+                                cx,
                                 move |window, cx| {
                                     let _ = layout.update(cx, |layout, cx| {
                                         layout.rows.pick_up(&carried, name.clone(), window, cx);

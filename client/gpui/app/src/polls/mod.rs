@@ -809,7 +809,7 @@ impl Render for VotersDialog {
                     .px_1()
                     .py_1()
                     .text_sm()
-                    .child(avatar(&name, icon, AvatarSize::Xs, &self.sync, cx))
+                    .child(avatar(&name, icon, AvatarSize::Sm, &self.sync, cx))
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .into_any_element()
             })

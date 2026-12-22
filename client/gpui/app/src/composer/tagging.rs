@@ -9,8 +9,9 @@
 //! The list is the box's one suggestion list (`completions`), which emoji completion shares. The
 //! same search finds the people a command's argument may name (`commands`).
 
-use super::completions::{Chosen, Row, initial};
+use super::completions::{Chosen, Row};
 use super::field::{Field, Writes};
+use crate::avatar::{AvatarSize, avatar};
 use crate::icons::Icon;
 use aspen_client_core::composer::picks::{PickKind, PickTarget, splice};
 use aspen_client_core::composer::tags::{
@@ -22,7 +23,7 @@ use aspen_client_markup::mentions::{Query, query_at};
 use aspen_wire::message_enum::User;
 use aspen_wire::permissions::Permissions;
 use aspen_wire::{CommunityId, UserId};
-use gpui_kit::component::{ActiveTheme, Icon as Glyph, Sizable as _};
+use gpui_kit::component::ActiveTheme;
 use gpui_kit::*;
 use std::time::Duration;
 
@@ -278,25 +279,32 @@ impl Field {
             .iter()
             .take(MAX_SUGGESTIONS)
             .map(|suggestion| {
-                let (label, detail, icon): (String, String, Option<Icon>) = match &suggestion.kind {
-                    SuggestionKind::Person { called, handle, .. } => {
-                        (called.clone(), handle.clone(), None)
+                let role = |icon: Icon| {
+                    icon.sized(18.)
+                        .text_color(theme.muted_foreground)
+                        .into_any_element()
+                };
+                let (label, detail, leading) = match &suggestion.kind {
+                    SuggestionKind::Person {
+                        user,
+                        called,
+                        handle,
+                    } => {
+                        let icon = self.sync.store().user(*user).and_then(|user| user.icon);
+                        (
+                            called.clone(),
+                            handle.clone(),
+                            avatar(called, icon, AvatarSize::Sm, &self.sync, cx),
+                        )
                     }
                     SuggestionKind::Role { name } => {
-                        (format!("@{name}"), tr::tagging::role(), Some(Icon::Users))
+                        (format!("@{name}"), tr::tagging::role(), role(Icon::Users))
                     }
                     SuggestionKind::Everyone => (
                         "@everyone".to_owned(),
                         tr::tagging::everyone(),
-                        Some(Icon::UsersThree),
+                        role(Icon::UsersThree),
                     ),
-                };
-                let leading = match icon {
-                    Some(icon) => Glyph::new(icon)
-                        .small()
-                        .text_color(theme.muted_foreground)
-                        .into_any_element(),
-                    None => initial(&label, cx),
                 };
                 Row {
                     label,

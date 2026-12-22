@@ -89,7 +89,7 @@ pub fn line(
     let rtl = LayoutDirection::global(cx).is_rtl();
     let spine = div()
         .flex_none()
-        .ms(rems(1.0625), cx)
+        .ms(rems(1.3125), cx)
         .mt_2()
         .h_2()
         .w(rems(1.6875))

@@ -51,8 +51,9 @@ use std::rc::Rc;
 const CHIP_TEXT: f32 = 0.875;
 /// How much larger than its count a chip's emoji is drawn (`EmojiKey`'s `1.5em`).
 const CHIP_EMOJI: f32 = 1.5;
-/// How tall a chip is in rems, until the message's size draws an emoji with no room left around it.
-const CHIP_HEIGHT: f32 = 2.;
+/// How tall a chip is in rems, until the message's size draws an emoji with no room left around it:
+/// the emoji, 4 px above and below it, and the chip's border.
+const CHIP_HEIGHT: f32 = 1.9375;
 /// How tall the emoji face's pictures are, of the size they are set at, at most.
 const EMOJI_EXTENT: f32 = 1.2;
 /// The least room above and below a chip's emoji together, in rems: a chip cuts off what reaches
@@ -103,6 +104,7 @@ impl Chips<'_> {
             .enumerate()
             .map(|(at, (emoji, reactions))| self.chip(at, emoji, reactions, pops, cx));
         let mut items: Vec<AnyElement> = chips.collect();
+        let (raised, muted) = (cx.tokens().surface_raised, cx.tokens().ink_muted);
         if hidden > 0 {
             let more = tr::more_reactions(hidden as u64);
             let sync = sync.clone();
@@ -110,7 +112,9 @@ impl Chips<'_> {
                 Button::new("more-reactions")
                     .outline()
                     .compact()
+                    .h(self.chip_height())
                     .rounded(px(999.))
+                    .bg(raised)
                     .label(format!("+{hidden}"))
                     .accessibility_label(more.clone())
                     .tooltip(more)
@@ -127,6 +131,8 @@ impl Chips<'_> {
                     .compact()
                     .rounded(px(999.))
                     .h(self.chip_height())
+                    .bg(raised)
+                    .text_color(muted)
                     .icon(gpui_kit::component::Icon::new(Icon::Smiley).size(self.emoji_side()))
                     .accessibility_label(tr::add_reaction())
                     .tooltip(tr::add_reaction())
@@ -242,6 +248,7 @@ impl Chips<'_> {
             .compact()
             .h(self.chip_height())
             .rounded(px(999.))
+            .bg(tokens.surface_raised)
             .border_color(if mine { tokens.ink_faint } else { tokens.line })
             .toggled(mine)
             .disabled(!mine && !self.can_react)

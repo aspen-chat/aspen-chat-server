@@ -25,7 +25,6 @@ use gpui_kit::base::LogicalStyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{
     ActiveTheme, Disableable as _, Icon as Glyph, WindowExt as _, h_flex, v_flex,
 };
@@ -325,9 +324,8 @@ pub fn bar(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex_row_dir(cx)
         .absolute()
-        .top(rems(-1.))
-        // Clear of the list's scrollbar, which is drawn over the end of its rows.
-        .inset_e(Scrollbar::width() + px(8.), cx)
+        .top(px(-20.))
+        .inset_e(px(8.), cx)
         .gap_0p5()
         .p_0p5()
         .rounded_lg()

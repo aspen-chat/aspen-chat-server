@@ -8,6 +8,7 @@
 use crate::announce::announce;
 use crate::icons::Icon;
 use crate::layout::IconButton as _;
+use crate::theme::ActiveTokens as _;
 use aspen_client_core::i18n::tr;
 use aspen_client_core::reorder::Step;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -160,11 +161,13 @@ pub fn drag_handle(
     side: f32,
     group: Option<SharedString>,
     shown: bool,
+    cx: &App,
     pick_up: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Button {
     Button::new(id)
         .ghost()
         .around(Icon::DotsSixVertical, side, 2.)
+        .text_color(cx.tokens().ink_faint)
         .tooltip(label)
         .tab_stop(false)
         .when(!shown, |button| button.opacity(0.).not_by_touch())

@@ -503,17 +503,24 @@ fn starter_head(
             .and_then(|parent| parent.read(cx).starter_row(starter, cx));
         let gone = sync.store().missing(Missing::Message(starter));
         div()
+            .relative()
             .w_full()
             .pb_2()
-            .mb_1()
-            .border_b_1()
-            .border_color(tokens.line)
+            // The rule under it keeps the list's sides clear, as its rows do.
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left(rems(1.))
+                    .right(rems(1.))
+                    .h(px(1.))
+                    .bg(tokens.line),
+            )
             .children(row)
             .when(gone, |head| {
                 head.child(
                     div()
                         .px_4()
-                        .py_2()
                         .text_sm()
                         .italic()
                         .text_color(tokens.ink_faint)

@@ -21,6 +21,7 @@ use super::tagging::Tagging;
 use super::{commands, completions};
 use crate::icons::Icon;
 use crate::layout::touch_only;
+use crate::theme::ActiveTokens as _;
 use aspen_client_core::composer::picks::{
     PickNames, PickedText, decode_picked, encode_picked, trim_picked,
 };
@@ -32,6 +33,7 @@ use aspen_client_core::store::RecordStore;
 use aspen_client_core::sync::Sync;
 use aspen_client_markup::reply_preview::encode_custom_emoji;
 use aspen_wire::{ChannelId, CommunityId, UserId};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{
     Backspace, Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, TextareaState,
 };
@@ -477,25 +479,25 @@ pub fn length_note(note: LengthNote, cx: &App) -> Option<AnyElement> {
     )
 }
 
-/// The smiley, `side` pixels across, that opens the emoji keyboard or puts it away, in a button
-/// `size` across.
+/// The smiley, `side` pixels across in `ink`, that opens the emoji keyboard or puts it away, in a button
+/// `size` across; in the accent, its border too, while the keyboard is open.
 pub fn smiley<H: Writes>(
     field: &Field,
     side: f32,
     size: Pixels,
+    ink: Rgba,
     cx: &mut Context<H>,
-) -> impl IntoElement + use<H> {
-    use gpui_kit::component::Selectable as _;
-    use gpui_kit::component::button::{Button, ButtonVariants as _};
+) -> Button {
     let open = field.keyboard_open();
+    let accent = cx.tokens().accent;
     Button::new("emoji-keyboard-toggle")
-        .ghost()
+        .text_color(if open { accent } else { ink })
+        .when(open, |button| button.border_color(accent))
         .size(size)
         .flex_none()
         .icon(Icon::Smiley.sized(side))
         .accessibility_label(tr::emoji::insert())
         .aria_expanded(open)
-        .selected(open)
         .tooltip(tr::emoji::insert())
         .on_click(
             cx.listener(|host: &mut H, _, window, cx| super::keyboard::toggle(host, window, cx)),

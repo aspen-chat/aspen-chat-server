@@ -491,7 +491,7 @@ impl Field {
             .map(|completion| {
                 let leading = match &completion.leading {
                     Leading::Picture { name, icon } => {
-                        avatar(name, *icon, AvatarSize::Xs, &self.sync, cx)
+                        avatar(name, *icon, AvatarSize::Sm, &self.sync, cx)
                     }
                     Leading::Icon(icon) => icon
                         .sized(18.)
