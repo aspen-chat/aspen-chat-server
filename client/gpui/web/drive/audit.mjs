@@ -71,12 +71,30 @@ const MENU_LED = new Set(["MenuItem"]);
 /** The actions that only reach an element, which a disabled one may offer. */
 const REACHING = new Set(["Focus", "Blur", "ScrollIntoView"]);
 
+/** The keys of the nodes hidden from assistive technology, each hidden itself or within one that
+ *  is (`aria_hidden`), which a screen reader is never handed. */
+function hidden(nodes) {
+  const byKey = new Map(nodes.map((node) => [node.key, node]));
+  const found = new Set();
+  const hide = (node) => {
+    if (node && !found.has(node.key)) {
+      found.add(node.key);
+      node.children.forEach((child) => hide(byKey.get(child)));
+    }
+  };
+  nodes.filter(({ aria }) => aria.hidden === true).forEach(hide);
+  return found;
+}
+
 /** The controls the app says are disabled that offer something to do, those it says work that offer
- *  nothing, and those a pointer can press that the keyboard cannot reach, each as a sentence. */
+ *  nothing, and those a pointer can press that the keyboard cannot reach, each as a sentence. What
+ *  is hidden from assistive technology is left out: the app hides only what stands beside another
+ *  way to the same thing (an author's picture beside their name), which the keyboard reaches. */
 export async function contradictions(app) {
   const { nodes } = await app.tree();
+  const unsaid = hidden(nodes);
   return nodes
-    .filter(({ role }) => OPERATED.has(role))
+    .filter(({ role, key }) => OPERATED.has(role) && !unsaid.has(key))
     .flatMap(({ role, name, aria }) => {
       const actions = aria.on_action ?? [];
       const offers = actions.filter((action) => !REACHING.has(action));
