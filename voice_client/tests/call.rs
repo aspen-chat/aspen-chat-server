@@ -9,7 +9,7 @@ use std::time::Duration;
 use support::*;
 use uuid::Uuid;
 use voice_client::call::{
-    CONNECT_TIMEOUT, Command, ICE_RECOVERY_LIMIT, ICE_RESTART_INTERVAL, PING_TIMEOUT,
+    CONNECT_TIMEOUT, Command, ICE_RECOVERY_LIMIT, ICE_RESTART_INTERVAL, PING_TIMEOUT, RANKING_KEPT,
     READY_TIMEOUT, RESUME_DELAY_MAX, RESUME_GRACE,
 };
 use voice_client::outside::{CaptureOffer, Outside, OutsideSender};
@@ -131,6 +131,59 @@ async fn one_candidate_is_tried_without_ranking() {
     let w = World::new(0.5);
     let (_, _) = w.connected(A).await;
     assert!(w.http.health_asked().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_servers_offered_within_the_ranking_kept_are_tried_in_its_order_unpinged() {
+    let w = World::new(0.5);
+    w.http.health.lock().unwrap().extend([
+        (A.to_string(), Health::After(Duration::from_millis(50))),
+        (B.to_string(), Health::After(Duration::from_millis(10))),
+    ]);
+    let b = w.sockets.server(B);
+    let mut offer = Offer::to(w.channel, &[A, B]);
+    let joined = |w: &World| w.sockets.connected.lock().unwrap().clone();
+    w.join(&offer).await;
+    advance(Duration::from_millis(10)).await;
+    advance(Duration::from_millis(40)).await;
+    assert_eq!(joined(&w), ["wss://b.example.org/ws"]);
+    w.admit(&b).await;
+    w.send(Command::Leave);
+    settle().await;
+    // The same servers, offered the other way round.
+    offer.candidates.reverse();
+    advance(RANKING_KEPT - Duration::from_millis(1)).await;
+    w.join(&offer).await;
+    assert_eq!(w.http.health_asked().len(), 2, "no pings");
+    assert_eq!(joined(&w).last().unwrap(), "wss://b.example.org/ws");
+    w.admit(&b).await;
+    w.send(Command::Leave);
+    settle().await;
+    advance(Duration::from_millis(1)).await;
+    w.join(&offer).await;
+    assert_eq!(
+        w.http.health_asked().len(),
+        4,
+        "pinged again once it is older"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ranking_no_server_answered_is_not_kept() {
+    let w = World::new(0.5);
+    w.http.health.lock().unwrap().extend([
+        (A.to_string(), Health::Silent),
+        (B.to_string(), Health::Silent),
+    ]);
+    let a = w.sockets.server(A);
+    let offer = Offer::to(w.channel, &[A, B]);
+    w.join(&offer).await;
+    advance(PING_TIMEOUT).await;
+    w.admit(&a).await;
+    w.send(Command::Leave);
+    settle().await;
+    w.join(&offer).await;
+    assert_eq!(w.http.health_asked().len(), 4);
 }
 
 #[tokio::test(start_paused = true)]

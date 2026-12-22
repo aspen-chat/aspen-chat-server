@@ -265,6 +265,27 @@ fn windows_past_their_cap_go_but_none_shown() {
 }
 
 #[test]
+fn a_window_shown_as_held_is_the_last_to_go_and_one_not_at_the_latest_is_not_shown_so() {
+    let (mut store, _) = store();
+    for n in 100..100 + KEPT_WINDOWS_MAX - 1 {
+        store.replace_window(cid(n), vec![message(n, n, json!({}))], false, true, None);
+    }
+    store.replace_window(cid(99), Vec::new(), true, false, None);
+    assert_eq!(store.held_windows().len(), KEPT_WINDOWS_MAX);
+    assert!(
+        !store.show_latest_window(cid(99)),
+        "a window short of the latest is read again"
+    );
+    assert!(!store.show_latest_window(cid(98)), "no window is held");
+    assert!(store.show_latest_window(cid(100)));
+    // Past the cap by one: the oldest shown goes, not the one just opened as held.
+    store.replace_window(cid(200), Vec::new(), false, true, None);
+    assert!(store.messages(cid(100)).is_some());
+    assert!(store.messages(cid(101)).is_none());
+    assert_eq!(store.held_windows().len(), KEPT_WINDOWS_MAX);
+}
+
+#[test]
 fn loose_messages_past_their_cap_go_but_none_shown() {
     let (mut store, _) = store();
     store.subscribe(Topic::Message(mid(1)));

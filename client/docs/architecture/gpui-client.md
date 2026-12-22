@@ -330,7 +330,7 @@ window held (`Sync::load_latest`), so the panel draws the starter and its empty 
 first reply's own Create fills it, as it fills any window at the latest. A window given on the
 announcement goes first in the store's order (`WindowRecency::Unshown`), so threads nobody opens are
 the first let go and never push out one the reader used; a window opened goes last. The panel reads
-the thread only when the store holds no window at the latest for it (`Conversation::thread`). A
+the thread only when the store holds no window at the latest for it (`Sync::open_latest`, below). A
 replayed announcement comes with every reply told since, which the replay applies over the empty
 window; a bootstrap lets every window go with the thread's record, and the panel reads the record
 again before its replies (`Conversation::read_again_if_let_go`). A thread whose count is above 0 is
@@ -343,6 +343,18 @@ channel, or category it lacks (`RecordStore::touch_unheld`, at most `UNAPPLIED_U
 for `TOUCH_MEMORY_MS`), installs the record the read brings, and applies them over it
 (`RecordStore::install`). One the stream took away meanwhile stays away. A poll changed while first
 read is not installed, as `spec/store/polls.json` has both clients do.
+
+A sync connects the event stream beside its bootstrap's reads, not after them (`Sync::start`): what
+the connection tells is held until the bootstrap is installed, and its replay is judged against when
+the bootstrap began (`Sync::replay_may_lack`), so a connection that cannot reach back that far has
+the bootstrap read everything again before anything is shown, holding what was told until that
+second read is installed, which may have been answered from before the latest of it was committed.
+What arrives while the first bootstrap reads may be told of as an arrival, judged by when it began.
+A connection made while a bootstrap reads is told what is shown and whom to watch once the bootstrap
+is installed, since what was held before it may be older and whom to watch needs the limits the
+deployment's profile brings; the plugin catalogue's revision its `ready` names is compared with the
+bootstrap's read when it lands. A bootstrap that fails closes the connection, since nothing it tells
+could be applied over what failed to be read; the next start makes another.
 
 A message's `create` carries its author's record and their membership of its channel's community
 (`included.users`, `included.userCommunities`), so a message from someone the store has never held
@@ -385,6 +397,29 @@ reader was. Where that read fails the conversation finds no window and reads its
 written, a video playing, a spoiler opened. A page of history asked for before a bootstrap is
 dropped when it lands, since it may not meet the window the bootstrap brought. The TypeScript client
 lets the list go to its skeleton until the channel is read again, and the edit with it.
+
+Opening a channel, a DM, or a thread whose window the store holds at the latest reads nothing while
+the sync shows what it holds (`Sync::open_latest`, through `Sync::shows`: connecting, live,
+reconnecting, or resyncing): the view shows the window as held, which moves it last among those
+`KEPT_WINDOWS_MAX` trims. Such a window has taken in every event since it was read, or holds them
+back for the replay's end, or is shown as the views already open show theirs while a resync reads
+everything again, whose bootstrap lets it go and has the view read it
+(`Conversation::read_again_if_let_go`): every way of missing an event lets the windows go, as a
+bootstrap clears them, a connection's gap its replay cannot fill is read again by one, and a sync
+that stopped or whose bootstrap failed does not show. A window short of the latest, one let go, and
+any opened while the sync does not show are read. The TypeScript client, once live, reads nothing
+for a channel whose window it holds anywhere (`ChannelScreen.tsx`), and opens one short of the
+latest where it was left.
+
+A restart opens where the account in front was when the app last ran. The native builds keep the
+path of what was shown in the profile's storage (`core::last_place`, under `aspen.lastPlace`, the
+latest account's alone), written as `Root::follow_address` follows what is shown and forgotten as
+that account signs out; the web build's page address does the same through the browser (The web
+build's page address, below). `Root` holds the path before the home's bootstrap first runs, unless
+the app was started by a link, and the home, going to a channel the store does not hold yet, has the
+bootstrap under way read its window at the latest with the rest (`Sync::expect_place`, at most
+`EXPECTED_PLACES_MAX` channels, and only until the bootstrap begins reading its windows): the first
+screen opens on what the bootstrap read and reads nothing of its own.
 
 ## Text
 
@@ -918,12 +953,30 @@ to the same sorting, the same video players, and the same text files.
 thread with the `image` crate (formats GPUI's own images take; animation up to a bound, then the
 first frame), fits them within 4096 pixels a side, and keeps at most 1024 of them or 64 MiB, the
 least recently drawn given up first and its textures with it. A picture that fails is asked for
-again after 30 seconds. Rows waiting on a picture are laid out again when it arrives
-(`media::Waits`), so a picture of unknown size takes its own room once it is here; the list holds
-the view by the row at its top, so a text card whose lines replace its skeleton moves nothing above
-it. While the ID wizard is on, every file offers to copy its id (`attachments::controls`): beside a
-file's chip, in a text card's head, and over a picture, a poster, or a covered card's cover, where
-it stays usable without revealing what the cover hides.
+again after 30 seconds.
+
+On the desktops and Android, what storage answers as never changing is also kept on the device
+(`io::kept_media::KeptMedia`, in the data directory's `media`), so a face, an icon, an emoji, or a
+preview drawn in an earlier run is read from there rather than fetched again. An answer is kept only
+when its own `Cache-Control` says `immutable` and not `no-store` (read whole by
+`net::cache_control::kept_forever`), as storage says of every file, since an address there names one
+file for good; it is kept whole and complete, at most 16 MiB of it. Each is a file named by its
+address's SHA-256, its address and headers on its first line, which is checked as it is read;
+together at most 256 MiB and 20,000 files, the least recently read removed first. A file is written
+whole beside its place and moved into it, and what a write cut short left is removed as the
+directory is first listed. One file serves every account shown it, as its address is the same for
+each; whenever an account signs out, however its session ended, every file kept goes
+(`Media::forget_kept`), so nothing an account was shown stays on the device, and the accounts still
+signed in fetch theirs again. In the web build the browser's own cache keeps what storage marks
+immutable, and the app adds nothing to it; a page cannot empty that cache, so a sign-out there
+leaves those files in it. iOS keeps none yet.
+
+Rows waiting on a picture are laid out again when it arrives (`media::Waits`), so a picture of
+unknown size takes its own room once it is here; the list holds the view by the row at its top, so a
+text card whose lines replace its skeleton moves nothing above it. While the ID wizard is on, every
+file offers to copy its id (`attachments::controls`): beside a file's chip, in a text card's head,
+and over a picture, a poster, or a covered card's cover, where it stays usable without revealing
+what the cover hides.
 
 The gallery (`app::gallery`, `ImageGallery.tsx`) fits each picture to its stage and never draws it
 larger than the file it shows, one of the file's pixels to a logical pixel, as a browser draws an
@@ -1307,7 +1360,12 @@ decide is `core`'s (`rail`, `reorder`, `channel_list`), with its tests and the v
   aside and closing it brings the list back, room coming back puts the drawer away, and a list the
   reader hid stays hidden (`app/examples/panes.rs`). A pane's default width is wider under a coarse
   pointer, as `ResizablePane`'s is. A change to a role shown apart, or a role shown apart given or
-  taken, reads the sample again within `MEMBER_RESAMPLE_SPREAD`, as the TypeScript client does.
+  taken, reads the sample again within `MEMBER_RESAMPLE_SPREAD` where a view shows it (the member
+  list and the member search, through `Sync::show_member_sample`); elsewhere it marks the sample out
+  of date, read again as soon as a view shows it, and a bootstrap reads every sample anew. Every
+  member hears of such a change at once, so reading it everywhere would have every connected member
+  read the sample within ten seconds. The TypeScript client reads it again whether or not it is
+  shown.
 - **Right to left**, every row and pane mirrors, through gpui-kit's `LayoutDirection` and its
   logical spacing (`LogicalStyledExt`). A line of text is laid out in the direction its first strong
   letter reads in, which is right for what a person wrote. The app's own words follow the interface
@@ -1984,12 +2042,13 @@ and pressed, `app::navigate::follow` takes it where it leads:
 
 - **A route of the home** opens here: `core::route` maps it to a `Destination`, which `Home::go`
   shows, as `selfLinkRoute` and the router do. A channel or DM the store lacks is read first
-  (`Sync::read_channel`), and a read that fails for another reason than its not being there says so
-  with Try again and a way home, as `RouteError` does; a thread opens beside its channel; a message
-  opens its channel around it (`Conversation::show_linked`), its row flashed in the accent's soft
-  tint (held while animations are off) until the reader scrolls. A community the caller is not in, a
-  channel they may not see, and a DM not theirs are said in place of the channel, as
-  `CommunityScreen` and `ChannelScreen` say them.
+  (`Sync::read_channel`), as soon as the store holds a bootstrap none is reading again, live or not,
+  and a read that fails for another reason than its not being there says so with Try again and a way
+  home, as `RouteError` does; a thread opens beside its channel; a message opens its channel around
+  it (`Conversation::show_linked`), its row flashed in the accent's soft tint (held while animations
+  are off) until the reader scrolls. A community the caller is not in, a channel they may not see,
+  and a DM not theirs are said in place of the channel, as `CommunityScreen` and `ChannelScreen` say
+  them.
 - **A route of another deployment the account uses** (`/at/{domain}/…`, or a link at that
   deployment's own address: `Sync::known_hosts` names them, each sync told by `Home` which the
   account uses) is `Destination::At` it, which `Home::go` shows on that deployment. While the app is
@@ -2158,8 +2217,12 @@ when the list opened, a label rather than a timer. Without Manage invites the de
 caller's own alone, so the list is read again when that permission changes. Links are made under the
 deployment's web client as `GET /deployment` names it, naming the deployment with `?at=` where
 `GET /auth/methods` gives it a federation domain (`Sync::invite_links`), which each bootstrap reads
-and the sync holds; where the profile cannot be read, under the page in a browser and `aspen://app`
-in the apps, as `shareUrl` makes them. No link or code shows before the deployment has answered.
+and the sync holds (a sync's first bootstrap takes the answer the sign-in screen or the check of
+another deployment read under `SIGN_IN_ANSWER_AGE` before, as it takes the profile's, through
+`Client::recent_auth_methods`; a later bootstrap follows a lost connection, as an upgrade of the
+deployment loses every one, and reads both afresh); where the profile cannot be read, under the page
+in a browser and `aspen://app` in the apps, as `shareUrl` makes them. No link or code shows before
+the deployment has answered.
 
 A QR code (`core::qr`, drawn by `app::qr`) is laid out as `qrDrawing.ts` lays it out
 ([QR codes](qr-codes.md)): error correction high, a four-module quiet zone, black on white whatever
@@ -2519,13 +2582,15 @@ it.
   is made afresh once neither is owed.
 - **Sign-in and security** (`app::security`) opens from Settings' account section as a dialog. It
   reads `GET /users/@me/security` on opening, after each change, and on each `securityChanged`
-  (`Sync::on_change`). A change the deployment refuses for want of a recent verification asks for
-  one (`security::reauth::with_reauth`, `useReauth`): a password, an authenticator or recovery code,
-  a passkey, or a linked provider; closing the dialog declines, which is `Ok(None)`, not a failure.
-  `app/examples/reauth.rs` waits out the deployment's `[auth] reverify_seconds`, then signs out
-  everywhere else twice: declined, which leaves the other sign-in and says no failure, and confirmed
-  with the password, which ends it. Recovery codes are shown once in a dialog that only "I've saved
-  them" closes (`security::codes`).
+  (`Sync::on_change`), and on opening the ways to sign in, beside the deployment's profile where the
+  limits its password form says are not held yet (`Client::known_limits`). A change the deployment
+  refuses for want of a recent verification asks for one (`security::reauth::with_reauth`,
+  `useReauth`): a password, an authenticator or recovery code, a passkey, or a linked provider;
+  closing the dialog declines, which is `Ok(None)`, not a failure. `app/examples/reauth.rs` waits
+  out the deployment's `[auth] reverify_seconds`, then signs out everywhere else twice: declined,
+  which leaves the other sign-in and says no failure, and confirmed with the password, which ends
+  it. Recovery codes are shown once in a dialog that only "I've saved them" closes
+  (`security::codes`).
 - **Email** (`app::email`, `EmailPanel.tsx`) opens from Settings' account section as a dialog where
   the deployment sends email and the account is a person of it (`email::offered`, on the policy
   Settings reads as it opens). It adds, changes, and removes the address (each through
@@ -2565,7 +2630,15 @@ it.
   ([Device credentials](../../../docs/architecture/sign-in-and-security/device-credentials.md)). The
   desktop and phones solve the puzzle on a thread per core, up to eight, each searching the range
   `puzzle_ranges` gives it, which `spec/device_puzzle_range_vectors.json` holds to `puzzleRanges`
-  (`ThreadSolver`), and the web build solves it the same way in workers (`io`'s `WorkerSolver`).
+  (`ThreadSolver`), and the web build solves it the same way in workers (`io`'s `WorkerSolver`). A
+  request sent without a session whose operation the OpenAPI document says takes `Aspen-Device`
+  (`Call::asks_device`, which `api/build.rs` sets from the document) earns a credential before it is
+  sent when the device holds none, rather than be refused for lacking one first, so signing in sends
+  neither `GET /auth/methods` nor `POST /auth/login` twice. The document declares the header on
+  every operation the built-in limits ask a credential for, so a deployment whose operator exempts
+  more may have one earned that it would not have asked for; one that asks for more refuses the
+  request, which earns one and is sent again, as every request is. The TypeScript client earns one
+  only once refused.
 
 `app/examples/signin.rs` drives each of these against a deployment as the other drivers do, changing
 its settings with its operator command and reading its mail from Mailpit.
@@ -2580,12 +2653,15 @@ where this one does it.
   `foreignDeploymentsChanged`; each is signed in to by an assertion from the home, only where it
   shares a protocol version with this client (`core::protocol`), and gets a sync of its own
   (`Sync::abroad`), its session kept under the account's key for that domain (`Saved::abroad`).
-  `Home` holds the home's sync, which the account's own things act on (the user bar, Settings, the
-  feed, saved messages), and the sync shown: choosing another deployment's community or DM shows
-  that deployment (`home::abroad`), and a link, the DMs' entry, the feed, or the saved page shows
-  the home again first. The rail holds every deployment's communities in the account's order,
-  another deployment's marked with a globe and named "{community} at {domain}". The add dialog's
-  last option (`servers::OtherServerForm`), offered only where the home takes part in federation
+  Where a session is held there, the sync starts beside the read of `GET /auth/methods` that checks
+  the protocol, which its bootstrap shares, and installs nothing from a deployment sharing no
+  version (`Sync::read_bootstrap`); a check that fails stops it for good. `Home` holds the home's
+  sync, which the account's own things act on (the user bar, Settings, the feed, saved messages),
+  and the sync shown: choosing another deployment's community or DM shows that deployment
+  (`home::abroad`), and a link, the DMs' entry, the feed, or the saved page shows the home again
+  first. The rail holds every deployment's communities in the account's order, another deployment's
+  marked with a globe and named "{community} at {domain}". The add dialog's last option
+  (`servers::OtherServerForm`), offered only where the home takes part in federation
   (`Sync::federation_domain`), signs in at another server with an invite there, asking for a
   registration invite when that server asks; Settings lists the other servers and leaves one,
   pressed twice (`servers::OtherServers`). What counts as using the app is told to every deployment

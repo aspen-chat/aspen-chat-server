@@ -305,6 +305,10 @@ impl<S: DeploymentSync> Deployments<S> {
     ) -> Result<ForeignDeployment<S>, Refusal> {
         let (id, client) = self.connecting(&domain);
         self.publish();
+        // With a session held there, the sync starts beside the read of the ways to sign in,
+        // which its bootstrap shares and which keeps it from installing anything from a
+        // deployment sharing no protocol version (`Sync::read_bootstrap`).
+        let early = client.session().is_some() && self.begin_sync(&domain, id);
         let opened: Result<(), Refusal> = async {
             let methods = client.auth_methods().await.map_err(Refusal::Refused)?;
             if !protocol::compatible(&methods.protocol) {
@@ -317,7 +321,7 @@ impl<S: DeploymentSync> Deployments<S> {
         }
         .await;
         let current = generation == self.0.generation.get();
-        let started = {
+        let (start, stopped) = {
             let mut entries = self.0.entries.borrow_mut();
             let Some(entry) = entries.get_mut(&domain).filter(|entry| entry.id == id) else {
                 return Err(Refusal::Left);
@@ -325,31 +329,51 @@ impl<S: DeploymentSync> Deployments<S> {
             match &opened {
                 Err(Refusal::Incompatible) => {
                     entry.status = DeploymentStatus::Incompatible;
-                    None
+                    (false, early.then(|| entry.sync.take()).flatten())
                 }
                 Err(Refusal::Refused(error)) => {
                     entry.status = DeploymentStatus::Failed;
                     entry.failure = Some(Failure::Refused(error.clone()));
-                    None
+                    (false, early.then(|| entry.sync.take()).flatten())
                 }
-                Err(Refusal::Left) => None,
-                Ok(()) if !current || entry.leaving => None,
+                Err(Refusal::Left) => (false, None),
+                Ok(()) if !current || entry.leaving => (false, None),
                 Ok(()) => {
-                    let sync = entry
-                        .sync
-                        .get_or_insert_with(|| (self.0.options.sync)(&entry.client))
-                        .clone();
                     entry.status = DeploymentStatus::Ready;
-                    Some(sync)
+                    (true, None)
                 }
             }
         };
-        if let Some(sync) = started {
-            sync.start();
+        if let Some(sync) = stopped {
+            sync.stop();
+            (self.0.options.sync_stopped)(&sync);
+        }
+        if start {
+            self.begin_sync(&domain, id);
         }
         self.publish();
         opened?;
         self.get(&domain).ok_or(Refusal::Left)
+    }
+
+    /// Starts the sync of the entry `id` for `domain`, made now unless it has one; one already
+    /// running goes on as it is. Whether there was such an entry, not being left, to start it in.
+    fn begin_sync(&self, domain: &str, id: u64) -> bool {
+        let sync = {
+            let mut entries = self.0.entries.borrow_mut();
+            let Some(entry) = entries
+                .get_mut(domain)
+                .filter(|entry| entry.id == id && !entry.leaving)
+            else {
+                return false;
+            };
+            entry
+                .sync
+                .get_or_insert_with(|| (self.0.options.sync)(&entry.client))
+                .clone()
+        };
+        sync.start();
+        true
     }
 
     /// The entry for `domain`, made now or marked connecting again, and its client.

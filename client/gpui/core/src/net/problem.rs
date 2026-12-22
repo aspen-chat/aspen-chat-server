@@ -87,8 +87,9 @@ pub enum Error {
         operation: &'static str,
         cause: String,
     },
-    /// A success answering with something only a newer build knows (the deployment asks for a step
-    /// of signing in this build has no screen for), so this build cannot go on from it.
+    /// A success answering with something this build cannot go on from: something only a newer
+    /// build knows (the deployment asks for a step of signing in this build has no screen for),
+    /// or, abroad, protocol versions none of which this build speaks.
     Unrecognized { operation: &'static str },
     /// The browser the page runs in would not do what was asked of it, saying why: its
     /// authenticators refused a passkey ceremony for a reason other than the person dismissing it

@@ -8,9 +8,10 @@ use super::{
 };
 use crate::i18n;
 use aspen_client_api::{
-    Call, DeploymentProfile, DeviceChallenge, DeviceCredential, DeviceCredentialRequest,
-    LoginRequest, LoginResult, LogoutRequest, ProblemCode, SecondFactorMethod, SecondFactorRequest,
-    TokenRefreshRequest, TokenRefreshResponse, TypedSecondFactor, operations,
+    AuthMethods, Call, DeploymentProfile, DeviceChallenge, DeviceCredential,
+    DeviceCredentialRequest, LoginRequest, LoginResult, LogoutRequest, ProblemCode,
+    SecondFactorMethod, SecondFactorRequest, TokenRefreshRequest, TokenRefreshResponse,
+    TypedSecondFactor, operations,
 };
 use aspen_wire::IconId;
 use aspen_wire::limits::{LIMITS, Limits};
@@ -127,14 +128,29 @@ struct Inner {
     earning: RefCell<Option<Shared<LocalBoxFuture<'static, Earning>>>>,
     /// The deployment's limits as its profile last gave them.
     limits: Cell<Option<Limits>>,
+    profile: SharedRead<DeploymentProfile>,
+    methods: SharedRead<AuthMethods>,
     /// Where the deployment's icons are, as its profile last gave it ([`Client::icon_url`]).
     icon_url_template: RefCell<Option<String>>,
-    /// The read of the deployment's profile in flight, shared so that callers at once send one
-    /// request.
-    profile_read: RefCell<Option<ProfileRead>>,
 }
 
-type ProfileRead = Shared<LocalBoxFuture<'static, Result<DeploymentProfile, Error>>>;
+/// A read of the deployment that callers at once share, sending one request, and its latest
+/// answer, kept with when the device asked for it ([`Client::recent_deployment_profile`]).
+struct SharedRead<T> {
+    in_flight: RefCell<Option<InFlight<T>>>,
+    answered: RefCell<Option<(i64, T)>>,
+}
+
+type InFlight<T> = Shared<LocalBoxFuture<'static, Result<T, Error>>>;
+
+impl<T> Default for SharedRead<T> {
+    fn default() -> Self {
+        SharedRead {
+            in_flight: RefCell::default(),
+            answered: RefCell::default(),
+        }
+    }
+}
 
 /// How earning a device credential ended. `Failed` holds the answer to the step that failed,
 /// which callers are given in place of the refusal that sent them to earn one: it says what went
@@ -191,8 +207,9 @@ impl Client {
             refreshing: RefCell::default(),
             earning: RefCell::default(),
             limits: Cell::default(),
+            profile: SharedRead::default(),
+            methods: SharedRead::default(),
             icon_url_template: RefCell::default(),
-            profile_read: RefCell::default(),
         })))
     }
 
@@ -235,7 +252,7 @@ impl Client {
     /// answer.
     pub async fn call<T>(&self, call: Call<T>) -> Result<T, Error> {
         let request = self.0.request(&call);
-        let response = self.0.authenticated(request).await?;
+        let response = self.0.authenticated(request, call.asks_device).await?;
         answer(&call, response)
     }
 
@@ -311,29 +328,95 @@ impl Client {
     /// which are kept ([`Client::known_limits`]). Needs no session, nor a device credential, so
     /// it never waits on a device puzzle. Callers while a read is in flight share it.
     pub async fn deployment_profile(&self) -> Result<DeploymentProfile, Error> {
-        let existing = self.0.profile_read.borrow().clone();
-        let read = match existing {
-            Some(read) => read,
-            None => {
-                let client = self.clone();
-                let read = async move {
-                    let read = client.call(operations::get_deployment_profile()).await;
-                    client.0.profile_read.borrow_mut().take();
-                    let profile = read?;
-                    client.0.limits.set(Some(limits_of(&profile)));
-                    client
-                        .0
-                        .icon_url_template
-                        .replace(profile.icon_url_template.clone());
-                    Ok(profile)
-                }
-                .boxed_local()
-                .shared();
-                *self.0.profile_read.borrow_mut() = Some(read.clone());
-                read
+        let profile = self
+            .shared_read(|inner| &inner.profile, operations::get_deployment_profile)
+            .await?;
+        self.hold_profile(&profile);
+        Ok(profile)
+    }
+
+    /// Holds what the rest of the client takes from `profile`: its limits and its icons' place.
+    fn hold_profile(&self, profile: &DeploymentProfile) {
+        self.0.limits.set(Some(limits_of(profile)));
+        self.0
+            .icon_url_template
+            .replace(profile.icon_url_template.clone());
+    }
+
+    /// The deployment's profile as last answered when it was asked for less than `age` ago, or
+    /// else as [`Client::deployment_profile`] reads it. Nothing tells of a change to it, so an
+    /// answer is as current as its age.
+    pub async fn recent_deployment_profile(
+        &self,
+        age: Duration,
+    ) -> Result<DeploymentProfile, Error> {
+        match self.recent(|inner| &inner.profile, age) {
+            Some(profile) => {
+                self.hold_profile(&profile);
+                Ok(profile)
             }
-        };
-        read.await
+            None => self.deployment_profile().await,
+        }
+    }
+
+    /// How the deployment lets people sign in and register (`GET /auth/methods`): its identity
+    /// providers, whether it takes passkeys, and whether registering takes an invite. Callers
+    /// while a read is in flight share it.
+    pub async fn auth_methods(&self) -> Result<AuthMethods, Error> {
+        self.shared_read(
+            |inner| &inner.methods,
+            || operations::auth_methods(&Default::default()),
+        )
+        .await
+    }
+
+    /// The ways to sign in as last answered when they were asked for less than `age` ago, or
+    /// else as [`Client::auth_methods`] reads them. Nothing tells of a change to them, so an
+    /// answer is as current as its age.
+    pub async fn recent_auth_methods(&self, age: Duration) -> Result<AuthMethods, Error> {
+        match self.recent(|inner| &inner.methods, age) {
+            Some(methods) => Ok(methods),
+            None => self.auth_methods().await,
+        }
+    }
+
+    /// The read of `of` in flight, or else one of `call` begun now, whose answer `of` keeps.
+    fn shared_read<T: Clone + 'static>(
+        &self,
+        of: fn(&Inner) -> &SharedRead<T>,
+        call: impl FnOnce() -> Call<T>,
+    ) -> InFlight<T> {
+        if let Some(read) = of(&self.0).in_flight.borrow().clone() {
+            return read;
+        }
+        let client = self.clone();
+        let call = call();
+        let asked_at = self.0.runtime.now_ms();
+        let read = async move {
+            let answer = client.call(call).await;
+            let kept = of(&client.0);
+            kept.in_flight.borrow_mut().take();
+            if let Ok(answer) = &answer {
+                *kept.answered.borrow_mut() = Some((asked_at, answer.clone()));
+            }
+            answer
+        }
+        .boxed_local()
+        .shared();
+        *of(&self.0).in_flight.borrow_mut() = Some(read.clone());
+        read
+    }
+
+    /// The answer `of` keeps when it was asked for less than `age` ago, by the device's clock.
+    fn recent<T: Clone>(&self, of: fn(&Inner) -> &SharedRead<T>, age: Duration) -> Option<T> {
+        let now = self.0.runtime.now_ms();
+        let age = i64::try_from(age.as_millis()).unwrap_or(i64::MAX);
+        of(&self.0)
+            .answered
+            .borrow()
+            .as_ref()
+            .filter(|(asked_at, _)| now.saturating_sub(*asked_at) < age)
+            .map(|(_, answer)| answer.clone())
     }
 
     /// The deployment's limits as its profile last gave them ([`limits_of`]); `None` before any
@@ -615,9 +698,13 @@ impl Inner {
 
     /// A read refused for going too fast is sent once more after a short `Retry-After`, spread
     /// as every wait the server asks for is ([`server_delay`]), so the readers it turned away
-    /// together do not all return at one moment.
-    async fn authenticated(self: &Rc<Self>, request: Request) -> Result<Response, Error> {
-        let response = self.with_session(request.clone()).await?;
+    /// together do not all return at one moment. `asks_device` is [`Call::asks_device`].
+    async fn authenticated(
+        self: &Rc<Self>,
+        request: Request,
+        asks_device: bool,
+    ) -> Result<Response, Error> {
+        let response = self.with_session(request.clone(), asks_device).await?;
         if response.status != 429 || request.method != Method::Get {
             return Ok(response);
         }
@@ -626,7 +713,7 @@ impl Inner {
                 self.runtime
                     .sleep(server_delay(wait, self.runtime.random()))
                     .await;
-                self.with_session(request).await
+                self.with_session(request, asks_device).await
             }
             _ => Ok(response),
         }
@@ -634,7 +721,11 @@ impl Inner {
 
     /// Sends `request` with the session token, refreshed first when it is about to expire, and
     /// again after a refresh when it is refused; without a session, as this device.
-    async fn with_session(self: &Rc<Self>, request: Request) -> Result<Response, Error> {
+    async fn with_session(
+        self: &Rc<Self>,
+        request: Request,
+        asks_device: bool,
+    ) -> Result<Response, Error> {
         let mut session = self.session.borrow().clone();
         if session
             .as_ref()
@@ -644,7 +735,7 @@ impl Inner {
             session = self.session.borrow().clone();
         }
         let Some(session) = session else {
-            return self.anonymous(request).await;
+            return self.anonymous(request, asks_device).await;
         };
         let response = self.send(bearer(request.clone(), &session)).await?;
         if response.status == 403 {
@@ -680,13 +771,26 @@ impl Inner {
         }
     }
 
-    /// A request without a session, which presents this device's credential. Refused for
-    /// lacking one, it earns one and is sent once more. Heard late, the refusal may be of what the
-    /// device held before another request earned one, which is then tried before another puzzle.
-    async fn anonymous(self: &Rc<Self>, request: Request) -> Result<Response, Error> {
+    /// A request without a session, which presents this device's credential. One whose operation
+    /// `asks_device` ([`Call::asks_device`]) earns a credential first when the device holds none,
+    /// rather than be refused for lacking one, though a deployment whose operator exempts the
+    /// operation would not have asked for it. Refused for lacking one, a request earns one and is
+    /// sent once more. Heard late, the refusal may be of what the device held before another
+    /// request earned one, which is then tried before another puzzle.
+    async fn anonymous(
+        self: &Rc<Self>,
+        request: Request,
+        asks_device: bool,
+    ) -> Result<Response, Error> {
         let refused = |response: &Response| {
             response.status == 401 && is_problem(response, ProblemCode::DeviceCredentialRequired)
         };
+        if asks_device
+            && self.devices.load().is_none()
+            && let Some(answer) = self.earn_or_answer().await
+        {
+            return answer;
+        }
         let presented = self.devices.load();
         let mut response = self.as_device(request.clone()).await?;
         if refused(&response)
@@ -700,14 +804,23 @@ impl Inner {
         if !refused(&response) {
             return Ok(response);
         }
+        match self.earn_or_answer().await {
+            None => self.as_device(request).await,
+            Some(answer) => answer,
+        }
+    }
+
+    /// Earns this device a credential: `None` once it holds one, or else what a request that
+    /// needed it answers.
+    async fn earn_or_answer(self: &Rc<Self>) -> Option<Result<Response, Error>> {
         match self.earn().await {
-            Earning::Earned => self.as_device(request).await,
-            Earning::Refused(refusal) => Err(Error::PuzzleRefused {
+            Earning::Earned => None,
+            Earning::Refused(refusal) => Some(Err(Error::PuzzleRefused {
                 server: self.base_url.clone(),
                 refusal,
-            }),
-            Earning::Failed(response) => Ok(response),
-            Earning::Error(error) => Err(error),
+            })),
+            Earning::Failed(response) => Some(Ok(response)),
+            Earning::Error(error) => Some(Err(error)),
         }
     }
 

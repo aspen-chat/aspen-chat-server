@@ -148,6 +148,7 @@ impl MediaReader for Files {
         let read = MediaRead {
             status: 200,
             content_type: None,
+            cache_control: None,
             body,
             complete: true,
         };
