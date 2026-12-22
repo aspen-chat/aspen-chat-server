@@ -344,6 +344,18 @@ for `TOUCH_MEMORY_MS`), installs the record the read brings, and applies them ov
 (`RecordStore::install`). One the stream took away meanwhile stays away. A poll changed while first
 read is not installed, as `spec/store/polls.json` has both clients do.
 
+A sync connects the event stream beside its bootstrap's reads, not after them (`Sync::start`): what
+the connection tells is held until the bootstrap is installed, and its replay is judged against when
+the bootstrap began (`Sync::replay_may_lack`), so a connection that cannot reach back that far has
+the bootstrap read everything again before anything is shown, holding what was told until that
+second read is installed, which may have been answered from before the latest of it was committed.
+What arrives while the first bootstrap reads may be told of as an arrival, judged by when it began.
+A connection made while a bootstrap reads is told what is shown and whom to watch, and reads the
+plugin catalogue, once the bootstrap is installed, since the bootstrap's reads may be older than it
+and it needs the limits the deployment's profile brings. A bootstrap that fails closes the
+connection, since nothing it tells could be applied over what failed to be read; the next start
+makes another.
+
 A connection begins by replaying the stream's last minute, over a store that already holds how that
 minute ended. Its events are held until `caughtUp` and applied together (`Sync::on_event`,
 `release_held`), as those that arrive during a bootstrap are held until it is installed. Applied as
@@ -375,6 +387,16 @@ that stopped or whose bootstrap failed does not show. A window short of the late
 any opened while the sync does not show are read. The TypeScript client, once live, reads nothing
 for a channel whose window it holds anywhere (`ChannelScreen.tsx`), and opens one short of the
 latest where it was left.
+
+A restart opens where the account in front was when the app last ran. The native builds keep the
+path of what was shown in the profile's storage (`core::last_place`, under `aspen.lastPlace`, the
+latest account's alone), written as `Root::follow_address` follows what is shown and forgotten as
+that account signs out; the web build's page address does the same through the browser (The web
+build's page address, below). `Root` holds the path before the home's bootstrap first runs, unless
+the app was started by a link, and the home, going to a channel the store does not hold yet, has the
+bootstrap under way read its window at the latest with the rest (`Sync::expect_place`, at most
+`EXPECTED_PLACES_MAX` channels, and only until the bootstrap begins reading its windows): the first
+screen opens on what the bootstrap read and reads nothing of its own.
 
 ## Text
 

@@ -52,8 +52,8 @@ pub use moderation::MEMBER_RESAMPLE_SPREAD;
 pub use personal::{GiveUp, MessageSearch, SearchPage};
 use reads::PlacedRead;
 pub use reads::{
-    ACCESS_RELOAD_SPREAD, COMMIT_ALLOWANCE, HISTORY_PAGE_SIZE, MESSAGE_AROUND_RADIUS,
-    MESSAGE_PAGE_SIZE, READ_REPORT, Reply, Sent, Watched,
+    ACCESS_RELOAD_SPREAD, COMMIT_ALLOWANCE, EXPECTED_PLACES_MAX, HISTORY_PAGE_SIZE,
+    MESSAGE_AROUND_RADIUS, MESSAGE_PAGE_SIZE, READ_REPORT, Reply, Sent, Watched,
 };
 pub use shown::{Shown, ShownSet};
 pub use uploads::{
@@ -357,8 +357,8 @@ impl Drop for Abort {
 /// An event waiting to be applied.
 struct Held {
     event: ServerEvent,
-    /// Whether it may be told of as news once applied; what arrived while a bootstrap was reading
-    /// is part of what that read.
+    /// Whether it may be told of as news once applied, which `apply_and_tell` then judges by when
+    /// the bootstrap began: what arrived while a resync was reading is part of what that read.
     news: bool,
 }
 
@@ -371,13 +371,23 @@ struct State {
     /// Events that arrived while a bootstrap was reading or the connection was replaying, in
     /// order, applied together once neither is so (`release_held`).
     held: Vec<Held>,
-    /// When the last bootstrap began, by the device's clock.
+    /// When the bootstrap under way, or else the last, began, by the device's clock: a
+    /// connection made while one reads is judged against the read it will be applied over.
     bootstrapped_at: i64,
     /// The connection is replaying what it missed; reads wait for it.
     catching_up: bool,
     caught_up_waiters: Vec<oneshot::Sender<()>>,
     /// A connection made during a bootstrap could not replay everything since it began.
     reread_wanted: bool,
+    /// A connection was made during a bootstrap, which read the plugin catalogue before it, and
+    /// which was told what is shown and whom to watch from what was held before it: once the
+    /// bootstrap is installed, the catalogue is read again and the connection told afresh
+    /// (`on_ready`).
+    connected_while_reading: bool,
+    /// The channels views are to open once the bootstrap under way installs them
+    /// (`expect_place`), whose windows it reads with the rest, at most `EXPECTED_PLACES_MAX`:
+    /// `Some` from when a bootstrap is begun until it reads its windows.
+    expected_places: Option<Vec<ChannelId>>,
     reload_attempt: u32,
     reload: Option<Abort>,
     /// Reading again what a block changed, waiting to try once more after a read failed.
@@ -474,6 +484,8 @@ impl Default for State {
             catching_up: false,
             caught_up_waiters: Vec::new(),
             reread_wanted: false,
+            connected_while_reading: false,
+            expected_places: None,
             reload_attempt: 0,
             reload: None,
             block_reread: None,
@@ -742,7 +754,9 @@ impl Sync {
         self.0.state.borrow().federation_domain.clone()
     }
 
-    /// Bootstraps, then connects the event stream. Safe to call again after `Failed`.
+    /// Bootstraps, connecting the event stream beside it: what the stream tells meanwhile is held
+    /// until the bootstrap is installed, and its replay is judged against when the bootstrap
+    /// began (`replay_may_lack`). Safe to call again after `Failed`.
     pub fn start(&self) {
         let generation = {
             let mut state = self.0.state.borrow_mut();
@@ -757,14 +771,24 @@ impl Sync {
         self.set_status(Status::Bootstrapping);
         self.hold();
         self.restore_uploads();
+        if self.0.state.borrow().stream_task.is_none() {
+            self.run_stream();
+        }
         let sync = self.clone();
         self.spawn(async move {
             if sync.bootstrap(generation).await && sync.current(generation) {
-                if sync.0.stream.status() == crate::net::stream::Status::Open {
-                    sync.go_live();
-                } else {
-                    sync.set_status(Status::Connecting);
-                    sync.run_stream();
+                match sync.0.stream.status() {
+                    crate::net::stream::Status::Open => sync.go_live(),
+                    crate::net::stream::Status::Connecting => sync.set_status(Status::Connecting),
+                    // It dropped while the store was read, which changed no status then.
+                    crate::net::stream::Status::Reconnecting => {
+                        sync.set_status(Status::Reconnecting)
+                    }
+                    // It ended for want of a session, which the one that follows has.
+                    crate::net::stream::Status::Closed => {
+                        sync.set_status(Status::Connecting);
+                        sync.run_stream();
+                    }
                 }
             }
         });
@@ -898,17 +922,24 @@ impl Sync {
     }
 
     /// Holds the events that arrive from here on until a bootstrap installs what it read, so
-    /// none is applied beneath a read sent after it. Whoever begins a bootstrap holds before
-    /// handing it to the spawner: an event handled before the task first runs would otherwise
-    /// be overwritten by a read older than it.
+    /// none is applied beneath a read sent after it, and notes when the bootstrap began, against
+    /// which a connection's replay is judged (`replay_may_lack`). Whoever begins a bootstrap
+    /// holds before handing it to the spawner: an event handled before the task first runs would
+    /// otherwise be overwritten by a read older than it, and a connection made before it judged
+    /// against the bootstrap before.
     fn hold(&self) {
-        self.0.state.borrow_mut().reading = true;
+        let now = self.0.runtime.now_ms();
+        let mut state = self.0.state.borrow_mut();
+        if !state.reading {
+            state.bootstrapped_at = now;
+        }
+        state.reading = true;
+        state.expected_places.get_or_insert_with(Vec::new);
     }
 
     /// Reads the caller, their communities, and their DMs into the store. Whether it succeeded.
     async fn bootstrap(&self, generation: u64) -> bool {
         self.hold();
-        let started_at = self.0.runtime.now_ms();
         let (read, windows) = futures::join!(self.read_bootstrap(), self.read_places());
         match read {
             Ok(read) => {
@@ -919,19 +950,32 @@ impl Sync {
                 // What ends by the server's clock was read anew.
                 self.schedule_mute_end();
                 self.schedule_chosen_presence_end();
-                let reread = {
+                let now = self.0.runtime.now_ms();
+                let (reread, connected) = {
                     let mut state = self.0.state.borrow_mut();
-                    state.bootstrapped_at = started_at;
                     state.reload_attempt = 0;
                     state.channels_unanswered.clear();
-                    state.reading = false;
-                    std::mem::take(&mut state.reread_wanted)
+                    let reread = std::mem::take(&mut state.reread_wanted);
+                    if reread {
+                        state.bootstrapped_at = now;
+                    } else {
+                        state.reading = false;
+                    }
+                    (
+                        reread,
+                        !reread && std::mem::take(&mut state.connected_while_reading),
+                    )
                 };
-                self.release_held();
                 if reread {
                     // A connection made meanwhile could not replay everything since this read
-                    // began.
+                    // began. What it told stays held until the read made after it is installed,
+                    // which may have been answered from before the latest of it was committed.
                     return Box::pin(self.bootstrap(generation)).await;
+                }
+                self.release_held();
+                if connected {
+                    drop(self.reload_plugins());
+                    self.on_connected();
                 }
                 true
             }
@@ -943,7 +987,11 @@ impl Sync {
                     let mut state = self.0.state.borrow_mut();
                     state.reading = false;
                     state.held.clear();
+                    state.connected_while_reading = false;
                     state.last_error = Some(error.clone());
+                    // Nothing it tells could be applied over what failed to be read; the next
+                    // `start` connects again.
+                    state.stream_task = None;
                 }
                 self.set_status(Status::Failed);
                 self.retry_later(&error);
@@ -1313,10 +1361,15 @@ impl Sync {
         if self.status() == Status::Failed {
             return;
         }
-        // A change to the plugins the deployment runs while this client was not connected was
-        // told to no one; one small read per connection catches it.
-        drop(self.reload_plugins());
         let bootstrapping = self.0.state.borrow().reading;
+        // A change to the plugins the deployment runs while this client was not connected was
+        // told to no one; one small read per connection catches it, after a bootstrap under way,
+        // whose own read may be older than the connection and would be installed over it.
+        if bootstrapping {
+            self.0.state.borrow_mut().connected_while_reading = true;
+        } else {
+            drop(self.reload_plugins());
+        }
         if self.replay_may_lack(&ready) {
             if bootstrapping {
                 self.0.state.borrow_mut().reread_wanted = true;
@@ -1351,7 +1404,7 @@ impl Sync {
         {
             let mut state = self.0.state.borrow_mut();
             if state.reading || state.catching_up {
-                let news = !state.reading;
+                let news = !state.reading || state.status == Status::Bootstrapping;
                 state.held.push(Held { event, news });
                 return;
             }

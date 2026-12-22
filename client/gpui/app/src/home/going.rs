@@ -142,6 +142,18 @@ impl Home {
             Destination::Community(_)
             | Destination::Channel { .. }
             | Destination::StarterThread { .. } => {
+                // A channel the view waits for a bootstrap under way to bring is read with it, as a
+                // restart's first screen is, rather than once the store holds it.
+                if let Destination::Channel {
+                    channel,
+                    message: None,
+                    ..
+                }
+                | Destination::StarterThread { channel, .. } = &destination
+                    && self.sync.store().channel(*channel).is_none()
+                {
+                    self.sync.expect_place(*channel);
+                }
                 self.going = Some(destination);
                 self.arrive_if_held(window, cx);
             }

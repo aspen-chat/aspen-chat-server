@@ -24,6 +24,11 @@ pub const MESSAGE_PAGE_SIZE: i32 = 50;
 pub const HISTORY_PAGE_SIZE: i32 = 50;
 /// How many messages a window around one message holds on each side of it.
 pub const MESSAGE_AROUND_RADIUS: i32 = 25;
+
+/// The most channels a bootstrap reads the windows of for views yet to open
+/// ([`Sync::expect_place`]): the place a restart opens at, and links handed to it as it starts.
+pub const EXPECTED_PLACES_MAX: usize = 4;
+
 /// How long read positions gather before they are reported, so reading down a busy channel
 /// sends one request rather than one per message.
 pub const READ_REPORT: Duration = Duration::from_secs(1);
@@ -480,13 +485,35 @@ impl Sync {
         places.push((channel, Rc::downgrade(watched)));
     }
 
+    /// Has the bootstrap under way read the newest of `channel`'s window with the rest, for a view
+    /// that opens it once the store holds it, as a restart's first screen does: its window is
+    /// then held at the latest when the view opens ([`Sync::open_latest`]), rather than read
+    /// after everything else. Nothing once the bootstrap has begun reading its windows, or while
+    /// none is under way, and nothing past `EXPECTED_PLACES_MAX` channels.
+    pub fn expect_place(&self, channel: ChannelId) {
+        if let Some(expected) = &mut self.0.state.borrow_mut().expected_places
+            && expected.len() < EXPECTED_PLACES_MAX
+            && !expected.contains(&channel)
+        {
+            expected.push(channel);
+        }
+    }
+
     /// Reads the windows of the views that keep a place ([`Sync::keep_place`]) afresh, for a
-    /// bootstrap, which lets go of every window. One that cannot be read is left out: its view
-    /// finds its window gone and reads it itself, telling its reader what went wrong.
+    /// bootstrap, which lets go of every window, and the newest of those a view is to open
+    /// ([`Sync::expect_place`]). One that cannot be read is left out: its view finds no window
+    /// and reads it itself, telling its reader what went wrong.
     pub(super) async fn read_places(&self) -> Vec<PlacedRead> {
         let mut places: Vec<(ChannelId, Place, bool)> = Vec::new();
         {
             let store = self.store();
+            let expected = self
+                .0
+                .state
+                .borrow_mut()
+                .expected_places
+                .take()
+                .unwrap_or_default();
             for (channel, watched) in &self.0.state.borrow().places {
                 let Some(watched) = watched.upgrade() else {
                     continue;
@@ -501,6 +528,11 @@ impl Sync {
                         .channel(*channel)
                         .is_some_and(|held| held.ty == ChannelType::Thread);
                     places.push((*channel, place, thread));
+                }
+            }
+            for channel in expected {
+                if places.iter().all(|(read, ..)| *read != channel) {
+                    places.push((channel, Place::Latest, false));
                 }
             }
         }

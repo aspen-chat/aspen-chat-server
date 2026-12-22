@@ -311,10 +311,12 @@ fn a_bootstrap_installs_what_it_read_then_the_replay_takes_it_live() {
     );
     h.sync.start();
     h.run();
+    // The stream connects beside the bootstrap and has caught up by the time it is installed.
     assert_eq!(
         *h.heard.statuses.borrow(),
-        vec![Status::Bootstrapping, Status::Connecting, Status::Live]
+        vec![Status::Bootstrapping, Status::Live]
     );
+    assert_eq!(h.connector.sent.borrow().len(), 1);
     assert_eq!(
         h.sync.store().me().map(|me| me.id.0.to_string()),
         Some(ME.to_owned())
@@ -408,8 +410,9 @@ fn what_a_replay_told_before_its_connection_was_lost_is_applied() {
 
 #[test]
 fn a_replay_that_may_lack_events_reads_again_and_holds_what_arrives_meanwhile() {
-    // The rename arrives while the second read is in flight, whose answer was read before it:
-    // applied at once, the read's older name would be laid over it.
+    // The connection is made while the first read is in flight, and the rename arrives before
+    // the second read's answer, which was read before it: applied at once, or released between
+    // the two reads, the read's older name would be laid over it.
     let mut h = harness(
         |_| None,
         vec![Connection::open(vec![
@@ -428,7 +431,11 @@ fn a_replay_that_may_lack_events_reads_again_and_holds_what_arrives_meanwhile() 
     );
     assert!(h.sync.store().community(community_id()).is_some());
     assert_eq!(h.sync.status(), Status::Live);
-    assert!(h.heard.statuses.borrow().contains(&Status::Resyncing));
+    // The second read is part of the bootstrap, which nothing was shown from before it.
+    assert_eq!(
+        *h.heard.statuses.borrow(),
+        vec![Status::Bootstrapping, Status::Live]
+    );
 }
 
 #[test]
@@ -463,7 +470,8 @@ fn a_bootstrap_refused_while_busy_retries_no_sooner_than_asked() {
                 busy
             })
         },
-        vec![],
+        // Open, so that the stream's own reconnect waits are not among those slept.
+        vec![Connection::open(vec![])],
     );
     h.sync.start();
     h.run();
@@ -483,18 +491,24 @@ fn a_bootstrap_refused_while_busy_retries_no_sooner_than_asked() {
 fn a_bootstrap_refused_for_a_reason_that_will_not_pass_waits_for_the_person() {
     let mut h = harness(
         |request| (path(request) == "/api/v1/users/@me").then(|| problem(403, "forbidden")),
-        vec![],
+        // Open, so that the stream's own reconnect waits are not among those slept.
+        vec![Connection::open(vec![])],
     );
     h.sync.start();
     h.run();
     assert_eq!(h.sync.status(), Status::Failed);
     assert!(h.runtime.slept.borrow().is_empty());
+    // The stream was connected beside the bootstrap, and nothing it tells could be applied over
+    // what failed to be read.
+    assert_eq!(h.connector.sent.borrow().len(), 1);
+    assert_eq!(h.sync.0.stream.status(), crate::net::stream::Status::Closed);
 }
 
 #[test]
 fn only_messages_from_after_the_bootstrap_are_told_of_as_arrivals() {
     const OLD: &str = "01900000-0000-7000-8000-000000000001";
     const NEW: &str = "01900000-0000-7000-8000-000000000002";
+    // They arrive while the bootstrap reads, beside which the stream connects.
     let mut h = harness(
         |_| None,
         vec![Connection::open(vec![
@@ -763,6 +777,45 @@ fn a_window_that_cannot_be_read_with_a_bootstrap_is_left_to_its_view() {
 
 fn window_reads(h: &Harness) -> usize {
     h.asked(&format!("/api/v1/channels/{CHANNEL}/messages"))
+}
+
+#[test]
+fn a_place_expected_while_the_bootstrap_reads_is_read_with_it_and_opened_with_no_read() {
+    let mut h = harness(
+        history(Rc::new(Cell::new(200))),
+        vec![Connection::open(vec![ready(true, None), caught_up()])],
+    );
+    h.sync.start();
+    h.sync.expect_place(channel_id());
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    // No view asked for it: the bootstrap read it.
+    assert_eq!(window_reads(&h), 1);
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 1);
+    assert_eq!(window_ids(&h), nth_messages(151..=200));
+    // Nothing is expected once the bootstrap is installed: the view reads for itself.
+    h.sync
+        .expect_place(serde_json::from_value(json!(channel_at(2))).unwrap());
+    assert!(h.sync.0.state.borrow().expected_places.is_none());
+}
+
+#[test]
+fn a_bootstrap_reads_the_windows_of_no_more_places_than_expected_places_max() {
+    let mut h = harness(|_| None, vec![Connection::open(vec![])]);
+    h.sync.start();
+    for n in 1..=EXPECTED_PLACES_MAX + 2 {
+        h.sync
+            .expect_place(serde_json::from_value(json!(channel_at(n))).unwrap());
+    }
+    h.sync.expect_place(channel_id());
+    h.run();
+    let read: Vec<usize> = (1..=EXPECTED_PLACES_MAX + 2)
+        .map(|n| h.asked(&format!("/api/v1/channels/{}/messages", channel_at(n))))
+        .collect();
+    let mut expected = vec![1; EXPECTED_PLACES_MAX];
+    expected.extend([0, 0]);
+    assert_eq!(read, expected);
 }
 
 #[test]
@@ -1808,6 +1861,34 @@ fn a_change_to_the_plugins_run_reads_them_again() {
     installed.set(true);
     h.sync.on_ephemeral(EphemeralEvent::PluginCatalogueChanged);
     h.run();
+    assert!(h.sync.store().plugin("org.example.checker").is_some());
+}
+
+#[test]
+fn a_connection_made_while_the_bootstrap_reads_reads_the_plugins_once_it_is_installed() {
+    let reads = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&reads);
+    let mut h = harness(
+        move |request| {
+            (path(request) == "/api/v1/plugins").then(|| {
+                counted.set(counted.get() + 1);
+                let plugins = if counted.get() > 1 {
+                    vec![record_json("plugin", json!({}))]
+                } else {
+                    Vec::new()
+                };
+                json(200, json!({ "data": plugins }))
+            })
+        },
+        vec![Connection::open(vec![ready(true, None), caught_up()])],
+    );
+    h.sync.start();
+    h.run();
+    assert_eq!(reads.get(), 2);
+    let paths = h.script.paths();
+    let last_read = paths.iter().rposition(|sent| sent == "/api/v1/plugins");
+    let me = paths.iter().position(|sent| sent == "/api/v1/users/@me");
+    assert!(last_read > me);
     assert!(h.sync.store().plugin("org.example.checker").is_some());
 }
 
