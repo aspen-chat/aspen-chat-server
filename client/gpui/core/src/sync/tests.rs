@@ -3721,6 +3721,46 @@ fn a_block_reads_again_the_read_state_of_every_dm_held() {
 }
 
 #[test]
+fn a_block_answered_after_its_event_and_a_slow_commit_is_read_again() {
+    let blocked = Rc::new(Cell::new(false));
+    let deployment = blocking_deployment(Rc::clone(&blocked), Rc::new(Cell::new(200)));
+    let block = format!("/api/v1/users/@me/blocks/{AUTHOR}");
+    let mut h = live(
+        move |request| {
+            if path(request) == block && request.method == crate::net::Method::Put {
+                return Some(json(
+                    201,
+                    json!({ "user": AUTHOR, "createdAt": "2026-01-01T00:00:00Z" }),
+                ));
+            }
+            deployment(request)
+        },
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.load_more_dms()).is_ok());
+    h.sync.on_event(blocked_event(true));
+    h.run();
+    h.commit();
+    assert_eq!(
+        mentions(&h, 0),
+        Some(3),
+        "the event's read came before the commit"
+    );
+    blocked.set(true);
+    assert!(
+        h.pool
+            .run_until(h.sync.set_blocked(author_id(), true))
+            .is_ok()
+    );
+    h.run();
+    assert_eq!(
+        (mentions(&h, 0), mentions(&h, 1)),
+        (Some(0), Some(0)),
+        "the answer, which proves the commit, reads again though the store held the block"
+    );
+}
+
+#[test]
 fn a_block_reads_again_the_reactions_of_windows_shown_and_of_the_rest_once_shown() {
     let blocked = Rc::new(Cell::new(false));
     let deployment = blocking_deployment(Rc::clone(&blocked), Rc::new(Cell::new(200)));

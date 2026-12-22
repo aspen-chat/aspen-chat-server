@@ -392,7 +392,8 @@ struct State {
     expected_places: Option<Vec<ChannelId>>,
     reload_attempt: u32,
     reload: Option<Abort>,
-    /// Reading again what a block changed, waiting to try once more after a read failed.
+    /// Reading again what a block changed: waiting for it to commit, reading, or waiting to try
+    /// once more after a read failed.
     block_reread: Option<Abort>,
     stream_task: Option<Abort>,
     /// Each channel's read of its window on its way, by the number that tells it from the next.
