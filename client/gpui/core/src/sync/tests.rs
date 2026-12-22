@@ -1174,41 +1174,32 @@ fn whom_to_watch_is_told_again_once_what_it_follows_settles() {
 }
 
 /// What happens while a request is on its way, run as the deployment answers it.
-type Meanwhile = Box<dyn FnOnce()>;
-
 #[test]
-fn a_channels_online_count_is_read_when_shown_and_a_count_told_since_wins() {
+fn a_channels_online_count_is_told_by_the_stream_and_never_read() {
     let presence = format!("/api/v1/channels/{CHANNEL}/presence");
-    let during: Rc<RefCell<Option<Meanwhile>>> = Rc::default();
-    let hook = Rc::clone(&during);
-    let answered = presence.clone();
-    let mut h = live(
-        move |request| {
-            (path(request) == answered).then(|| {
-                if let Some(meanwhile) = hook.borrow_mut().take() {
-                    meanwhile();
-                }
-                json(200, json!({ "online": 3 }))
-            })
-        },
-        vec![],
-    );
+    let mut h = live(|_| None, vec![]);
+    h.forget_told();
     let watch = h.sync.watch_channel_presence(channel_id());
     h.run();
-    assert_eq!(h.sync.store().channel_online(channel_id()), Some(3));
-    drop(watch);
-    let (sync, runtime) = (h.sync.clone(), Rc::clone(&h.runtime));
-    *during.borrow_mut() = Some(Box::new(move || {
-        runtime.now.set(NOW + 1_000);
-        sync.on_ephemeral(EphemeralEvent::ChannelOnline {
-            channel_id: channel_id(),
-            online: 7,
-        });
+    assert!(h.told().contains(&ClientMessage::Viewing {
+        channel_ids: vec![channel_id()],
     }));
-    let _watch = h.sync.watch_channel_presence(channel_id());
-    h.run();
-    assert_eq!(h.asked(&presence), 2);
+    h.sync.on_ephemeral(EphemeralEvent::ChannelOnline {
+        channel_id: channel_id(),
+        online: 7,
+    });
     assert_eq!(h.sync.store().channel_online(channel_id()), Some(7));
+    drop(watch);
+    let _watch = h.sync.watch_channel_presence(channel_id());
+    h.sync.on_ephemeral(EphemeralEvent::PresenceWatching);
+    h.run();
+    h.pass(PRESENCE_READ_MS, PRESENCE_POLL);
+    assert_eq!(
+        h.asked("/api/v1/users/statuses"),
+        2,
+        "the whole reads went on"
+    );
+    assert_eq!(h.asked(&presence), 0);
 }
 
 #[test]
@@ -1684,6 +1675,66 @@ fn a_change_to_the_plugins_run_reads_them_again() {
     h.sync.on_ephemeral(EphemeralEvent::PluginCatalogueChanged);
     h.run();
     assert!(h.sync.store().plugin("org.example.checker").is_some());
+}
+
+/// A `ready` for a first connection whose deployment runs the plugin catalogue `revision`.
+fn ready_naming_catalogue(revision: &str) -> Incoming {
+    let Incoming::Text(text) = ready(true, None) else {
+        unreachable!()
+    };
+    let mut frame: Value = serde_json::from_str(&text).unwrap();
+    frame["pluginCatalogue"] = json!(revision);
+    Incoming::Text(frame.to_string())
+}
+
+#[test]
+fn a_new_connection_reads_the_plugins_again_only_when_their_revision_moved() {
+    let revision = Rc::new(RefCell::new("first"));
+    let answers = Rc::clone(&revision);
+    let named = ["first", "first", "second", "second"];
+    let last = named.len() - 1;
+    let mut h = harness(
+        move |request| {
+            (path(request) == "/api/v1/plugins")
+                .then(|| json(200, json!({ "data": [], "revision": *answers.borrow() })))
+        },
+        named
+            .into_iter()
+            .enumerate()
+            .map(|(at, named)| {
+                let frames = vec![ready_naming_catalogue(named), caught_up()];
+                if at == last {
+                    Connection::open(frames)
+                } else {
+                    Connection::ending(frames)
+                }
+            })
+            .collect(),
+    );
+    h.sync.start();
+    h.run();
+    let reconnect = |h: &mut Harness| {
+        for wait in h.runtime.waiting() {
+            h.runtime.end_waits(wait);
+        }
+        h.run();
+        h.asked("/api/v1/plugins")
+    };
+    let bootstrapped = h.asked("/api/v1/plugins");
+    assert_eq!(bootstrapped, 1, "the bootstrap reads the catalogue");
+    assert_eq!(
+        reconnect(&mut h),
+        bootstrapped,
+        "the same revision is not read again"
+    );
+    *revision.borrow_mut() = "second";
+    assert_eq!(
+        reconnect(&mut h),
+        bootstrapped + 1,
+        "a revision that moved is"
+    );
+    assert_eq!(reconnect(&mut h), bootstrapped + 1);
+    assert_eq!(h.connector.sent.borrow().len(), named.len());
 }
 
 #[test]

@@ -81,10 +81,10 @@ among them, behind the online status's mark (`OnlineCount` in `ChannelHeader`).
   (`GET /channels/{channel}/presence`).
 - `useChannelOnline` asks `AspenSync.watchChannelPresence` to keep the count current while the
   header is shown. It names the channel in `viewing` as `watchTyping` does, and the stream tells
-  `channelOnline` frames as the count changes with someone's presence.
-- The count is read at once, then every `PRESENCE_POLL_MS` (thirty seconds) for changes the stream
-  does not tell (members and roles), into `RecordStore.channelOnline`. A read sent before the stream
-  last told the count does not replace it (`setChannelOnline`'s `since`).
+  `channelOnline` frames at once and as the count changes, at most once each ten seconds.
+- This client also reads the count at once, then every `PRESENCE_POLL_MS` (thirty seconds), into
+  `RecordStore.channelOnline`, though the stream tells it every change. A read sent before the
+  stream last told the count does not replace it (`setChannelOnline`'s `since`).
 
 ## Drawing a status
 

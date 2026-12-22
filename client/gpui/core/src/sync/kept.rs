@@ -118,8 +118,14 @@ impl Sync {
             if !sync.current(generation) {
                 return Ok(());
             }
-            sync.0.state.borrow_mut().plugin_load = None;
+            let mut state = sync.0.state.borrow_mut();
+            state.plugin_load = None;
+            // What a failed read leaves held is of no known revision, so the next `ready` reads
+            // the catalogue again.
+            state.plugin_revision = None;
+            drop(state);
             let plugins = read?;
+            sync.0.state.borrow_mut().plugin_revision = plugins.revision;
             sync.write(|store| store.set_plugins(plugins.data));
             Ok(())
         });

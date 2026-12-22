@@ -196,8 +196,9 @@ To everyone else it answers `offline`. The member sample leaves out those who bl
 ## Online count of a channel
 
 `GET /channels/{channel}/presence` (`app::channel_presence`) counts how many people are online in a
-channel, and `channelOnline` frames tell a connection viewing it of changes. It counts those whose
-status is online or do not disturb, not away or invisible:
+channel, and `channelOnline` frames tell a connection viewing it the count, at once and as it
+changes, at most once each ten seconds. It counts those whose status is online or do not disturb,
+not away or invisible:
 
 - among the community's members who may view the channel (`app::visibility::viewers`); or
 - among a DM's recipients;
@@ -239,45 +240,55 @@ It costs as much as the number connected.
 
 ### Telling of changes
 
-| Part    | Where                                                                       |
-| ------- | --------------------------------------------------------------------------- |
-| Logic   | `app::channel_presence::live`                                               |
-| Viewing | The client frame `viewing`, at most `event_feed::MAX_VIEWING` (8) channels  |
-| Telling | `ephemeral` frames of type `channelOnline`, `{channelId, online}`           |
-| Hints   | The presence hints of `aspen.presence` (above), read by a router per server |
-| Window  | `WINDOW` (two seconds)                                                      |
+| Part    | Where                                                                                                                                                                                                   |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Logic   | `app::channel_presence::live`                                                                                                                                                                           |
+| Viewing | The client frame `viewing`, at most `event_feed::MAX_VIEWING` (8) channels                                                                                                                              |
+| Telling | `ephemeral` frames of type `channelOnline`, `{channelId, online}`                                                                                                                                       |
+| Moves   | The presence hints of `aspen.presence` (above), and the event feed's changes to who may view what or belongs where (`OnlineFeed::moved`), read by a router per server                                   |
+| Windows | `WINDOW` (two seconds) between looks for the communities of hinted users; `TOLD_EVERY` (ten seconds) between two counts of a channel told to one connection, and between two countings of one community |
 
 1. Each connection's `viewing` list is looked up by a task of its own: `channel_access`, then where
    each channel is counted from (a community and its governing channel, or a DM and its recipients).
    A channel it may not view is left out. A channel looked up is not looked up again for five
    seconds (`LOOKED_UP_FOR`).
-2. One router per API server keeps which connections view which communities' channels and which DMs,
-   and reads every presence hint.
-3. Every window with hints, it finds in one query per 5,000 hinted users which communities viewed
-   here they belong to (`community_user (community, "user")`); a DM is due when a hinted user is a
-   recipient. More than 65,536 hinted users between windows (`MAX_HINTED`) make every community
-   viewed here due.
-4. It counts at most 500 due communities a window (`COMMUNITIES_PER_WINDOW`), four at once, the rest
-   in the next. For each it reads who is online again (the `CommunityOnline` REST reads then reuse),
-   checks in one query that each reader may still view the channel (`visibility::may_view`), and
-   reads their blockers among those online in one more. A DM's count reads its recipients again, so
-   a reader who left is told nothing.
-5. Each connection is told a channel's count when it differs from what it was last told. A full
-   queue (four frames) drops it, and the next change tells it.
-
-What changes a count without changing anyone's presence (a member joining, leaving, or removed, a
-role or an override) is not told. The reference client reads the count when the header appears and
-with each presence poll (thirty seconds) for that, and keeps a count the stream told after a read
-was sent over what the read answers.
+2. One router per API server keeps which connections view which communities' channels and which DMs.
+3. A channel a connection begins to view is counted for it at once, from who of its community this
+   server last read online (`CommunityOnline`, as a REST read counts it), and told at once. So the
+   client reads no count over REST.
+4. What moves a count makes its community, or the DM, due:
+   - a presence hint: every window with hints, the router finds in one query per 5,000 hinted users
+     which communities viewed here they belong to (`community_user (community, "user")`), and a DM
+     is due when a hinted user is a recipient. More than 65,536 hinted users between windows
+     (`MAX_HINTED`) make every community viewed here due;
+   - the event feed (`app::event_feed`), as it follows the stream, for each change to who may view
+     what in a community (a role's permissions or its deletion, an override, a channel moved or
+     deleted, a category deleted, the owner, a resync), each membership made or ended and each
+     member's roles changed (on the member's own subject), and each DM whose people changed (whose
+     new people it follows from then). Such an event is published before its transaction commits, so
+     the community or DM is counted as soon as it may be and again one `TOLD_EVERY` later, by when
+     the change is in the database. A full queue (4,096) makes everything viewed here due.
+5. It counts at most 500 due communities a tick (`COMMUNITIES_PER_WINDOW`), four at once, the rest
+   later, and none counted in the last `TOLD_EVERY`, which waits for it to pass. For each it reads
+   who is online again (the `CommunityOnline` REST reads then reuse), checks in one query that each
+   reader may still view the channel (`visibility::may_view`), and reads their blockers among those
+   online in one more. A connection's DMs are counted at most once a `TOLD_EVERY` too, from their
+   recipients read again, so a reader who left is told nothing.
+6. Each connection is told a channel's count when it differs from what it was last told, at most
+   once each `TOLD_EVERY`. A count that changes within it waits, the latest replacing the last, and
+   is told as it ends, unless it came back to what was told. One that finds the connection's queue
+   (four frames) full waits for the next tick, a second later.
 
 #### Cost
 
-- A community is read at most once a window on each server where a connection views one of its
-  channels and one of its members' presence changed: the reading REST counts make anyway, one query
-  for who may view, and one for blocks.
+- A community is read at most once a `TOLD_EVERY` on each server where a connection views one of its
+  channels and something moved its count: the reading REST counts make anyway, one query for who may
+  view, and one for blocks. A channel newly viewed costs those two queries for its viewer alone,
+  from what is held of the community.
 - Finding the communities is one query per window per server for every 5,000 hinted users.
-- Memory is one entry per connection per channel viewed (at most eight) and the hinted users held
-  between windows (at most 65,536).
+- Memory is one entry per connection per channel viewed (at most eight) with the count it waits to
+  tell, the hinted users held between windows (at most 65,536), and when each community viewed here
+  was last counted.
 
 ### The member sample
 
@@ -304,16 +315,22 @@ invisible. Each server keeps a community's for ten seconds the same way.
    again within ten seconds may be told by a decision kept from before); meanwhile the watcher's
    client drops the member with the community's events, and so stops watching them. A reader who may
    no longer view a channel is told no more of its count from the next counting, whatever their
-   client still names in `viewing`, and a REST read is refused. A sign-out, a password change, a ban
-   from the deployment, or an account deleted closes the watcher's streams, which ends their
-   watches.
+   client still names in `viewing`, and a REST read is refused; the change that took it, a role's,
+   an override's, or the membership's end, makes that counting due at once (`OnlineFeed::moved`),
+   and those who still view the channel are told the count without them. A sign-out, a password
+   change, a ban from the deployment, or an account deleted closes the watcher's streams, which ends
+   their watches.
 4. **When it is gained, how does a client already open find out without a reload?** It watches whom
    it now shows, and is told each of them at the next telling, as a user its watch list adds is; on
-   a new connection, it reads them whole.
+   a new connection, it reads them whole. A count is told at once for a channel a connection begins
+   to view, and a change that lets more view a channel (a role, an override, a member joining) makes
+   its community due, so those already viewing it are told the count with them.
 5. **Does every path that changes it announce it?** Every change to a key or override hints, at once
    or by a timer at its expiry, kept on the server that set it and on every server that watches the
    user, so no one server's restart loses it. A change to who may learn it hints only for a block;
-   the rest are caught at the next change, or the client's next whole read.
+   the rest are caught at the next change, or the client's next whole read. Every change to who
+   counts in a channel is an event of the stream, which each server's event feed reads whole and
+   hands the router (`moves_online_counts` decides each by name).
 6. **Is it published inside the transaction that makes the change?** Hints from overrides and blocks
    are made once the transaction commits; the rest change Valkey, which has no transaction. A hint
    is published on core NATS and lost with no harm beyond lateness.

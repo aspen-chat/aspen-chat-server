@@ -66,3 +66,10 @@ plugins (`/admin/plugins`, `/admin/plugin-order`).
    is every signed-in user's. The client reads `GET /plugins` again and drops the annotations,
    cards, and community plugin settings of plugins no longer listed. A client that loads after the
    change reads the new catalogue as it starts.
+5. A client that was not connected meanwhile hears of it as it connects again: `GET /plugins`
+   answers the catalogue's `revision`, and every `ready` names the revision its server runs
+   (`pluginCatalogue`). A client reads the catalogue again only when the two differ, so a reconnect
+   costs no read unless the plugins changed. The revision is a hash of what each API server loaded
+   (`Plugins::catalogue_revision`: each plugin's id, `updated_at`, component digest, mode, granted
+   permissions, and principal, in order), so every server that runs the same plugins names the same
+   one, and a client moving between them reads nothing again.
