@@ -327,12 +327,45 @@ async function playing({ signed_in, launch_own }, backend) {
   await app.find(/./, "Dialog");
   await app.page.waitForTimeout(500);
   await app.shot(`${backend}-dialog`);
-  const [[, dimmed], [over]] = await app.colours({ x, y, width, height }, [
-    [0.99, 0.9],
-    [0.4, 0.3],
-  ]);
+  const [[, dimmed]] = await app.colours({ x, y, width, height }, [[0.99, 0.9]]);
   assert.ok(dimmed < 198 && dimmed > 100, `the dialog does not dim it: ${dimmed}`);
-  assert.ok(over > 200, `the dialog is under it: ${over}`);
+  // Where the dialog's card lies over the player, nothing of the player shows, dimmed or not,
+  // whatever of the card's (its ground, words, or fields) is drawn there. The card is read as the
+  // box around what the dialog holds, since the dialog's own node covers the dimmed window too.
+  const tree = await app.tree();
+  const held = [];
+  for (let reached = tree.all(/./, "Dialog")[0].children; reached.length > 0;) {
+    const found = tree.nodes.filter(({ key }) => reached.includes(key));
+    held.push(...found);
+    reached = found.flatMap(({ children }) => children);
+  }
+  const boxes = held.map(({ bounds }) => bounds).filter(({ width, height }) => width && height);
+  const card = {
+    x: Math.min(...boxes.map((b) => b.x)),
+    y: Math.min(...boxes.map((b) => b.y)),
+  };
+  card.width = Math.max(...boxes.map((b) => b.x + b.width)) - card.x;
+  card.height = Math.max(...boxes.map((b) => b.y + b.height)) - card.y;
+  const left = Math.max(x, card.x) + 4;
+  const top = Math.max(y, card.y) + 4;
+  const shared = {
+    x: left,
+    y: top,
+    width: Math.min(x + width, card.x + card.width) - 4 - left,
+    height: Math.min(y + height, card.y + card.height) - 4 - top,
+  };
+  assert.ok(
+    shared.width > 40 && shared.height > 40,
+    `the dialog covers too little of the player to tell: ${JSON.stringify([shared, card])}`,
+  );
+  const cells = Array.from({ length: 12 }, (_, at) => (at + 0.5) / 12);
+  const showing = (
+    await app.colours(
+      shared,
+      cells.flatMap((down) => cells.map((across) => [across, down])),
+    )
+  ).filter(([red, green, blue]) => green - red > 60 && green - blue > 60);
+  assert.deepEqual(showing, [], "the player shows through the dialog");
   await mouse.click(x + width - 5, y + height / 2);
   await app.gone(/./, "Dialog");
   assert.equal(
