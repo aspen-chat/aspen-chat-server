@@ -923,27 +923,22 @@ fn tile(
         .p_3()
         .gap_1()
         .rounded_lg()
-        .bg(tokens.surface_sunken)
-        .border_1()
-        .border_color(tokens.line)
-        .child(speaking_ring(participant.speaking, px(1.), px(-1.), cx))
+        .bg(tokens.surface_raised)
+        .child(speaking_ring(participant.speaking, px(1.), px(0.), cx))
         .child(
-            div()
+            v_flex()
                 .flex_1()
-                .flex()
+                .min_h_0()
                 .items_center()
                 .justify_center()
+                .gap(px(6.))
                 .child(ringed(
                     avatar(&name, icon, AvatarSize::Lg, sync, cx),
                     participant.speaking,
                     &name,
                     cx,
-                )),
-        )
-        .child(
-            marks(sync, participant, name.clone(), false, cx)
-                .text_sm()
-                .into_any_element(),
+                ))
+                .child(marks(sync, participant, name.clone(), false, cx)),
         );
     #[cfg(calls)]
     {
@@ -1076,7 +1071,7 @@ fn camera_tile(
         .gap_1()
         .child(picture)
         .when(!fills, |tile| {
-            tile.child(marks(sync, participant, name, false, cx).text_sm())
+            tile.child(marks(sync, participant, name, false, cx))
         });
     if fills {
         return super::menu::with_participant_menu(
@@ -1198,8 +1193,9 @@ fn expand_button(
 }
 
 /// A person's name and marks, the sidebar's: on hold, muted, deafened, sharing, and blocked or
-/// else muted for this user; `over_picture`, all but muted for this user in white, as the name
-/// is there.
+/// else muted for this user. Under a tile's avatar or picture, the name is centred with the marks
+/// on a line under it (`ParticipantTile`'s `Identity` and marks); `over_picture`, they follow it on
+/// one line, all but muted for this user in white, as the name is there.
 fn marks(
     sync: &Sync,
     participant: &VoiceParticipantState,
@@ -1222,12 +1218,17 @@ fn marks(
         )
     };
     let muted_for_me = !me && sync.preferences().device(&user_muted(user));
-    h_flex()
+    let name = div().min_w_0().truncate().child(name);
+    let (beside, above) = if over_picture {
+        (Some(name.flex_1()), None)
+    } else {
+        (None, Some(name.max_w_full()))
+    };
+    let line = h_flex()
         .flex_row_dir(cx)
-        .id(ElementId::Name(format!("voice-marks-{}", user.0).into()))
         .gap_1()
         .items_center()
-        .child(div().flex_1().min_w_0().truncate().child(name))
+        .children(beside)
         .when(participant.held, |line| {
             line.child(mark(Icon::PhonePause, tr::voice::held_mark(), faint))
         })
@@ -1256,7 +1257,18 @@ fn marks(
             } else {
                 line
             }
-        })
+        });
+    let id = ElementId::Name(format!("voice-marks-{}", user.0).into());
+    match above {
+        None => line.id(id),
+        Some(name) => v_flex()
+            .id(id)
+            .w_full()
+            .items_center()
+            .gap_1()
+            .child(name)
+            .child(line),
+    }
 }
 
 /// How much a rung person's tile is darkened, as the TypeScript client's `brightness-75`: a
@@ -1287,9 +1299,7 @@ fn ringing_tile(
         .items_center()
         .justify_center()
         .rounded_lg()
-        .bg(tokens.surface_sunken)
-        .border_1()
-        .border_color(tokens.line)
+        .bg(tokens.surface_raised)
         .relative()
         .child(avatar(&name, icon, AvatarSize::Lg, sync, cx))
         .child(div().max_w_full().truncate().text_sm().child(name))

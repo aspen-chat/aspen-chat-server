@@ -172,7 +172,11 @@ the other's files or both run the same vectors.
   before Noto Sans, none of which a Linux browser has, so there it draws what Intel One Mono lacks
   in Noto Sans. A family the app adds hides the system's faces of the same name, as an `@font-face`
   rule hides a browser's, so an Intel One Mono the system has installed, of another release, never
-  draws in place of the bundled one (see `gpui_renderer_wgpu` in `client/gpui/forks/README.md`).
+  draws in place of the bundled one (see `gpui_renderer_wgpu` in `client/gpui/forks/README.md`). The
+  fields the TypeScript client sets in `font-mono` are in the code font too: a second factor's code,
+  invite codes, the codes mailed to verify an address or reset a password, a device link's typed
+  code, an identity provider's issuer, client id, and secret, and the Markdown of the deployment's
+  documents and newsletter.
 
 - **The reader's fonts** ([fonts.md](fonts.md), The user's own fonts), on Linux, FreeBSD, and macOS,
   and in a browser, where GPUI's text system reads faces from memory. Settings' Fonts
@@ -213,9 +217,10 @@ the other's files or both run the same vectors.
 - **The emoji.** `core`'s build script reads the language list of the TypeScript client's
   `emojiData.ts` and, for each, the data file of its picker (`emoji-picker-react`'s
   `dist/data/emojis-<tag>.json`, which `pnpm install` lays out) that the list loads: every unicode
-  emoji with its category and skin tones, built in once, and each language's category headings and
-  names, deflated and unpacked the first time a reader needs them (`core::emoji::data`). The picker
-  and the colon completion search the same names the TypeScript client's do.
+  emoji with its category (a `Category`, by which the picker's buttons choose their line drawings)
+  and skin tones, built in once, and each language's category headings and names, deflated and
+  unpacked the first time a reader needs them (`core::emoji::data`). The picker and the colon
+  completion search the same names the TypeScript client's do.
 - **The preferences.** `core::preferences` keeps the TypeScript client's `PreferenceStore` keys, in
   its shapes and under its storage prefix, so either client reads what the other wrote: the account
   scope on the deployment, read with the bootstrap and again on `userPreferencesChanged` when that
@@ -3263,7 +3268,8 @@ desktop's; In a browser, below, says where the web build differs.
     shows has a tile of its own, tiled first, as `ScreenTile` draws a camera: the picture at the
     camera's own shape (16:9 until a frame comes), as wide as four avatar tiles and their gaps, or
     the row where it is narrower, and no taller than 70% of the window, ringed while they speak,
-    with their name and marks under it; the rest have a tile of their avatar. A tile's width is
+    with their name centred under it and their marks under that; the rest have a tile of their
+    avatar on the raised ground, its name and marks centred under it the same way. A tile's width is
     given to the element that opens its call menu (`calls::menu::with_participant_menu`), which is
     what the row lays out. The large screen and each camera tile have a button, and a double click,
     that makes the picture full screen, and F does for the large screen while focus is anywhere on

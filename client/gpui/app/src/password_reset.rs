@@ -8,7 +8,7 @@
 
 use crate::failure::failure_text;
 use crate::manage::{failed, hint};
-use crate::security::{field, short_password};
+use crate::security::{code_field, field, short_password};
 use crate::sign_in::title;
 use crate::signed_out::Go;
 use aspen_client_api::ProblemCode;
@@ -258,7 +258,7 @@ impl Render for PasswordReset {
                 v_flex()
                     .gap_4()
                     .child(hint(tr::email::reset_code_prompt(masked), cx))
-                    .child(field(
+                    .child(code_field(
                         "reset-code-error",
                         tr::email::code_label(),
                         &self.code,

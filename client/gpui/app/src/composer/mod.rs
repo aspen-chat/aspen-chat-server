@@ -794,6 +794,7 @@ impl Render for Composer {
         let paste = self.this.clone();
         let frame = self.field.frame("message-box", cx);
         let smiley = field::smiley(&self.field, 20., CONTROL, cx.tokens().ink_muted, cx).outline();
+        let note_ink = cx.theme().muted_foreground;
         let theme = cx.theme();
         let form = v_flex()
             .px_4()
@@ -806,17 +807,6 @@ impl Render for Composer {
             .children(held)
             .children(reply_bar)
             .children(schedule_bar)
-            .children(echo_target.map(|target| {
-                Checkbox::new("echo-to-parent")
-                    .label(tr::threads::echo_to_parent(target))
-                    .checked(self.echo)
-                    .small()
-                    .on_click(cx.listener(|composer, checked: &bool, _, cx| {
-                        composer.echo = *checked;
-                        composer.note_draft(cx);
-                        cx.notify();
-                    }))
-            }))
             .children(self.error.clone().map(|error| {
                 div()
                     .id("composer-failed")
@@ -879,7 +869,20 @@ impl Render for Composer {
                     .child(smiley)
                     .child(self.send_button(can_send, cx)),
             )
-            .children(field::length_note(note, cx));
+            .children(field::length_note(note, cx))
+            // Below the box, in the muted ink of a note on it.
+            .children(echo_target.map(|target| {
+                Checkbox::new("echo-to-parent")
+                    .label(tr::threads::echo_to_parent(target))
+                    .checked(self.echo)
+                    .small()
+                    .text_color(note_ink)
+                    .on_click(cx.listener(|composer, checked: &bool, _, cx| {
+                        composer.echo = *checked;
+                        composer.note_draft(cx);
+                        cx.notify();
+                    }))
+            }));
         // The keyboard is beside the form, not in it, so Enter in its search reaches no box.
         v_flex()
             .child(typing_line)

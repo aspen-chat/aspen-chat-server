@@ -10,6 +10,7 @@
 use super::parts::{read_failed, section};
 use crate::embed::BrowserView;
 use crate::failure::failure_text;
+use crate::fonts::CodeFont as _;
 use crate::layout::BesideLarge as _;
 use crate::manage::{Send, failed, field_label, open_confirm_then};
 use crate::theme::ActiveTokens as _;
@@ -493,7 +494,12 @@ impl Newsletter {
                 v_flex()
                     .gap_1()
                     .child(field_label(tr::email::post_body()))
-                    .child(Textarea::new(&editor.body).aria_label(tr::email::post_body()))
+                    // Markdown, in the code font, as the TypeScript client's is (`font-mono`).
+                    .child(
+                        Textarea::new(&editor.body)
+                            .code_font(cx)
+                            .aria_label(tr::email::post_body()),
+                    )
                     .child(
                         div()
                             .text_xs()

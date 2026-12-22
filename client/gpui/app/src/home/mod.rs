@@ -1674,7 +1674,12 @@ impl Render for Home {
                 .role(if show_main { Role::Region } else { Role::Main })
                 .aria_label(self.sidebar_title())
                 .relative()
-                .bg(tokens.surface_raised)
+                // A personal page's rail is on the sunken ground, its heading and user bar too, as
+                // the TypeScript client's `RailPage` is.
+                .bg(match (&self.admin, &self.personal) {
+                    (None, Some(_)) => tokens.surface_sunken,
+                    (Some(_), _) | (None, None) => tokens.surface_raised,
+                })
                 .border_color(tokens.line)
                 .map(|sidebar| match (above, show_main) {
                     (true, _) => sidebar.w_full().flex_none().border_b_1(),

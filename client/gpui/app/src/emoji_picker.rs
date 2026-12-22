@@ -20,8 +20,10 @@
 use crate::bottom_sheet;
 use crate::custom_emoji::Glyph;
 use crate::fonts;
+use crate::icons::Icon;
 use crate::layout::touch_only;
-use aspen_client_core::emoji::data::{self, Names, SkinTone, picker_finds};
+use crate::theme::ActiveTokens as _;
+use aspen_client_core::emoji::data::{self, Category, Names, SkinTone, picker_finds};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::sync::Sync;
 use aspen_wire::{CommunityId, CustomEmojiId};
@@ -105,8 +107,35 @@ enum Pickable {
 
 /// A category and the emoji shown in it.
 struct Section {
+    kind: Kind,
     heading: String,
     cells: Vec<Pickable>,
+}
+
+/// Which emoji a section holds.
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    Community,
+    Unicode(Category),
+}
+
+impl Kind {
+    /// What its button is drawn as: `emoji-picker-react`'s line drawing of each, in Phosphor's.
+    fn icon(self) -> Icon {
+        match self {
+            Kind::Community => Icon::SmileySticker,
+            Kind::Unicode(category) => match category {
+                Category::SmileysPeople => Icon::Smiley,
+                Category::AnimalsNature => Icon::Cat,
+                Category::FoodDrink => Icon::Hamburger,
+                Category::TravelPlaces => Icon::Bus,
+                Category::Activities => Icon::TennisBall,
+                Category::Objects => Icon::TShirt,
+                Category::Symbols => Icon::MusicNotes,
+                Category::Flags => Icon::Flag,
+            },
+        }
+    }
 }
 
 /// One row of the list: a section's heading, or a run of its emoji.
@@ -219,13 +248,14 @@ impl EmojiPicker {
                 .collect();
             if !cells.is_empty() {
                 sections.push(Section {
+                    kind: Kind::Community,
                     heading: capitalized(&tr::emoji::custom_category()),
                     cells,
                 });
             }
         }
         let all = data::all();
-        for (category, heading) in names.headings.iter().enumerate() {
+        for category in Category::ALL {
             let cells: Vec<Pickable> = found
                 .iter()
                 .filter(|at| all[**at].category == category)
@@ -233,7 +263,8 @@ impl EmojiPicker {
                 .collect();
             if !cells.is_empty() {
                 sections.push(Section {
-                    heading: capitalized(heading),
+                    kind: Kind::Unicode(category),
+                    heading: capitalized(names.heading(category)),
                     cells,
                 });
             }
@@ -412,33 +443,21 @@ impl EmojiPicker {
         }
     }
 
-    /// The buttons that go to each category, each its first emoji, the chosen one marked.
+    /// The buttons that go to each category, each its line drawing, muted but for the one shown
+    /// and the one under the pointer, which are in the accent (`emoji-picker-react`'s `catBtn`).
     fn categories(&self, sections: &[Section], lines: &[Line], cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
+        let tokens = cx.tokens();
+        let (accent, muted): (Hsla, Hsla) = (tokens.accent.into(), tokens.ink_muted.into());
         let top = (self.scroll.0.borrow().base_handle.offset().y.abs() / CELL).floor() as usize;
         let showing = match lines.get(top) {
             Some(Line::Heading(section) | Line::Cells { section, .. }) => *section,
             None => 0,
         };
-        let store = self.sync.store();
-        let loopback = self.sync.client().loopback_plain_text();
         let buttons = sections.iter().enumerate().map(|(at, section)| {
             let heading_line = lines
                 .iter()
                 .position(|line| matches!(line, Line::Heading(s) if *s == at))
                 .unwrap_or(0);
-            let first = match section.cells.first() {
-                Some(Pickable::Unicode(at)) => div()
-                    .font(fonts::emoji_unscaled(cx))
-                    .text_size(px(18.))
-                    .child(data::all()[*at].glyph)
-                    .into_any_element(),
-                Some(Pickable::Custom(id)) => div()
-                    .size(px(18.))
-                    .child(Glyph::of(*id, self.community, &store, &self.sync, loopback).draw(cx))
-                    .into_any_element(),
-                None => div().into_any_element(),
-            };
             let current = at == showing;
             div()
                 .id(("emoji-category", at))
@@ -451,17 +470,14 @@ impl EmojiPicker {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded_md()
+                .rounded_full()
                 .cursor_pointer()
                 .tab_index(0)
-                .border_b_2()
-                .border_color(if current {
-                    theme.primary
-                } else {
-                    gpui_kit::transparent_black()
-                })
-                .hover(|button| button.bg(theme.accent))
-                .focus_visible(|button| button.bg(theme.accent))
+                .border_2()
+                .border_color(gpui_kit::transparent_black())
+                .text_color(if current { accent } else { muted })
+                .hover(|button| button.text_color(accent))
+                .focus_visible(|button| button.border_color(accent))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .on_click(cx.listener(move |picker, _, _, cx| {
                     picker
@@ -469,16 +485,20 @@ impl EmojiPicker {
                         .scroll_to_item(heading_line, ScrollStrategy::Top);
                     cx.notify();
                 }))
-                .child(first)
+                .child(section.kind.icon().sized(24.))
                 .test_support()
         });
-        h_flex().gap_0p5().px_1().children(buttons)
+        // Spread across the picker's width, as `emoji-picker-react`'s are.
+        h_flex().justify_around().gap_0p5().px_1().children(buttons)
     }
 
-    /// The skin tone control: the chosen tone's hand, which opens the six to choose from.
+    /// The skin tone control: the chosen tone's swatch, which opens the six to choose from, each
+    /// named as the hand in it is.
     fn tones(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
+        let edge = cx.tokens().ink_muted;
         let chosen = Self::tone(cx);
+        let choosing = self.choosing_tone;
         let hand = data::all()
             .iter()
             .find(|emoji| emoji.glyph == "✋")
@@ -496,14 +516,22 @@ impl EmojiPicker {
                 .justify_center()
                 .rounded_md()
                 .cursor_pointer()
-                .font(fonts::emoji_unscaled(cx))
                 .tab_index(0)
-                .text_size(px(20.))
                 .hover(|button| button.bg(theme.accent))
                 .focus_visible(|button| button.bg(theme.accent))
-                .when(tone == chosen, |button| button.bg(theme.list_active))
+                // Among the six, the chosen one is marked.
+                .when(choosing && tone == chosen, |button| {
+                    button.bg(theme.list_active)
+                })
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .child(glyph)
+                .child(
+                    div()
+                        .size(px(15.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(edge)
+                        .bg(swatch(tone)),
+                )
         };
         if !self.choosing_tone {
             return button(chosen, 0)
@@ -526,6 +554,18 @@ impl EmojiPicker {
             }))
             .into_any_element()
     }
+}
+
+/// The colour `emoji-picker-react` shows `tone` as (its `epr-tone-*` styles).
+fn swatch(tone: SkinTone) -> Rgba {
+    rgb(match tone {
+        SkinTone::Neutral => 0xffd225,
+        SkinTone::Light => 0xffdfbd,
+        SkinTone::MediumLight => 0xe9c197,
+        SkinTone::Medium => 0xc88e62,
+        SkinTone::MediumDark => 0xa86637,
+        SkinTone::Dark => 0x60463a,
+    })
 }
 
 /// The emoji `step` rows above or below emoji `at`, in its column where that row has one; `None`
@@ -676,10 +716,11 @@ impl Render for EmojiPicker {
                     .gap_1()
                     .p_1()
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.search).aria_label(tr::emoji_search())),
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.search)
+                                .prefix(Icon::MagnifyingGlass.sized(16.))
+                                .aria_label(tr::emoji_search()),
+                        ),
                     )
                     .child(tones),
             )

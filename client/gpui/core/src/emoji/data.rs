@@ -13,8 +13,7 @@ include!(concat!(env!("OUT_DIR"), "/emoji.rs"));
 #[derive(Debug)]
 pub struct EmojiRecord {
     pub glyph: &'static str,
-    /// Its category, by its place in the picker's order.
-    pub category: usize,
+    pub category: Category,
     /// For one that takes skin tones, its glyph in each, lightest first.
     pub tones: Option<[&'static str; 5]>,
 }
@@ -143,10 +142,17 @@ pub fn language_for(choice: &str, platform: &[String]) -> EmojiLanguage {
 /// One language's names of the picker's categories and emoji.
 #[derive(Debug)]
 pub struct Names {
-    /// Each category's heading, in the picker's order.
+    /// Each category's heading, in the order of [`Category::ALL`].
     pub headings: Vec<String>,
     /// Each emoji's names, by its place in [`all`]; the last is the fullest.
     pub emoji: Vec<Vec<String>>,
+}
+
+impl Names {
+    pub fn heading(&self, category: Category) -> &str {
+        // `Category` is declared in the order of `ALL`, which the headings are in.
+        &self.headings[category as usize]
+    }
 }
 
 static NAMES: LazyLock<Vec<OnceLock<Names>>> =
@@ -162,7 +168,7 @@ pub fn names(language: EmojiLanguage) -> &'static Names {
         let mut lines = text.lines();
         let headings = lines
             .by_ref()
-            .take(CATEGORY_COUNT)
+            .take(Category::ALL.len())
             .map(str::to_owned)
             .collect();
         let emoji = lines
@@ -257,9 +263,16 @@ mod tests {
         assert!(LANGUAGES.len() > 1);
         for (at, (tag, _)) in LANGUAGES.iter().enumerate() {
             let names = names(EmojiLanguage(at));
-            assert_eq!(names.headings.len(), CATEGORY_COUNT, "{tag}");
+            assert_eq!(names.headings.len(), Category::ALL.len(), "{tag}");
             assert_eq!(names.emoji.len(), EMOJI.len(), "{tag}");
             assert!(names.emoji.iter().all(|emoji| !emoji.is_empty()), "{tag}");
+        }
+    }
+
+    #[test]
+    fn each_category_is_declared_at_its_place_in_all() {
+        for (at, category) in Category::ALL.into_iter().enumerate() {
+            assert_eq!(category as usize, at, "{category:?}");
         }
     }
 
@@ -268,7 +281,7 @@ mod tests {
         let names = names(EmojiLanguage::english());
         let found = search_names(&names.emoji, "grinning", 3);
         assert_eq!(EMOJI[found[0]].glyph, "😀");
-        assert_eq!(names.headings[0], "people & body");
+        assert_eq!(names.heading(Category::SmileysPeople), "people & body");
     }
 
     #[test]
