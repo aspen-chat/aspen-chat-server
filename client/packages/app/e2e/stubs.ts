@@ -19,6 +19,7 @@ export function readyFrame(userId: string): string {
     catchUpFollows: false,
     serverTime: new Date().toISOString(),
     webClientBuild: null,
+    pluginCatalogue: null,
   };
   return JSON.stringify(frame);
 }

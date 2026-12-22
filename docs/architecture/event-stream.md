@@ -58,9 +58,11 @@ After `identify` the client sends only:
 
 ## What the server sends
 
-The server replies `{"type":"ready","userId":…,"resumed":bool,"serverTime":…}` (`serverTime` is the
-API server's clock as the frame is written, by which the client judges the times the server stamped)
-and then `{"type":"event","sequence":N,"event":{…}}` frames.
+The server replies `{"type":"ready","userId":…,"resumed":bool,"serverTime":…,"pluginCatalogue":…}`
+(`serverTime` is the API server's clock as the frame is written, by which the client judges the
+times the server stamped; `pluginCatalogue` the revision of the plugins it runs, by which the client
+tells whether to read `GET /plugins` again) and then `{"type":"event","sequence":N,"event":{…}}`
+frames.
 
 - `sequence` is the JetStream stream sequence. A client that reconnects with `resumeAfter` set to
   the last sequence it processed gets exactly the events it missed and `resumed: true` when that

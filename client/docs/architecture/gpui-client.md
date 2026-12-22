@@ -2460,7 +2460,15 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   the tray, or, on macOS, covered on the desktop), told to every deployment of every account
   (`Sync::set_shown`): out of sight the presence polls keep their time but read nothing, and coming
   back into sight reads at once, as `#pollPresence` does over `visibilitychange`. A sync made abroad
-  starts as its home stands.
+  starts as its home stands. The presence of everyone shown is read whole every two minutes
+  (`PRESENCE_POLL`); a channel's online count is never read: the header's channel is named in
+  `viewing`, and the stream tells its count at once and as it changes, at most once each ten seconds
+  (`app::channel_presence::live` on the server), where the TypeScript client reads it with every
+  thirty-second poll.
+- **The plugin catalogue** is read with each bootstrap and kept with the revision its read named
+  (`revision`). Each `ready` names the revision its server runs (`pluginCatalogue`), and the
+  catalogue is read again only when the two differ, or when a deployment names none; a bootstrap
+  that lands after a `ready` compares the same way.
 
 `app/examples/profiles.rs` drives these against a deployment as the other drivers do.
 

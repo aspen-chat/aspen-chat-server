@@ -217,6 +217,11 @@ pub enum ServerMessage<'a> {
         /// (a ring's `until`, a token's expiry, `replayedSince`), so a device whose clock is
         /// wrong does not misjudge them.
         server_time: chrono::DateTime<chrono::Utc>,
+        /// The revision of the plugin catalogue this server runs, as `GET /plugins` names it.
+        /// A client holding a catalogue of another revision, or none, reads it again; a change
+        /// while the connection is open is told by `pluginCatalogueChanged`. `null` from a
+        /// deployment that does not name it, whose client reads the catalogue on every `ready`.
+        plugin_catalogue: Option<String>,
     },
     /// One server event. `sequence` increases monotonically within a connection and is what
     /// the client hands back as `resumeAfter`.

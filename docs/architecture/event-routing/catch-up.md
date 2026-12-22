@@ -77,6 +77,11 @@ deployment stamped: `replayedSince` here, and a ring's `until`, a token's expiry
 `closesAt`, a mute's end. So a device whose clock is wrong reaches the answers of one whose clock is
 right. A client connecting to a server whose `ready` lacks it takes the two clocks to agree.
 
+`ready` names, as `pluginCatalogue`, the revision of the plugin catalogue the server runs, which
+`GET /plugins` answers beside the plugins: a change to it while the client was not connected was
+told to no stream it held, so a client holding another revision reads the catalogue again
+([Announcing changes](../plugins/installing.md#announcing-changes)).
+
 The replay is queued with the connection, so it is written right after `ready`, and a `caughtUp`
 frame (`Delivery::CaughtUp`) follows it, written whether or not the replay held anything. Every
 `event` after it happened live. A client connecting to a server whose `ready` lacks `catchUpFollows`

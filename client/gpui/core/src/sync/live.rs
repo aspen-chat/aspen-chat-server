@@ -23,12 +23,12 @@ pub const TYPING_REFRESH_MS: i64 = TYPING_REFRESH_SECONDS as i64 * 1000;
 /// How long someone is shown typing after they last said so: the server's
 /// `TYPING_EXPIRY_SECONDS`.
 pub const TYPING_EXPIRY_MS: i64 = TYPING_EXPIRY_SECONDS as i64 * 1000;
-/// How often the online counts of the channels shown are read while the sync is live.
-pub const PRESENCE_POLL: Duration = Duration::from_secs(30);
-/// How often, at most, the presence of everyone shown is read whole. The stream tells of
-/// changes to those watched as they happen (`watchPresence`); this read catches what it could
-/// not: a change lost on the way, and those beyond what one connection may watch.
+/// How often the presence of everyone shown is read whole while the sync is live. The stream
+/// tells of changes to those watched as they happen (`watchPresence`); this read catches what it
+/// could not: a change lost on the way, and those beyond what one connection may watch.
 pub const PRESENCE_READ_MS: i64 = 120_000;
+/// [`PRESENCE_READ_MS`], as the wait between reads.
+pub const PRESENCE_POLL: Duration = Duration::from_millis(PRESENCE_READ_MS as u64);
 /// How long changes to whom to watch settle before the server is told.
 pub(super) const WATCH_SETTLE: Duration = Duration::from_millis(250);
 /// How long a connection's first whole read of presence waits for the server to say it took up
@@ -251,24 +251,21 @@ impl Sync {
         }
     }
 
-    /// Keeps a channel's online count current while the [`PresenceWatch`] answered is held:
-    /// read at once when the sync is live, told by the stream as it changes while the channel
-    /// is shown (it holds a [`Viewing`]), and read again with every presence poll for what the
-    /// stream does not tell. Its community's members come first among those whose presence is
-    /// followed.
+    /// Keeps a channel's online count current while the [`PresenceWatch`] answered is held: the
+    /// stream tells it as the channel is shown (it holds a [`Viewing`]), at once and then as it
+    /// changes, at most once each ten seconds (`TOLD_EVERY` in the server's
+    /// `app::channel_presence::live`). Its community's members come first among those whose
+    /// presence is followed.
     pub fn watch_channel_presence(&self, channel: ChannelId) -> PresenceWatch {
         let viewing = self.watch_typing(channel);
-        let first = {
-            let mut state = self.0.state.borrow_mut();
-            let watchers = state.presence_channels.entry(channel).or_insert(0);
-            *watchers += 1;
-            *watchers == 1
-        };
+        *self
+            .0
+            .state
+            .borrow_mut()
+            .presence_channels
+            .entry(channel)
+            .or_insert(0) += 1;
         self.schedule_watching();
-        if first && self.status() == Status::Live {
-            let sync = self.clone();
-            self.spawn(async move { sync.load_channel_presence(channel).await });
-        }
         PresenceWatch {
             _viewing: viewing,
             sync: Rc::downgrade(&self.0),
@@ -355,10 +352,9 @@ impl Sync {
         self.spawn(async move { sync.poll_presence().await });
     }
 
-    /// Reads the online count of each channel shown and, at most every `PRESENCE_READ_MS`, the
-    /// presence of everyone shown, then again after `PRESENCE_POLL` for as long as the sync
-    /// stays live. A round while the app is hidden (`set_shown`), or whose limits cannot be read,
-    /// reads nothing and is tried again at the next.
+    /// Reads the presence of everyone shown, then again after `PRESENCE_POLL` for as long as the
+    /// sync stays live. A round while the app is hidden (`set_shown`), or whose limits cannot be
+    /// read, reads nothing and is tried again at the next.
     pub(super) async fn poll_presence(&self) {
         self.0.state.borrow_mut().presence_timer = None;
         if self.status() != Status::Live {
@@ -394,33 +390,17 @@ impl Sync {
             self.poll_presence_later();
             return;
         }
-        let ids = if read_due {
+        if read_due {
             self.0.state.borrow_mut().presence_read_at = Some(now);
-            self.store().presence_candidates()
-        } else {
-            Vec::new()
-        };
-        match self.limits().await {
-            Ok(limits) => {
-                let batch = limits.statuses_per_read.max(1) as usize;
-                let channels: Vec<ChannelId> = self
-                    .0
-                    .state
-                    .borrow()
-                    .presence_channels
-                    .keys()
-                    .copied()
-                    .collect();
-                let statuses = ids.chunks(batch).map(|batch| self.read_statuses(batch));
-                let counts = channels
-                    .into_iter()
-                    .map(|channel| self.load_channel_presence(channel));
-                futures::join!(
-                    futures::future::join_all(statuses),
-                    futures::future::join_all(counts),
-                );
+            let ids = self.store().presence_candidates();
+            match self.limits().await {
+                Ok(limits) => {
+                    let batch = limits.statuses_per_read.max(1) as usize;
+                    let reads = ids.chunks(batch).map(|batch| self.read_statuses(batch));
+                    futures::future::join_all(reads).await;
+                }
+                Err(error) => log::info!("presence poll skipped, its limits unread: {error}"),
             }
-            Err(error) => log::info!("presence poll skipped, its limits unread: {error}"),
         }
         if self.current(generation) && self.status() == Status::Live {
             self.poll_presence_later();
@@ -461,24 +441,6 @@ impl Sync {
             }
             Ok(_) => {}
             Err(error) => log::info!("reading presence failed: {error}"),
-        }
-    }
-
-    async fn load_channel_presence(&self, channel: ChannelId) {
-        let generation = self.0.state.borrow().generation;
-        let since = self.0.runtime.now_ms();
-        match self
-            .0
-            .client
-            .call(ops::get_channel_presence(&channel))
-            .await
-        {
-            Ok(read) if self.current(generation) => {
-                let online = read.online.max(0).unsigned_abs();
-                self.write(|store| store.set_channel_online(channel, online, since));
-            }
-            Ok(_) => {}
-            Err(error) => log::info!("reading a channel's online count failed: {error}"),
         }
     }
 

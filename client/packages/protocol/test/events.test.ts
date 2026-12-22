@@ -41,6 +41,7 @@ describe("ServerMessage validator", () => {
         replayedSince: null,
         serverTime: "2026-10-29T10:00:00Z",
         webClientBuild: null,
+        pluginCatalogue: null,
       }),
     ).toBe(true);
     expect(validate({ type: "caughtUp" })).toBe(true);
@@ -114,6 +115,7 @@ class FakeSocket {
         replayedSince: null,
         serverTime: "2026-10-29T10:00:00Z",
         webClientBuild: null,
+        pluginCatalogue: null,
         ...extra,
       }),
     });

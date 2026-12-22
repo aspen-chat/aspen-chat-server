@@ -61,6 +61,7 @@
 //! for all of them at once (`EventFeed::tell_everyone`: the installed plugins changed), written
 //! as an `ephemeral` frame.
 
+use crate::channel_presence::live::{Moved, OnlineFeed};
 use crate::context::GlobalServerContext;
 use crate::events::{
     CATEGORY_HEADER, CHANNEL_HEADER, CREATOR_HEADER, EVENT_HEADER, REQUIRES_HEADER, SubjectOwner,
@@ -613,6 +614,7 @@ impl EventFeed {
         shards: usize,
         retained_bytes: usize,
         caps: StreamCaps,
+        online: Arc<OnlineFeed>,
     ) -> Self {
         let (registrations, registrations_rx) = mpsc::channel(REGISTRATION_QUEUE);
         let (unregister, unregister_rx) = mpsc::unbounded_channel();
@@ -632,8 +634,11 @@ impl EventFeed {
             retained_bytes,
             registrations_rx,
             unregister_rx,
-            seen.clone(),
-            models_held.clone(),
+            Shared {
+                seen: seen.clone(),
+                held: models_held.clone(),
+                online,
+            },
         ));
         Self {
             registrations,
@@ -2539,6 +2544,45 @@ impl Models {
     }
 }
 
+/// What `event` may move the online counts of channels (`app::channel_presence::live`) by,
+/// though nobody's presence changed: a change to who may view what in a community or to who
+/// belongs to it, a member's roles there, or a DM's people. Each is told on the subject the feed
+/// reads it from; a membership, published on the community's subject and the member's own, is
+/// taken from the member's, where the feed reads it whole.
+fn moves_online_counts(event: &FeedEvent) -> Option<Moved> {
+    match event.owner {
+        SubjectOwner::Community(community) => match &event.change {
+            // Nobody viewed a channel before it was made.
+            Some(ModelChange::ChannelCreated { .. }) => None,
+            Some(
+                ModelChange::Owner(_)
+                | ModelChange::Role { .. }
+                | ModelChange::RoleDeleted(_)
+                | ModelChange::ChannelDeleted(_)
+                | ModelChange::ChannelCategory { .. }
+                | ModelChange::ChannelOverride { .. }
+                | ModelChange::CategoryOverride { .. }
+                | ModelChange::CategoryDeleted(_),
+            ) => Some(Moved::Community(community)),
+            None => event.resync.then_some(Moved::Community(community)),
+        },
+        SubjectOwner::User(_) => {
+            if let Some(dm) = &event.dm {
+                return Some(Moved::Direct {
+                    dm: dm.channel,
+                    recipients: dm.recipients.clone(),
+                });
+            }
+            event
+                .membership
+                .map(|(community, _)| community)
+                .or_else(|| event.roles.as_ref().map(|(community, _)| *community))
+                .map(Moved::Community)
+        }
+        SubjectOwner::Profile(_) => None,
+    }
+}
+
 /// Applies `event`'s change to `model` and attaches the model to the event as it then stands,
 /// and, for an event that changes it, as it stood before. Events already given models keep
 /// them. Answers whether the change changed the model, or `None` for an event that carries
@@ -2659,14 +2703,24 @@ fn vouch_loaded_window(
     }
 }
 
+/// What the dispatcher shares with the rest of the server as it follows the stream.
+struct Shared {
+    /// The last sequence it has seen.
+    seen: Arc<AtomicU64>,
+    /// Which communities' models it holds.
+    held: Held,
+    /// Told of each event that may move channels' online counts though nobody's presence
+    /// changed.
+    online: Arc<OnlineFeed>,
+}
+
 async fn dispatch(
     bus: Bus,
     shards: Vec<mpsc::Sender<ShardCommand>>,
     retained_bytes: usize,
     mut registrations: mpsc::Receiver<Register>,
     mut unregister: mpsc::UnboundedReceiver<u64>,
-    seen: Arc<AtomicU64>,
-    held: Held,
+    Shared { seen, held, online }: Shared,
 ) {
     let window_start = || Start::ByTime(time::OffsetDateTime::now_utc() - MAX_EVENT_AGE);
     let started = Instant::now();
@@ -2745,6 +2799,9 @@ async fn dispatch(
                 match event {
                     Some(mut event) => {
                         let resync = models.follow(&mut event);
+                        if let Some(moved) = moves_online_counts(&event) {
+                            online.moved(moved);
+                        }
                         let event = Arc::new(event);
                         for to in &shards {
                             tell(to, ShardCommand::Route(event.clone())).await;
@@ -5012,7 +5069,14 @@ mod tests {
         bus.create_or_update_stream(stream_config(1 << 20))
             .await
             .unwrap();
-        let feed = EventFeed::start(bus, 8, 2, 0, StreamCaps::new(&Default::default()));
+        let feed = EventFeed::start(
+            bus,
+            8,
+            2,
+            0,
+            StreamCaps::new(&Default::default()),
+            Arc::default(),
+        );
         let community = CommunityId::new();
         assert_eq!(feed.held.lacking(&[community]), vec![community]);
         let (first, _first_rx) = register(
@@ -5094,5 +5158,50 @@ mod tests {
         };
         let (event, _) = read(&delivered(subject, &carried, None)).ok().unwrap();
         assert_eq!(event.membership, None);
+    }
+
+    #[test]
+    fn online_counts_move_with_access_and_dm_people_alone() {
+        let community = CommunityId::new();
+        let user = UserId::new();
+        let channel = ChannelId::new();
+        let moved = |event: FeedEvent| moves_online_counts(&event);
+
+        let mut hidden = plain(1, SubjectOwner::Community(community), None);
+        hidden.change = Some(ModelChange::ChannelOverride {
+            channel,
+            role: RoleId::new(),
+            set: Some((Permissions::empty(), Permissions::VIEW_CHANNEL)),
+        });
+        assert_eq!(moved(hidden), Some(Moved::Community(community)));
+        let mut resync = plain(2, SubjectOwner::Community(community), None);
+        resync.resync = true;
+        assert_eq!(moved(resync), Some(Moved::Community(community)));
+        // A message, a reaction, or anything else that changes no access moves no count.
+        assert_eq!(
+            moved(plain(3, SubjectOwner::Community(community), None)),
+            None
+        );
+
+        let joined = plain(4, SubjectOwner::User(user), Some((community, true)));
+        assert_eq!(moved(joined), Some(Moved::Community(community)));
+        let mut promoted = plain(5, SubjectOwner::User(user), None);
+        promoted.roles = Some((community, vec![RoleId::new()].into()));
+        assert_eq!(moved(promoted), Some(Moved::Community(community)));
+        let recipients = vec![user, UserId::new()];
+        let mut dm = plain(6, SubjectOwner::User(user), None);
+        dm.dm = Some(DmChange {
+            channel,
+            recipients: recipients.clone(),
+        });
+        assert_eq!(
+            moved(dm),
+            Some(Moved::Direct {
+                dm: channel,
+                recipients
+            })
+        );
+        assert_eq!(moved(plain(7, SubjectOwner::User(user), None)), None);
+        assert_eq!(moved(plain(8, SubjectOwner::Profile(user), None)), None);
     }
 }

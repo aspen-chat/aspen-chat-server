@@ -975,6 +975,7 @@ class EventStream:
         ready = self.socket.receive(10)
         if not ready or ready.get("type") != "ready":
             raise Failed(f"the event stream answered {ready}, closed {self.socket.closed}")
+        self.ready: dict = ready
         self.events: list[dict] = []
         self.ephemeral: list[dict] = []
         # Each event whose frame said it widens the reader's access, with the community it named.
