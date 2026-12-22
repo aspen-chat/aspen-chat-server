@@ -139,7 +139,8 @@ pub const TAG_META: &str = "meta";
         poll::PollVote,
         scheduled_message::ScheduledMessageInclude,
         invite::InviteInclude,
-        invite::RegistrationInviteInclude
+        invite::RegistrationInviteInclude,
+        device_link::DeviceLinkStatus
     )),
     tags(
         (name = TAG_AUTH, description = "Signing in (password, second factor, passkey, or from another device by a QR code), re-verifying, signing out, and session refresh"),

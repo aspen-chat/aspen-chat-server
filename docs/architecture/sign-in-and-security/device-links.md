@@ -30,14 +30,37 @@ replace its sign-in.
 3. One scan or entry takes it: `SET NX` on a scan key. Of two devices taking it at once, one wins
    and the other gets `deviceLinkUsed`, which tells someone whose screen was photographed.
 4. The giver confirms the receiver by the name it gave, with a tap: `PUT …/approval`. The giver of
-   an offer asks `GET …/{link}` every couple of seconds to learn it was taken.
+   an offer asks `GET …/{link}` to learn it was taken, waiting for it (see
+   [Waiting for the other side](#waiting-for-the-other-side)).
 5. For a request taken by a typed code, the receiver confirms the giver's account (see
    [Confirming the giver](#confirming-the-giver)).
-6. The receiver claims its sign-in with the verifier: `POST …/claim`, every couple of seconds. It
-   returns the progress, then the sign-in, once.
+6. The receiver claims its sign-in with the verifier: `POST …/claim`, waiting likewise. It returns
+   the progress, then the sign-in, once.
 
 Only the receiver can claim. A giver approving a stranger's request, or a stranger holding a
 photographed code, gets no session.
+
+## Waiting for the other side
+
+Both reads a side makes while it waits for the other, `GET …/{link}` and `POST …/claim`, take
+`?wait=` (seconds) and `?status=` (`waiting`, `scanned`, or `approved`, the status the caller last
+heard), as [The REST API](../rest-api.md#reads-that-wait-for-a-change) describes.
+
+- The read answers at once when the link already stands otherwise, as soon as it moves on, or after
+  the wait with how it stands then. The wait is at most `MOST_WAIT_SECONDS` (25), and less where
+  `[connections] request_seconds` leaves less than five seconds after it.
+- Every step that changes a link (a scan or an entry, the approval, a cancel, a claim) publishes an
+  empty message on `aspen.device-links.{digest}`, the digest of the link's id, so the bus never
+  carries the secret. A waiting read subscribes before it first reads the link, and the bus confirms
+  the subscription, so no change is missed between the two.
+- The link lives in Valkey, not PostgreSQL, so the word follows the Valkey write that makes the
+  change. A word the bus loses costs a waiting read the rest of its wait.
+- Someone else's link ends the wait at once, and the read then refuses it as it always does. A claim
+  whose verifier does not match also answers at once, so waiting tells someone holding only the id
+  nothing that asking again would not.
+- The GPUI client waits 25 seconds at a time, and keeps two seconds (`POLL_INTERVAL`) as the least
+  time between two reads it begins, so it asks no faster of a deployment that predates the wait and
+  answers at once.
 
 ## User codes
 
@@ -153,13 +176,15 @@ for everyone until it refills, and QR codes still work.
    After the claim the new sign-in is an ordinary one, ended by all the same things.
 
 4. **When it is gained:** the receiver learns of its sign-in from the claim's answer, and the giver
-   that the link was taken by polling `GET …/{link}`.
-5. **Does every path announce it?** Nothing is announced. A link has no event, and both sides poll
-   it while it lasts.
+   that the link was taken from `GET …/{link}`, each waiting for the link to move on.
+5. **Does every path announce it?** A link has no event on the stream. Every step that changes it
+   publishes on its core NATS subject, which only wakes the reads waiting on it; they read the link
+   again and answer as they would have without waiting.
 6. **Is it published inside the transaction?** Nothing is published. `login::issue_linked_session`
    writes the new sign-in's refresh token and session in one transaction.
 
-`scripts/check_permissions.py` checks the sign-out and password-change cases, and that a giver whose
-verification is stale is asked to verify again, for links taken by scanning and by typing. It also
-checks that a typed request signs nothing in until its receiver names the giver's account, and that
-a wrong code is refused alike whatever it missed.
+`scripts/check_permissions.py` checks the sign-out and password-change cases, that a waiting read
+wakes on the scan and the approval while someone else's waiting read and a wrong verifier's are
+answered at once, and that a giver whose verification is stale is asked to verify again, for links
+taken by scanning and by typing. It also checks that a typed request signs nothing in until its
+receiver names the giver's account, and that a wrong code is refused alike whatever it missed.

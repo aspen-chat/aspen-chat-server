@@ -89,6 +89,7 @@ flowchart LR
         suspend_out["limits suspend, aspen-bench:<br/>rate limit suspensions"]
         hints_out["API servers: presence hints,<br/>mana levels"]
         wake_out["API servers: plugin changes,<br/>wake-ups for jobs and mail"]
+        link_out["API servers: sign-in code steps"]
     end
 
     subgraph js["NATS"]
@@ -101,6 +102,7 @@ flowchart LR
         kv[("key-value buckets<br/>aspen_settings, aspen_fleet,<br/>aspen_rate_limits")]
         hints(["aspen.presence, aspen.mana<br/>core NATS, never kept"])
         wakes(["aspen.plugins.changed,<br/>aspen.jobs.wake, aspen.email.wake<br/>core NATS"])
+        links(["aspen.device-links.{digest}<br/>core NATS, never kept"])
     end
 
     subgraph readers["Readers"]
@@ -113,6 +115,7 @@ flowchart LR
         copies["Every server's settings copy,<br/>the dashboard's fleet section,<br/>every server's rate limits"]
         reloads["Every API server's plugins,<br/>job runners, and mail senders"]
         relays["Each API server's presence feed<br/>and mana relay, to its connections"]
+        waiting["Reads waiting on a sign-in code,<br/>on any API server"]
     end
 
     pub --> omni
@@ -123,6 +126,7 @@ flowchart LR
     settings_out & suspend_out --> kv
     hints_out --> hints
     wake_out --> wakes
+    link_out --> links
 
     omni --> feed & pushd & obs
     typing --> feed
@@ -132,6 +136,7 @@ flowchart LR
     cmd & probe --> v_in
     kv --> copies
     wakes --> reloads
+    links --> waiting
 ```
 
 - Every change is published to `aspen_omni_stream` before its transaction commits, and committed
@@ -152,6 +157,10 @@ flowchart LR
   since nothing replays them; each tells its own connections. Plugin changes, and the wake-ups of
   the job runners and of the mail senders when something someone waits for is queued, are core NATS
   too: one missed costs only the time to the next look.
+- Each step on a sign-in code (scanned, approved, cancelled, claimed) is told on that code's own
+  subject, named by its id's digest, to the reads waiting for it to move on, on whichever API server
+  they wait; one missed costs a read the rest of its wait. See
+  [Device links](../architecture/sign-in-and-security/device-links.md).
 
 ## One machine and many
 

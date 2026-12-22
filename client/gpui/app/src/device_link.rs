@@ -14,7 +14,8 @@ use crate::security::reauth::with_reauth;
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_api::{
-    DeviceLink, DeviceLinkAccount, DeviceLinkKind, DeviceLinkProgress, ProblemCode,
+    DeviceLink, DeviceLinkAccount, DeviceLinkKind, DeviceLinkProgress, DeviceLinkStatus,
+    ProblemCode,
 };
 #[cfg(not(target_family = "wasm"))]
 use aspen_client_core::device_link::this_system;
@@ -308,16 +309,18 @@ impl CodeShown {
         }));
     }
 
-    /// Asks every couple of seconds how the code stands: claiming it, when this device asked to
-    /// be signed in, or whether it was scanned, when it offers its account.
+    /// Asks how the code stands, each read waiting for it to move on from what was last heard:
+    /// claiming it, when this device asked to be signed in, or whether it was scanned, when it
+    /// offers its account. Two reads begin at least `POLL_INTERVAL` apart, so a deployment that
+    /// answers at once is asked no faster.
     fn poll(&mut self, cx: &mut Context<Self>) {
         self.polling = Some(cx.spawn(async move |shown, cx| {
             loop {
-                cx.background_executor().timer(POLL_INTERVAL).await;
                 let Ok(Some(asking)) = shown.update(cx, |shown, _| shown.asking()) else {
                     break;
                 };
-                let answer = asking.ask().await;
+                let (answer, ()) =
+                    futures::join!(asking.ask(), cx.background_executor().timer(POLL_INTERVAL));
                 let going = shown.update(cx, |shown, cx| {
                     let going = shown.heard(answer);
                     cx.notify();
@@ -330,21 +333,28 @@ impl CodeShown {
         }));
     }
 
-    /// What to ask now, while the code waits.
+    /// What to ask now, while the code waits, and the status shown, which the read waits for
+    /// the code to leave.
     fn asking(&self) -> Option<Asking> {
         let client = self.client.clone();
         match &self.shown {
             Shown::Showing { link, verifier, .. } | Shown::Scanned { link, verifier, .. } => {
+                let heard = Some(match &self.shown {
+                    Shown::Scanned { .. } => DeviceLinkStatus::Scanned,
+                    _ => DeviceLinkStatus::Waiting,
+                });
                 Some(match verifier {
                     Some(verifier) => Asking::Claim {
                         client,
                         id: link.id.clone(),
                         verifier: verifier.clone(),
                         account: None,
+                        heard,
                     },
                     None => Asking::Progress {
                         client,
                         id: link.id.clone(),
+                        heard,
                     },
                 })
             }
@@ -357,6 +367,8 @@ impl CodeShown {
                 id: link.id.clone(),
                 verifier: verifier.clone(),
                 account: Some(account.user_id),
+                // Approved already, so naming the account signs this device in at once.
+                heard: None,
             }),
             Shown::ConfirmAccount { .. } => Some(Asking::Nothing),
             Shown::Starting | Shown::Approved { .. } | Shown::Expired(_) | Shown::Failed(_) => None,
@@ -503,7 +515,8 @@ impl CodeShown {
     }
 }
 
-/// A question about a waiting code.
+/// A question about a waiting code, and the status last heard, which the read waits for the
+/// code to leave.
 enum Asking {
     Nothing,
     Claim {
@@ -511,10 +524,12 @@ enum Asking {
         id: String,
         verifier: String,
         account: Option<aspen_wire::UserId>,
+        heard: Option<DeviceLinkStatus>,
     },
     Progress {
         client: Client,
         id: String,
+        heard: Option<DeviceLinkStatus>,
     },
 }
 
@@ -533,9 +548,14 @@ impl Asking {
                 id,
                 verifier,
                 account,
-            } => Answer::Claimed(client.claim_device_link(&id, &verifier, account).await),
-            Asking::Progress { client, id } => {
-                Answer::Progress(client.device_link_progress(&id).await)
+                heard,
+            } => Answer::Claimed(
+                client
+                    .claim_device_link(&id, &verifier, account, heard)
+                    .await,
+            ),
+            Asking::Progress { client, id, heard } => {
+                Answer::Progress(client.device_link_progress(&id, heard).await)
             }
         }
     }
@@ -1064,20 +1084,27 @@ impl Taking {
         }
     }
 
-    /// Claims every couple of seconds until the device offering its account confirms this one.
+    /// Claims until the device offering its account confirms this one, each claim waiting for
+    /// the code to move on from what was last heard, and beginning at least `POLL_INTERVAL`
+    /// after the one before.
     fn wait(&mut self, verifier: String, window: &mut Window, cx: &mut Context<Self>) {
         let (client, id) = (self.client.clone(), self.id.clone());
         self._working = Some(cx.spawn_in(window, async move |taking, cx| {
+            // This device took the code, so it stands scanned.
+            let mut heard = Some(DeviceLinkStatus::Scanned);
             loop {
-                cx.background_executor().timer(POLL_INTERVAL).await;
-                match client.claim_device_link(&id, &verifier, None).await {
+                let (claimed, ()) = futures::join!(
+                    client.claim_device_link(&id, &verifier, None, heard),
+                    cx.background_executor().timer(POLL_INTERVAL)
+                );
+                match claimed {
                     // The session is stored, and the root shows the app in this screen's place.
                     Ok(DeviceLinkClaimed::SignedIn) => break,
-                    Ok(
-                        DeviceLinkClaimed::Waiting
-                        | DeviceLinkClaimed::Scanned { .. }
-                        | DeviceLinkClaimed::ConfirmAccount(_),
-                    ) => {}
+                    Ok(DeviceLinkClaimed::Waiting) => heard = Some(DeviceLinkStatus::Waiting),
+                    Ok(DeviceLinkClaimed::Scanned { .. }) => {
+                        heard = Some(DeviceLinkStatus::Scanned)
+                    }
+                    Ok(DeviceLinkClaimed::ConfirmAccount(_)) => heard = None,
                     Err(error) => {
                         let _ = taking.update(cx, |taking, cx| {
                             taking.taken = Taken::Failed(failure_text(&error, client.base_url()));

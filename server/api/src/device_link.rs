@@ -4,20 +4,20 @@
 
 use crate::auth::{EnrollingSessionUser, LoginResponse, SessionUser};
 use crate::error::{ApiError, ApiResult, Problem, ProblemCode};
-use crate::extract::{Created, Json, NoContent, Path};
+use crate::extract::{Created, Json, NoContent, Path, Query};
 use crate::icon::{Icon, icon_to_api};
 use crate::rate_limit::Failures;
 use crate::{API_PREFIX, TAG_AUTH};
 use aspen_app as app;
 use aspen_app::context::GlobalServerContext;
-use aspen_app::device_link::{self, Claim, Progress};
+use aspen_app::device_link::{self, Claim, Progress, Watch};
 use aspen_app::two_factor::Caller;
 use aspen_app::{Loadable, UserId};
 use axum::Extension;
 use axum::extract::State;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// Which side started a device link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
@@ -316,13 +316,62 @@ impl From<Progress> for DeviceLinkProgress {
     }
 }
 
-/// Where an `offer` stands, for the signed-in device that started it, which asks every couple
-/// of seconds while it shows the code.
+/// Where a device link stood when the caller last asked, which a read waits for it to leave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum DeviceLinkStatus {
+    /// No device had scanned the code.
+    Waiting,
+    /// A device had scanned it, and waited for the signed-in device to confirm it.
+    Scanned,
+    /// The signed-in device had confirmed it.
+    Approved,
+}
+
+impl From<DeviceLinkStatus> for device_link::Status {
+    fn from(status: DeviceLinkStatus) -> Self {
+        match status {
+            DeviceLinkStatus::Waiting => Self::Waiting,
+            DeviceLinkStatus::Scanned => Self::Scanned,
+            DeviceLinkStatus::Approved => Self::Approved,
+        }
+    }
+}
+
+/// Asking after a device link and waiting for it to move on.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct DeviceLinkWaitQuery {
+    /// How long to wait, in seconds, for the link to stand otherwise than `status` before
+    /// answering how it stands: at once when it already does, or when it changes, or when the
+    /// wait is over, with how it stands then. At most 25; less where the deployment's request
+    /// deadline is short. Without `status` it answers at once.
+    #[serde(default)]
+    pub wait: Option<u64>,
+    /// The status the caller last heard (`waiting`, `scanned`, `approved`), which the read waits
+    /// for the link to leave.
+    #[serde(default)]
+    pub status: Option<DeviceLinkStatus>,
+}
+
+impl DeviceLinkWaitQuery {
+    fn watch(&self, state: &GlobalServerContext) -> Option<Watch> {
+        match (self.wait, self.status) {
+            (Some(seconds), Some(heard)) => Some(Watch::new(state, heard.into(), seconds)),
+            (None, _) | (_, None) => None,
+        }
+    }
+}
+
+/// Where an `offer` stands, for the signed-in device that started it, which asks after it while
+/// it shows the code. With `wait` and `status`, the answer waits for the link to move on from
+/// the status the caller last heard.
 #[utoipa::path(
     get,
     path = "/auth/device-links/{link}",
     tag = TAG_AUTH,
-    params(("link" = String, Path, description = "The link's id")),
+    params(("link" = String, Path, description = "The link's id"), DeviceLinkWaitQuery),
     security(("bearerAuth" = [])),
     responses(
         (status = OK, body = DeviceLinkProgress),
@@ -335,9 +384,13 @@ pub async fn get_device_link(
     State(state): State<GlobalServerContext>,
     SessionUser { caller, .. }: SessionUser,
     Path(link): Path<String>,
+    Query(query): Query<DeviceLinkWaitQuery>,
 ) -> ApiResult<Json<DeviceLinkProgress>> {
+    let watch = query.watch(&state);
     Ok(Json(
-        device_link::progress(&state, &link, &caller).await?.into(),
+        device_link::progress(&state, &link, &caller, watch)
+            .await?
+            .into(),
     ))
 }
 
@@ -453,16 +506,17 @@ pub enum DeviceLinkClaim {
     SignedIn(LoginResponse),
 }
 
-/// The device signing in asks for its sign-in, every couple of seconds, with its verifier: the
-/// link's progress until the signed-in device confirms it, then the sign-in, once. The sign-in
-/// proves what the giving device's did and counts as verified when that one last was. A link
-/// whose user code the signed-in device typed answers `confirmAccount` until the claim names
-/// that account.
+/// The device signing in asks for its sign-in with its verifier while it waits: the link's
+/// progress until the signed-in device confirms it, then the sign-in, once. The sign-in proves
+/// what the giving device's did and counts as verified when that one last was. A link whose
+/// user code the signed-in device typed answers `confirmAccount` until the claim names that
+/// account. With `wait` and `status`, the answer waits for the link to move on from the status
+/// the caller last heard; a verifier that does not match is answered at once.
 #[utoipa::path(
     post,
     path = "/auth/device-links/{link}/claim",
     tag = TAG_AUTH,
-    params(("link" = String, Path, description = "The link's id")),
+    params(("link" = String, Path, description = "The link's id"), DeviceLinkWaitQuery),
     request_body = DeviceLinkClaimRequest,
     responses(
         (status = OK, body = DeviceLinkClaim),
@@ -474,19 +528,27 @@ pub enum DeviceLinkClaim {
 pub async fn claim_device_link(
     State(state): State<GlobalServerContext>,
     Path(link): Path<String>,
+    Query(query): Query<DeviceLinkWaitQuery>,
     Json(request): Json<DeviceLinkClaimRequest>,
 ) -> ApiResult<Json<DeviceLinkClaim>> {
-    Ok(Json(
-        match device_link::claim(&state, &link, &request.code_verifier, request.account).await? {
-            Claim::SignedIn(session) => DeviceLinkClaim::SignedIn(session.into()),
-            Claim::ConfirmAccount(user) => {
-                DeviceLinkClaim::ConfirmAccount(DeviceLinkAccount::new(&state, user).await?)
-            }
-            Claim::Pending(Progress::Scanned { device_name }) => {
-                DeviceLinkClaim::Scanned { device_name }
-            }
-            // An approved link is claimed at once, so a claim never reports one pending.
-            Claim::Pending(Progress::Waiting | Progress::Approved) => DeviceLinkClaim::Waiting,
-        },
-    ))
+    let watch = query.watch(&state);
+    let claimed = device_link::claim(
+        &state,
+        &link,
+        &request.code_verifier,
+        request.account,
+        watch,
+    )
+    .await?;
+    Ok(Json(match claimed {
+        Claim::SignedIn(session) => DeviceLinkClaim::SignedIn(session.into()),
+        Claim::ConfirmAccount(user) => {
+            DeviceLinkClaim::ConfirmAccount(DeviceLinkAccount::new(&state, user).await?)
+        }
+        Claim::Pending(Progress::Scanned { device_name }) => {
+            DeviceLinkClaim::Scanned { device_name }
+        }
+        // An approved link is claimed at once, so a claim never reports one pending.
+        Claim::Pending(Progress::Waiting | Progress::Approved) => DeviceLinkClaim::Waiting,
+    }))
 }
