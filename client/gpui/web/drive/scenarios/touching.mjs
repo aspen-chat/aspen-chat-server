@@ -1,6 +1,6 @@
 // What a finger does to a conversation on a phone: the sheet a held message opens, which follows
-// the finger and leaves the messages beneath it where they were, the sheets emoji are picked in,
-// and a message box whose Enter writes a new line.
+// the finger and leaves the messages beneath it where they were and offers to report another's
+// message, the sheets emoji are picked in, and a message box whose Enter writes a new line.
 
 import assert from "node:assert/strict";
 import { said } from "../driver.mjs";
@@ -69,6 +69,31 @@ async function sheeted(app, finger, page) {
   await app.page.keyboard.press("Escape");
   await gone();
   assert.deepEqual(await finger.resting(LATEST), at, "the messages beneath scrolled");
+}
+
+/** Report message in the sheet of another member's message (the seed's newest is `other`'s), which
+ *  opens the report dialog in the sheet's place; the sheet of the reader's own message, `own`,
+ *  offers none. */
+async function reporting(app, finger, own) {
+  const report = said("Report message");
+  const held = async (message) => {
+    await finger.hold(await finger.resting(message));
+    await app.find(said(ACTIONS), "Dialog");
+    await finger.up();
+    await finger.resting(said("Reply"), "Button");
+  };
+  await held(LATEST);
+  await finger.press(report, "Button");
+  await app.gone(said(ACTIONS), "Dialog");
+  await app.find(said("Report this message"), "Dialog");
+  await app.shot("reporting");
+  await app.page.keyboard.press("Escape");
+  await app.gone(said("Report this message"), "Dialog");
+  await held(own);
+  await app.find(said("Copy text"), "Button");
+  assert.deepEqual((await app.tree()).all(report, "Button"), [], "the reader's own is reported");
+  await app.page.keyboard.press("Escape");
+  await app.gone(said(ACTIONS), "Dialog");
 }
 
 /** An emoji picked for a reaction, from a sheet of them in the place of the message's. */
@@ -162,6 +187,7 @@ export default async function touching({ signed_in }) {
     }
     if (name === "still") {
       await written(app, finger, "above");
+      await reporting(app, finger, "above\nbeneath");
       await chosen(app, finger);
     }
     assert.deepEqual(app.errors, [], name);
