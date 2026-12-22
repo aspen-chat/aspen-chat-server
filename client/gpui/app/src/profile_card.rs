@@ -249,7 +249,8 @@ pub fn row_button(
 }
 
 /// `user`'s picture, a button showing their card, as a message's author is drawn. Their name is
-/// drawn beside it and opens the same card, so this is no Tab stop, which would be one twice.
+/// drawn beside it and opens the same card, so this is neither a Tab stop nor shown to assistive
+/// technology, where it would be the same control twice, and one no key reaches.
 pub fn picture_button(
     id: impl Into<ElementId>,
     sync: &Sync,
@@ -271,7 +272,7 @@ pub fn picture_button(
             .id(id)
             .role(Role::Button)
             .aria_label(tr::profile::show(name))
-            .focusable()
+            .aria_hidden(true)
             .flex()
             .items_center()
             .justify_center()
