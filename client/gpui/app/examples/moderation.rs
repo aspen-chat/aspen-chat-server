@@ -36,7 +36,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use support::drive::{
     click, click_community_tab, click_label, click_menu_item, hover_newest, linger, reveal_in,
-    save, shows_box, sign_in, type_into,
+    save, shows_box, shows_within, sign_in, type_into,
 };
 
 /// Where the screens are saved, and the screen of a wait that times out.
@@ -608,7 +608,9 @@ fn bulk_ban(
 ) {
     press_label(cx, window, &tr::bulk_ban::open());
     press_label(cx, window, &tr::bulk_ban::preview());
-    shows(cx, window, joiner_name);
+    // Among the candidates: the joiner's membership came with their join message, so the members
+    // list beneath the dialog names them too.
+    shows_within(cx, window, "bulk-ban-candidates", joiner_name);
     shows(cx, window, &tr::bulk_ban::confirm(1));
     save(cx, window, directory, "bulk-ban-preview");
     press_label(cx, window, &tr::bulk_ban::confirm(1));

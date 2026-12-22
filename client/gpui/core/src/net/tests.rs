@@ -30,15 +30,23 @@ fn harness(
     solver: Rc<dyn PuzzleSolver>,
     respond: impl Fn(&Request) -> Response + 'static,
 ) -> Harness {
-    harness_over(held, solver, Script::new(respond), ScriptedTransport)
+    harness_over(
+        held,
+        solver,
+        Script::new(respond),
+        ScriptedTransport,
+        MemoryDeviceCredentialStore::default(),
+    )
 }
 
-/// [`harness`], sending through what `transport` makes of the script.
+/// [`harness`], sending through what `transport` makes of the script, the device holding what
+/// `devices` does.
 fn harness_over<T: Transport + 'static>(
     held: Option<Session>,
     solver: Rc<dyn PuzzleSolver>,
     script: Rc<Script>,
     transport: impl FnOnce(Rc<Script>) -> T,
+    devices: MemoryDeviceCredentialStore,
 ) -> Harness {
     let runtime = TestRuntime::new(1_800_000_000_000, 0.5);
     let sessions = MemorySessionStore::default();
@@ -52,7 +60,7 @@ fn harness_over<T: Transport + 'static>(
         runtime: Rc::clone(&runtime) as Rc<dyn Runtime>,
         sessions: Box::new(sessions),
         unrecorded_session: UnrecordedSession::Adopt,
-        devices: Box::new(MemoryDeviceCredentialStore::default()),
+        devices: Box::new(devices),
         clock: None,
         solver,
     })
@@ -62,6 +70,23 @@ fn harness_over<T: Transport + 'static>(
         script,
         runtime,
     }
+}
+
+/// [`harness`] over a device that already holds a credential, for a deployment that answers
+/// what it is asked without one, whose calls that ask for one would otherwise earn one first.
+fn harness_holding_device(
+    solver: Rc<dyn PuzzleSolver>,
+    respond: impl Fn(&Request) -> Response + 'static,
+) -> Harness {
+    let devices = MemoryDeviceCredentialStore::default();
+    devices.save("held");
+    harness_over(
+        None,
+        solver,
+        Script::new(respond),
+        ScriptedTransport,
+        devices,
+    )
 }
 
 fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
@@ -339,6 +364,7 @@ fn asked_when_a_refusal_is_heard_late(
             script: ScriptedTransport(script),
             heard: RefCell::new(Some(heard)),
         },
+        MemoryDeviceCredentialStore::default(),
     );
     let (late, soon) =
         futures::executor::block_on(futures::future::join(h.client.call(me()), async {
@@ -352,6 +378,107 @@ fn asked_when_a_refusal_is_heard_late(
     sent.iter()
         .filter(|request| path(request) == path_asked)
         .count()
+}
+
+#[test]
+fn a_call_that_asks_for_the_device_earns_its_credential_before_it_is_sent() {
+    let h = harness(None, Rc::new(Solved(Some(7))), device_deployment(8, 0));
+    let (first, second) = futures::executor::block_on(futures::future::join(
+        h.client.call(me().asking_device()),
+        h.client.call(me().asking_device()),
+    ));
+    assert_eq!(first.unwrap()["ok"], true);
+    assert_eq!(second.unwrap()["ok"], true);
+    let sent = h.script.sent.borrow();
+    assert_eq!(
+        sent.iter().map(path).collect::<Vec<_>>(),
+        [
+            "/api/v1/auth/device-challenges",
+            "/api/v1/auth/device-credentials",
+            "/api/v1/users/@me",
+            "/api/v1/users/@me",
+        ]
+    );
+    assert_eq!(header(&sent[2], DEVICE_HEADER), Some("device"));
+    assert_eq!(header(&sent[3], DEVICE_HEADER), Some("device"));
+}
+
+#[test]
+fn a_call_that_asks_for_the_device_is_not_sent_when_no_credential_can_be_earned() {
+    let sent_me = |h: &Harness| {
+        h.script
+            .paths()
+            .iter()
+            .any(|sent| sent == "/api/v1/users/@me")
+    };
+    let h = harness(None, Rc::new(Solved(Some(1))), device_deployment(29, 0));
+    let refused = futures::executor::block_on(h.client.call(me().asking_device())).unwrap_err();
+    assert_eq!(
+        refused,
+        Error::PuzzleRefused {
+            server: ORIGIN.into(),
+            refusal: PuzzleRefusal::TooHard { bits: 29 },
+        }
+    );
+    assert!(!sent_me(&h));
+    // A deployment refusing to give a challenge is answered for the call, which it would refuse.
+    let h = harness(None, Rc::new(Solved(Some(1))), |_| {
+        problem(503, "serverBusy")
+    });
+    let busy = futures::executor::block_on(h.client.call(me().asking_device())).unwrap_err();
+    assert_eq!(busy.problem().map(|problem| problem.status), Some(503));
+    assert!(!sent_me(&h));
+}
+
+#[test]
+fn reads_of_the_profile_at_once_are_one_and_a_recent_answer_is_taken_until_its_age() {
+    let fails = Rc::new(Cell::new(false));
+    let failing = Rc::clone(&fails);
+    let h = harness(None, Rc::new(Solved(None)), move |request| {
+        if failing.get() {
+            return problem(503, "serverBusy");
+        }
+        match path(request).as_str() {
+            "/api/v1/deployment" => json(
+                200,
+                serde_json::json!({
+                    "displayName": "Gardeners", "icon": null, "webClientUrl": ORIGIN,
+                    "limits": aspen_wire::limits::LIMITS,
+                }),
+            ),
+            _ => problem(404, "notFound"),
+        }
+    });
+    let asked = || {
+        h.script
+            .paths()
+            .iter()
+            .filter(|sent| *sent == "/api/v1/deployment")
+            .count()
+    };
+    let (first, second) = futures::executor::block_on(futures::future::join(
+        h.client.deployment_profile(),
+        h.client.deployment_profile(),
+    ));
+    assert!(first.is_ok() && second.is_ok());
+    assert_eq!(asked(), 1);
+    let age = Duration::from_secs(30);
+    h.runtime.now.set(h.runtime.now.get() + 29_999);
+    assert!(futures::executor::block_on(h.client.recent_deployment_profile(age)).is_ok());
+    assert_eq!(asked(), 1);
+    h.runtime.now.set(h.runtime.now.get() + 1);
+    assert!(futures::executor::block_on(h.client.recent_deployment_profile(age)).is_ok());
+    assert_eq!(asked(), 2);
+    // No age takes any answer, however recent.
+    assert!(
+        futures::executor::block_on(h.client.recent_deployment_profile(Duration::ZERO)).is_ok()
+    );
+    assert_eq!(asked(), 3);
+    // A failed read keeps the last answer, which ages as before.
+    fails.set(true);
+    assert!(futures::executor::block_on(h.client.deployment_profile()).is_err());
+    assert!(futures::executor::block_on(h.client.recent_deployment_profile(age)).is_ok());
+    assert_eq!(asked(), 4);
 }
 
 #[test]
@@ -564,7 +691,7 @@ fn a_failure_says_what_went_wrong_in_the_deployments_words_or_names_its_host() {
 #[test]
 fn a_step_of_signing_in_this_build_does_not_know_is_said_to_be_one() {
     crate::i18n::show(crate::i18n::resolve("en", &[]));
-    let h = harness(None, Rc::new(Solved(None)), |request| {
+    let h = harness_holding_device(Rc::new(Solved(None)), |request| {
         json(
             200,
             match path(request).as_str() {
@@ -848,7 +975,7 @@ fn ceremony_deployment(request: &Request) -> Response {
 
 #[test]
 fn a_ceremony_in_the_page_hands_the_browser_its_options_and_completes_with_its_credential() {
-    let h = harness(None, Rc::new(Solved(None)), ceremony_deployment);
+    let h = harness_holding_device(Rc::new(Solved(None)), ceremony_deployment);
     let mut credential = serde_json::Map::new();
     credential.insert("id".into(), "cred".into());
     let authenticator = FakeAuthenticator {
@@ -885,7 +1012,7 @@ fn a_ceremony_dismissed_in_the_page_completes_nothing_and_a_refusal_says_why() {
         (Ok(None), false),
         (Err("SecurityError: no".to_owned()), true),
     ] {
-        let h = harness(None, Rc::new(Solved(None)), ceremony_deployment);
+        let h = harness_holding_device(Rc::new(Solved(None)), ceremony_deployment);
         let authenticator = FakeAuthenticator {
             asked: RefCell::default(),
             answer,

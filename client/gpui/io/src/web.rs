@@ -820,9 +820,11 @@ async fn read_media(url: &str, max_bytes: usize, mut enough: Enough) -> Result<M
         .map_err(said)?;
     let answer: web_sys::Response = answered.dyn_into().map_err(said)?;
     let content_type = answer.headers().get("content-type").ok().flatten();
+    let cache_control = answer.headers().get("cache-control").ok().flatten();
     let mut read = MediaRead {
         status: answer.status(),
         content_type,
+        cache_control,
         body: Vec::new(),
         complete: true,
     };

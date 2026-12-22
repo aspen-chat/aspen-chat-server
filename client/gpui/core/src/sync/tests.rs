@@ -311,10 +311,12 @@ fn a_bootstrap_installs_what_it_read_then_the_replay_takes_it_live() {
     );
     h.sync.start();
     h.run();
+    // The stream connects beside the bootstrap and has caught up by the time it is installed.
     assert_eq!(
         *h.heard.statuses.borrow(),
-        vec![Status::Bootstrapping, Status::Connecting, Status::Live]
+        vec![Status::Bootstrapping, Status::Live]
     );
+    assert_eq!(h.connector.sent.borrow().len(), 1);
     assert_eq!(
         h.sync.store().me().map(|me| me.id.0.to_string()),
         Some(ME.to_owned())
@@ -408,8 +410,9 @@ fn what_a_replay_told_before_its_connection_was_lost_is_applied() {
 
 #[test]
 fn a_replay_that_may_lack_events_reads_again_and_holds_what_arrives_meanwhile() {
-    // The rename arrives while the second read is in flight, whose answer was read before it:
-    // applied at once, the read's older name would be laid over it.
+    // The connection is made while the first read is in flight, and the rename arrives before
+    // the second read's answer, which was read before it: applied at once, or released between
+    // the two reads, the read's older name would be laid over it.
     let mut h = harness(
         |_| None,
         vec![Connection::open(vec![
@@ -428,7 +431,52 @@ fn a_replay_that_may_lack_events_reads_again_and_holds_what_arrives_meanwhile() 
     );
     assert!(h.sync.store().community(community_id()).is_some());
     assert_eq!(h.sync.status(), Status::Live);
+    // The second read is part of the bootstrap, which nothing was shown from before it.
+    assert_eq!(
+        *h.heard.statuses.borrow(),
+        vec![Status::Bootstrapping, Status::Live]
+    );
+}
+
+#[test]
+fn a_first_bootstrap_takes_the_profile_and_sign_in_ways_read_just_before_and_a_resync_reads_them() {
+    let first = |since: Duration| {
+        let mut h = harness(
+            |_| None,
+            vec![
+                Connection::ending(vec![ready(true, None), caught_up()]),
+                Connection::open(vec![ready(false, None), caught_up()]),
+            ],
+        );
+        // As the sign-in screen reads them.
+        let client = h.sync.client().clone();
+        assert!(h.pool.run_until(client.deployment_profile()).is_ok());
+        assert!(h.pool.run_until(client.auth_methods()).is_ok());
+        h.runtime
+            .now
+            .set(h.runtime.now.get() + since.as_millis() as i64);
+        h.sync.start();
+        h.run();
+        assert_eq!(h.sync.status(), Status::Reconnecting);
+        let asked = (
+            h.asked("/api/v1/deployment"),
+            h.asked("/api/v1/auth/methods"),
+        );
+        (h, asked)
+    };
+    let (_, asked) = first(SIGN_IN_ANSWER_AGE - Duration::from_millis(1));
+    assert_eq!(asked, (1, 1));
+    let (mut h, asked) = first(SIGN_IN_ANSWER_AGE);
+    assert_eq!(asked, (2, 2));
+    // The connection made again could not replay all it missed: everything is read again.
+    for wait in h.runtime.waiting() {
+        h.runtime.end_waits(wait);
+    }
+    h.run();
     assert!(h.heard.statuses.borrow().contains(&Status::Resyncing));
+    assert_eq!(h.sync.status(), Status::Live);
+    assert_eq!(h.asked("/api/v1/deployment"), 3);
+    assert_eq!(h.asked("/api/v1/auth/methods"), 3);
 }
 
 #[test]
@@ -463,7 +511,8 @@ fn a_bootstrap_refused_while_busy_retries_no_sooner_than_asked() {
                 busy
             })
         },
-        vec![],
+        // Open, so that the stream's own reconnect waits are not among those slept.
+        vec![Connection::open(vec![])],
     );
     h.sync.start();
     h.run();
@@ -483,18 +532,24 @@ fn a_bootstrap_refused_while_busy_retries_no_sooner_than_asked() {
 fn a_bootstrap_refused_for_a_reason_that_will_not_pass_waits_for_the_person() {
     let mut h = harness(
         |request| (path(request) == "/api/v1/users/@me").then(|| problem(403, "forbidden")),
-        vec![],
+        // Open, so that the stream's own reconnect waits are not among those slept.
+        vec![Connection::open(vec![])],
     );
     h.sync.start();
     h.run();
     assert_eq!(h.sync.status(), Status::Failed);
     assert!(h.runtime.slept.borrow().is_empty());
+    // The stream was connected beside the bootstrap, and nothing it tells could be applied over
+    // what failed to be read.
+    assert_eq!(h.connector.sent.borrow().len(), 1);
+    assert_eq!(h.sync.0.stream.status(), crate::net::stream::Status::Closed);
 }
 
 #[test]
 fn only_messages_from_after_the_bootstrap_are_told_of_as_arrivals() {
     const OLD: &str = "01900000-0000-7000-8000-000000000001";
     const NEW: &str = "01900000-0000-7000-8000-000000000002";
+    // They arrive while the bootstrap reads, beside which the stream connects.
     let mut h = harness(
         |_| None,
         vec![Connection::open(vec![
@@ -759,6 +814,170 @@ fn a_window_that_cannot_be_read_with_a_bootstrap_is_left_to_its_view() {
     h.run();
     assert_eq!(h.sync.status(), Status::Live);
     assert_eq!(window_ids(&h), None);
+}
+
+fn window_reads(h: &Harness) -> usize {
+    h.asked(&format!("/api/v1/channels/{CHANNEL}/messages"))
+}
+
+#[test]
+fn a_place_expected_while_the_bootstrap_reads_is_read_with_it_and_opened_with_no_read() {
+    let mut h = harness(
+        history(Rc::new(Cell::new(200))),
+        vec![Connection::open(vec![ready(true, None), caught_up()])],
+    );
+    h.sync.start();
+    h.sync.expect_place(channel_id());
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    // No view asked for it: the bootstrap read it.
+    assert_eq!(window_reads(&h), 1);
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 1);
+    assert_eq!(window_ids(&h), nth_messages(151..=200));
+    // Nothing is expected once the bootstrap is installed: the view reads for itself.
+    h.sync
+        .expect_place(serde_json::from_value(json!(channel_at(2))).unwrap());
+    assert!(h.sync.0.state.borrow().expected_places.is_none());
+}
+
+#[test]
+fn a_bootstrap_reads_the_windows_of_no_more_places_than_expected_places_max() {
+    let mut h = harness(|_| None, vec![Connection::open(vec![])]);
+    h.sync.start();
+    for n in 1..=EXPECTED_PLACES_MAX + 2 {
+        h.sync
+            .expect_place(serde_json::from_value(json!(channel_at(n))).unwrap());
+    }
+    h.sync.expect_place(channel_id());
+    h.run();
+    let read: Vec<usize> = (1..=EXPECTED_PLACES_MAX + 2)
+        .map(|n| h.asked(&format!("/api/v1/channels/{}/messages", channel_at(n))))
+        .collect();
+    let mut expected = vec![1; EXPECTED_PLACES_MAX];
+    expected.extend([0, 0]);
+    assert_eq!(read, expected);
+}
+
+#[test]
+fn a_view_opening_a_window_held_at_the_latest_while_live_shows_it_with_no_read() {
+    let mut h = live(history(Rc::new(Cell::new(200))), vec![]);
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 1, "nothing is held: it is read");
+    h.sync
+        .on_event(message_created(&message_at(201), "2027-01-15T07:00:00Z"));
+    h.run();
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 1);
+    assert_eq!(window_ids(&h), nth_messages(151..=201));
+}
+
+#[test]
+fn a_window_short_of_the_latest_or_let_go_by_a_bootstrap_is_read_when_a_view_opens_it() {
+    let mut h = live(history(Rc::new(Cell::new(200))), vec![]);
+    assert!(
+        h.pool
+            .run_until(h.sync.load_around(channel_id(), nth_message(100)))
+            .is_ok()
+    );
+    assert!(!window_ends(&h).1, "short of the latest");
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 2);
+    assert!(window_ends(&h).1);
+
+    // A resync, which a gap the stream could not replay starts, lets a window no view keeps go.
+    h.sync.resync();
+    h.run();
+    assert_eq!(window_ids(&h), None);
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 3);
+}
+
+#[test]
+fn a_window_held_while_the_stream_reconnects_is_shown_as_held_until_a_gap_is_read_again() {
+    let mut h = harness(
+        history(Rc::new(Cell::new(200))),
+        vec![
+            Connection::ending(vec![ready(true, None), caught_up()]),
+            Connection::open(vec![ready(false, None), caught_up()]),
+        ],
+    );
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Reconnecting);
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(
+        window_reads(&h),
+        1,
+        "what it missed is replayed or read again"
+    );
+
+    // The new connection's replay may lack some of what was missed: everything is read again,
+    // which lets the window go, and a view opening it then reads it.
+    for wait in h.runtime.waiting() {
+        h.runtime.end_waits(wait);
+    }
+    h.run();
+    assert!(h.heard.statuses.borrow().contains(&Status::Resyncing));
+    assert_eq!(h.sync.status(), Status::Live);
+    assert_eq!(window_ids(&h), None);
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 2);
+}
+
+#[test]
+fn a_window_held_while_the_replay_arrives_is_shown_as_held_and_takes_the_replay_in() {
+    let mut h = harness(
+        history(Rc::new(Cell::new(200))),
+        vec![Connection::open(vec![
+            ready(true, None),
+            event(1, message_created(&message_at(201), "2027-01-15T07:00:00Z")),
+        ])],
+    );
+    let read = (151..=200)
+        .map(|n| serde_json::from_value(message_record(&message_at(n), "2027-01-15T06:00:00Z")))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Connecting);
+    h.sync
+        .write(|store| store.replace_window(channel_id(), read, true, true, None));
+    let opened = h.sync.open_latest(channel_id());
+    assert!(h.pool.run_until(opened).is_ok());
+    assert_eq!(window_reads(&h), 0);
+    assert_eq!(window_ids(&h), nth_messages(151..=200));
+    h.sync.on_caught_up();
+    assert_eq!(window_ids(&h), nth_messages(151..=201));
+}
+
+#[test]
+fn a_window_held_by_a_sync_whose_bootstrap_failed_is_read_when_a_view_opens_it() {
+    let failing = Rc::new(Cell::new(false));
+    let fails = Rc::clone(&failing);
+    let answer = history(Rc::new(Cell::new(200)));
+    let mut h = live(
+        move |request| {
+            if fails.get() && path(request) == "/api/v1/users/@me" {
+                return Some(problem(500, "internal"));
+            }
+            answer(request)
+        },
+        vec![],
+    );
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    failing.set(true);
+    h.sync.resync();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Failed);
+    assert_eq!(
+        window_ends(&h),
+        (true, true),
+        "a failed read lets nothing go"
+    );
+    assert!(h.pool.run_until(h.sync.open_latest(channel_id())).is_ok());
+    assert_eq!(window_reads(&h), 2);
 }
 
 /// A page older than the window is answered once everything was read again, by when the window
@@ -1735,6 +1954,85 @@ fn a_new_connection_reads_the_plugins_again_only_when_their_revision_moved() {
     );
     assert_eq!(reconnect(&mut h), bootstrapped + 1);
     assert_eq!(h.connector.sent.borrow().len(), named.len());
+}
+
+#[test]
+fn a_connection_made_while_the_bootstrap_reads_reads_the_plugins_again_only_for_another_revision() {
+    let connected_while_reading = |named: &'static str| {
+        let reads = Rc::new(Cell::new(0));
+        let counted = Rc::clone(&reads);
+        let mut h = harness(
+            move |request| {
+                (path(request) == "/api/v1/plugins").then(|| {
+                    counted.set(counted.get() + 1);
+                    let (plugins, revision) = if counted.get() > 1 {
+                        (vec![record_json("plugin", json!({}))], "second")
+                    } else {
+                        (Vec::new(), "first")
+                    };
+                    json(200, json!({ "data": plugins, "revision": revision }))
+                })
+            },
+            vec![Connection::open(vec![
+                ready_naming_catalogue(named),
+                caught_up(),
+            ])],
+        );
+        h.sync.start();
+        h.run();
+        (h, reads.get())
+    };
+    let (_, reads) = connected_while_reading("first");
+    assert_eq!(
+        reads, 1,
+        "the revision the bootstrap read is not read again"
+    );
+    let (h, reads) = connected_while_reading("second");
+    assert_eq!(reads, 2);
+    let paths = h.script.paths();
+    let last_read = paths.iter().rposition(|sent| sent == "/api/v1/plugins");
+    let me = paths.iter().position(|sent| sent == "/api/v1/users/@me");
+    assert!(last_read > me, "read again once the bootstrap is installed");
+    assert!(h.sync.store().plugin("org.example.checker").is_some());
+}
+
+#[test]
+fn what_plugins_say_of_someone_is_read_only_where_the_catalogue_read_has_a_plugin_on() {
+    let annotations = format!("/api/v1/users/{AUTHOR}/annotations");
+    let read_with = |catalogue: Option<Value>| {
+        let mut h = live(
+            move |request| match path(request).as_str() {
+                "/api/v1/plugins" => Some(match &catalogue {
+                    Some(catalogue) => json(200, catalogue.clone()),
+                    None => problem(404, "notFound"),
+                }),
+                annotations if annotations.ends_with("/annotations") => {
+                    Some(json(200, json!({ "data": [] })))
+                }
+                _ => None,
+            },
+            vec![],
+        );
+        let author: UserId = serde_json::from_value(json!(AUTHOR)).unwrap();
+        assert!(
+            h.pool
+                .run_until(h.sync.load_user_annotations(author))
+                .is_ok()
+        );
+        h
+    };
+    let none_on = read_with(Some(json!({ "data": [], "revision": "r" })));
+    assert_eq!(none_on.asked(&annotations), 0);
+    let one_on = read_with(Some(
+        json!({ "data": [record_json("plugin", json!({}))], "revision": "r" }),
+    ));
+    assert_eq!(one_on.asked(&annotations), 1);
+    let unread = read_with(None);
+    assert_eq!(
+        unread.asked(&annotations),
+        1,
+        "a catalogue not read says nothing of what is on"
+    );
 }
 
 #[test]
@@ -3145,6 +3443,32 @@ fn abroad_of(home: &Harness, script: &Rc<Script>) -> (Sync, Rc<Scripted>) {
 }
 
 #[test]
+fn a_sync_abroad_installs_nothing_from_a_deployment_sharing_no_protocol_version() {
+    let home = live(|_| None, vec![]);
+    let script = Script::new(|request| {
+        if path(request) == "/api/v1/auth/methods" {
+            let mut answer: Value = serde_json::from_slice(&methods(None).body).unwrap();
+            answer["protocol"] = json!({ "version": 4, "minimum": 2 });
+            json(200, answer)
+        } else {
+            empty(request)
+        }
+    });
+    let (abroad, _) = abroad_of(&home, &script);
+    abroad.start();
+    let mut home = home;
+    home.run();
+    assert_eq!(abroad.status(), Status::Failed);
+    assert!(matches!(
+        abroad.last_error(),
+        Some(Error::Unrecognized {
+            operation: "authMethods"
+        })
+    ));
+    assert!(abroad.store().me().is_none());
+}
+
+#[test]
 fn a_sync_abroad_holds_and_follows_the_homes_preferences_and_neither_reads_nor_clears_them() {
     use crate::preferences::TYPING_NOTICES;
     let mut home = live(
@@ -3397,6 +3721,43 @@ fn a_block_reads_again_the_read_state_of_every_dm_held() {
 }
 
 #[test]
+fn a_block_reads_again_the_reactions_of_windows_shown_and_of_the_rest_once_shown() {
+    let blocked = Rc::new(Cell::new(false));
+    let deployment = blocking_deployment(Rc::clone(&blocked), Rc::new(Cell::new(200)));
+    let messages = history(Rc::new(Cell::new(200)));
+    let mut h = live(
+        move |request| deployment(request).or_else(|| messages(request)),
+        vec![],
+    );
+    let around = |h: &Harness| {
+        h.requests(&format!("/api/v1/channels/{CHANNEL}/messages"))
+            .iter()
+            .filter(|request| the_query(request, "around").is_some())
+            .count()
+    };
+    assert!(h.pool.run_until(h.sync.load_latest(channel_id())).is_ok());
+    blocked.set(true);
+    h.sync.on_event(blocked_event(true));
+    h.run();
+    h.commit();
+    assert_eq!(mentions(&h, 0), Some(0), "the read states are read at once");
+    assert_eq!(around(&h), 0, "no view shows the window");
+    let shown = h.sync.show(Topic::Messages(channel_id()));
+    h.run();
+    let once = around(&h);
+    assert!(once > 0, "read as a view shows it");
+    drop(shown);
+    let shown = h.sync.show(Topic::Messages(channel_id()));
+    h.run();
+    assert_eq!(around(&h), once, "and only once");
+    h.sync.on_event(blocked_event(false));
+    h.run();
+    h.commit();
+    assert_eq!(around(&h), 2 * once, "a window shown is read at once");
+    drop(shown);
+}
+
+#[test]
 fn a_block_whose_reread_fails_for_a_while_tries_again_after_a_spread_wait() {
     let (blocked, communities) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(503)));
     let mut h = live(
@@ -3532,9 +3893,9 @@ fn the_call_hears_of_ended_calls_and_of_server_mutes_of_the_caller_alone() {
 const SHOWN_APART: &str = "4040aaaa-aaaa-7aaa-8aaa-000000000001";
 const NOT_APART: &str = "4040aaaa-aaaa-7aaa-8aaa-000000000002";
 
-/// A sync gone live holding `COMMUNITY` with a role shown apart and one not, and `AUTHOR` among
-/// its members, then hearing `frames`.
-fn with_roles(frames: Vec<Value>) -> Harness {
+/// What tells of `COMMUNITY` with a role shown apart and one not, and `AUTHOR` among its
+/// members, then of `frames`.
+fn roles_heard(frames: Vec<Value>) -> Vec<Incoming> {
     let created = |kind: &str, server_event: &str, fields: Value| {
         let mut created = record_json(kind, fields);
         created["serverEvent"] = json!(server_event);
@@ -3565,7 +3926,40 @@ fn with_roles(frames: Vec<Value>) -> Harness {
             .enumerate()
             .map(|(at, frame)| event(5 + at as u64, frame)),
     );
-    live(|_| None, heard)
+    heard
+}
+
+/// A sync gone live hearing [`roles_heard`] of `frames`, a view showing the community's member
+/// sample throughout when `shown`, over a deployment answering by `respond` first.
+fn with_roles_over(
+    respond: impl Fn(&Request) -> Option<Response> + 'static,
+    frames: Vec<Value>,
+    shown: bool,
+) -> (Harness, Option<MemberSampleShown>) {
+    let mut heard = vec![ready(true, None), caught_up()];
+    heard.extend(roles_heard(frames));
+    let mut h = harness(respond, vec![Connection::open(heard)]);
+    let shown = shown.then(|| h.sync.show_member_sample(community_id()));
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live, "{:?}", h.sync.last_error());
+    (h, shown)
+}
+
+/// [`with_roles_over`] a deployment answering the member sample with none, the sample shown
+/// throughout.
+fn with_roles(frames: Vec<Value>) -> (Harness, Option<MemberSampleShown>) {
+    with_roles_over(no_sample, frames, true)
+}
+
+/// Answers a read of `COMMUNITY`'s member sample with no members.
+fn no_sample(request: &Request) -> Option<Response> {
+    (path(request) == format!("/api/v1/communities/{COMMUNITY}/members")).then(|| {
+        json(
+            200,
+            json!({ "data": [], "included": {}, "nextCursor": null }),
+        )
+    })
 }
 
 #[test]
@@ -3578,7 +3972,7 @@ fn a_change_to_a_role_shown_apart_reads_the_member_sample_again_once_within_the_
         "serverEvent": "userCommunity", "type": "update",
         "community": COMMUNITY, "user": AUTHOR, "roles": [SHOWN_APART],
     });
-    let mut h = with_roles(vec![moved, given]);
+    let (mut h, _shown) = with_roles(vec![moved, given]);
     assert_eq!(
         h.asked(&members),
         0,
@@ -3629,11 +4023,128 @@ fn a_change_to_a_role_shown_apart_or_not_is_told_apart() {
         ),
     ];
     for (what, change, resamples) in changes {
-        let mut h = with_roles(vec![change]);
+        let (mut h, _shown) = with_roles(vec![change]);
         h.runtime.end_waits(MEMBER_RESAMPLE_SPREAD);
         h.run();
         assert_eq!(h.asked(&members), usize::from(resamples), "{what}");
     }
+}
+
+#[test]
+fn a_change_while_no_view_shows_the_member_sample_marks_it_and_the_next_view_reads_it() {
+    let members = format!("/api/v1/communities/{COMMUNITY}/members");
+    let given = json!({
+        "serverEvent": "userCommunity", "type": "update",
+        "community": COMMUNITY, "user": AUTHOR, "roles": [SHOWN_APART],
+    });
+    let (mut h, _) = with_roles_over(no_sample, vec![given], false);
+    for wait in h.runtime.waiting() {
+        h.runtime.end_waits(wait);
+    }
+    h.run();
+    assert_eq!(h.asked(&members), 0, "no view shows it");
+    let shown = h.sync.show_member_sample(community_id());
+    h.run();
+    assert_eq!(h.asked(&members), 1, "read as a view shows it, at once");
+    let again = h.sync.show_member_sample(community_id());
+    drop((shown, again));
+    let _shown = h.sync.show_member_sample(community_id());
+    h.run();
+    assert_eq!(h.asked(&members), 1, "read, it is current again");
+}
+
+#[test]
+fn a_resample_due_once_no_view_shows_the_sample_marks_it_instead() {
+    let members = format!("/api/v1/communities/{COMMUNITY}/members");
+    let moved = json!({
+        "serverEvent": "role", "type": "update", "id": SHOWN_APART, "position": 3,
+    });
+    let (mut h, shown) = with_roles(vec![moved]);
+    drop(shown);
+    h.pass(10_000, MEMBER_RESAMPLE_SPREAD);
+    assert_eq!(h.asked(&members), 0);
+    let _shown = h.sync.show_member_sample(community_id());
+    h.run();
+    assert_eq!(h.asked(&members), 1);
+}
+
+#[test]
+fn a_sample_read_that_fails_leaves_it_out_of_date_for_the_next_view() {
+    let members = format!("/api/v1/communities/{COMMUNITY}/members");
+    let refused = members.clone();
+    let given = json!({
+        "serverEvent": "userCommunity", "type": "update",
+        "community": COMMUNITY, "user": AUTHOR, "roles": [SHOWN_APART],
+    });
+    let (mut h, _) = with_roles_over(
+        move |request| (path(request) == refused).then(|| problem(503, "serverBusy")),
+        vec![given],
+        false,
+    );
+    let shown = h.sync.show_member_sample(community_id());
+    h.run();
+    assert_eq!(h.asked(&members), 1);
+    drop(shown);
+    let _shown = h.sync.show_member_sample(community_id());
+    h.run();
+    assert_eq!(h.asked(&members), 2);
+}
+
+#[test]
+fn a_bootstrap_reads_every_sample_anew_and_leaves_none_out_of_date() {
+    let members = format!("/api/v1/communities/{COMMUNITY}/members");
+    let given = json!({
+        "serverEvent": "userCommunity", "type": "update",
+        "community": COMMUNITY, "user": AUTHOR, "roles": [SHOWN_APART],
+    });
+    let mut first = vec![ready(true, None), caught_up()];
+    first.extend(roles_heard(vec![given]));
+    let mut h = harness(
+        |_| None,
+        vec![
+            Connection::ending(first),
+            Connection::open(vec![ready(false, None), caught_up()]),
+        ],
+    );
+    h.sync.start();
+    h.run();
+    assert_eq!(h.sync.status(), Status::Reconnecting);
+    assert!(
+        h.sync
+            .0
+            .state
+            .borrow()
+            .stale_member_samples
+            .contains(&community_id())
+    );
+    // The connection made again could not replay all it missed: everything is read again.
+    for wait in h.runtime.waiting() {
+        h.runtime.end_waits(wait);
+    }
+    h.run();
+    assert_eq!(h.sync.status(), Status::Live);
+    assert!(h.sync.0.state.borrow().stale_member_samples.is_empty());
+    let _shown = h.sync.show_member_sample(community_id());
+    h.run();
+    assert_eq!(h.asked(&members), 0);
+}
+
+#[test]
+fn the_views_showing_a_sample_outlast_a_stop() {
+    let (h, shown) = with_roles(vec![]);
+    let shown_count = |h: &Harness| {
+        h.sync
+            .0
+            .state
+            .borrow()
+            .member_samples_shown
+            .get(&community_id())
+            .copied()
+    };
+    h.sync.stop();
+    assert_eq!(shown_count(&h), Some(1));
+    drop(shown);
+    assert_eq!(shown_count(&h), None);
 }
 
 #[test]

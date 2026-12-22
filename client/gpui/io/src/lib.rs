@@ -6,6 +6,8 @@
 mod age;
 pub mod call;
 #[cfg(not(target_family = "wasm"))]
+pub mod kept_media;
+#[cfg(not(target_family = "wasm"))]
 mod loopback;
 #[cfg(not(target_family = "wasm"))]
 mod native;

@@ -21,6 +21,8 @@ use aspen_client_api::DocumentKind;
 use aspen_client_core::accounts::{Account, AccountRegistry, PRIMARY_ACCOUNT, window_front};
 use aspen_client_core::age_gate::{AgeSignal, Gate, gate_after, store_age_answer};
 use aspen_client_core::i18n::tr;
+#[cfg(not(target_family = "wasm"))]
+use aspen_client_core::last_place;
 use aspen_client_core::net::{
     self, Client, Runtime, SessionVault, Spawn, VaultBackend, VaultOpening,
 };
@@ -415,6 +417,15 @@ impl Root {
         self.screen = self.account_screen(&self.front.clone(), window, cx);
         self.settle_front(window, cx);
         self.note_accounts(cx);
+        // Where the account in front was when the app last ran, unless a link was handed to it
+        // first. Held now, before the home's bootstrap first runs, so that it reads the window
+        // with everything else (`Sync::expect_place`); a link handed later is opened after it.
+        #[cfg(not(target_family = "wasm"))]
+        if self.links.is_empty()
+            && let Some(path) = last_place::last_place(&*self.profile.storage, &self.front.id)
+        {
+            self.hold_page(page_route(&format!("https://localhost{path}")));
+        }
         self.open_links(window, cx);
     }
 
@@ -561,6 +572,13 @@ impl Root {
                     latest = next;
                 }
                 let followed = root.update_in(cx, |root, window, cx| {
+                    // Signed out, however it ended: nothing the account was shown stays on the
+                    // device.
+                    if latest.is_none() {
+                        crate::media::Media::forget_kept(cx);
+                        #[cfg(not(target_family = "wasm"))]
+                        last_place::forget_last_place(&*root.profile.storage, &account);
+                    }
                     root.follow_session(&account, latest, window, cx);
                     cx.notify();
                 });
@@ -722,6 +740,10 @@ impl Root {
                 Some(_) | None => return,
             },
         };
+        #[cfg(not(target_family = "wasm"))]
+        if shown.is_some() {
+            last_place::keep_last_place(&*self.profile.storage, &self.front.id, &path);
+        }
         let step = self.address.follow(&path, shown, settled);
         #[cfg(target_family = "wasm")]
         match step {

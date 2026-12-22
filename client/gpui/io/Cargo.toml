@@ -22,12 +22,17 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chacha20poly1305 = { version = "0.10.1", features = ["std"] }
 fastrand = "2"
+# The files kept on the device, by when each was last read (`kept_media`).
+indexmap = "2"
 keyring-core = "1.1"
 reqwest = { version = "0.13.2", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "system-proxy", "stream"] }
 # The provider reqwest's `rustls` uses, so the event stream trusts what requests do.
 rustls = { version = "0.23.26", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
 rustls-platform-verifier = "0.7.1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# What a kept file is named by (`kept_media`).
+sha2 = "0.10"
 tokio = { version = "1.44.2", features = ["rt-multi-thread", "time", "net", "fs", "io-util"] }
 tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-native-roots"] }
 # Reads what the browser asks of the loopback listener a hand-off returns to.

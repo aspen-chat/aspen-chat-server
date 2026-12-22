@@ -25,9 +25,13 @@ impl Drop for Shown {
 }
 
 impl Sync {
-    /// Notes that something shows `topic` until the returned subscription drops.
+    /// Notes that something shows `topic` until the returned subscription drops. A window whose
+    /// reactions a block changed while nothing showed it has them read again.
     pub fn show(&self, topic: Topic) -> Shown {
         self.0.store.borrow_mut().subscribe(topic.clone());
+        if let Topic::Messages(channel) = topic {
+            self.window_shown(channel);
+        }
         Shown {
             sync: Rc::downgrade(&self.0),
             topic,

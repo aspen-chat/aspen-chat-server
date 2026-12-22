@@ -414,13 +414,11 @@ impl Sync {
 
     /// Reads again what the deployment leaves blocked people out of: every read state of the
     /// caller's communities and of the DMs held, a page at a time for as many pages as the DM
-    /// list holds, and the reactions of each held window, in reads `around` its messages that
-    /// each cover at most what one read returns; only the messages a read returned take its
-    /// reactions, since a message read without a summary has none. A window whose channel is
-    /// gone or refused has none to read: the events that took it say so. Fails as the first
-    /// read that fails does, after keeping what the others read.
+    /// list holds, and the reactions of each window a view shows ([`Sync::reread_reactions`]);
+    /// a window held that none shows is marked, and read again once one does
+    /// ([`Sync::show`]). Fails as the first read that fails does, after keeping what the others
+    /// read.
     async fn reread_blocked_counts(&self, generation: u64) -> Result<(), Error> {
-        let limits = self.limits().await?;
         let me = "@me".to_owned();
         let communities = self
             .0
@@ -460,24 +458,59 @@ impl Sync {
                 store.put_read_state(state);
             }
         });
-        // A read `around` a message returns at most half a read's on each side of it.
-        let run = (limits.messages_per_read as usize / 2) * 2 + 1;
-        let windows: Vec<(ChannelId, Vec<MessageId>)> = {
+        let (shown, unshown): (Vec<ChannelId>, Vec<ChannelId>) = {
             let store = self.store();
             store
                 .held_windows()
                 .into_iter()
-                .filter_map(|channel| {
-                    store
-                        .messages(channel)
-                        .map(|window| (channel, window.ids.clone()))
-                })
-                .collect()
+                .partition(|channel| store.shown(&Topic::Messages(*channel)))
         };
-        let reads = windows.iter().flat_map(|(channel, ids)| {
-            ids.chunks(run)
-                .map(|run| self.refresh_reactions(*channel, run.to_vec(), generation))
+        self.0.state.borrow_mut().stale_reactions.extend(unshown);
+        let reads = shown
+            .into_iter()
+            .map(|channel| self.reread_reactions(channel, generation));
+        for read in futures::future::join_all(reads).await {
+            read?;
+        }
+        Ok(())
+    }
+
+    /// Follows a view's showing `channel`'s window: reactions a block changed while nothing
+    /// showed it are read again, and marked again if that read fails.
+    pub(super) fn window_shown(&self, channel: ChannelId) {
+        if !self.0.state.borrow_mut().stale_reactions.remove(&channel) {
+            return;
+        }
+        let generation = self.0.state.borrow().generation;
+        let sync = self.clone();
+        self.spawn(async move {
+            if let Err(error) = sync.reread_reactions(channel, generation).await {
+                log::warn!("reading again the reactions a block changed failed: {error}");
+                if sync.current(generation) {
+                    sync.0.state.borrow_mut().stale_reactions.insert(channel);
+                }
+            }
         });
+    }
+
+    /// Reads again the reactions of `channel`'s held window, in reads `around` its messages
+    /// that each cover at most what one read returns; only the messages a read returned take
+    /// its reactions, since a message read without a summary has none. A window whose channel
+    /// is gone or refused has none to read: the events that took it say so.
+    async fn reread_reactions(&self, channel: ChannelId, generation: u64) -> Result<(), Error> {
+        let limits = self.limits().await?;
+        // A read `around` a message returns at most half a read's on each side of it.
+        let run = (limits.messages_per_read as usize / 2) * 2 + 1;
+        let Some(ids) = self
+            .store()
+            .messages(channel)
+            .map(|window| window.ids.clone())
+        else {
+            return Ok(());
+        };
+        let reads = ids
+            .chunks(run)
+            .map(|run| self.refresh_reactions(channel, run.to_vec(), generation));
         for read in futures::future::join_all(reads).await {
             match read {
                 Ok(()) => {}

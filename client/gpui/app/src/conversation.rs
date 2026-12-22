@@ -378,16 +378,9 @@ impl Conversation {
             window,
             cx,
         );
-        // A window held at the latest is kept current by events, as one made when the thread was
-        // announced is; reading it again could come before the thread's first reply is committed.
-        let held = conversation
-            .sync
-            .store()
-            .messages(thread)
-            .is_some_and(|held| held.at_latest);
-        if !held {
-            conversation.load_latest(cx);
-        }
+        // One held at the latest, as one made when the thread was announced is, is shown as held:
+        // reading it again could come before the thread's first reply is committed.
+        conversation.load_latest(cx);
         conversation
     }
 
@@ -2153,8 +2146,10 @@ impl Conversation {
             ))
     }
 
+    /// Shows the newest messages: the window held, where the stream keeps it current, and
+    /// otherwise a read of it (`Sync::open_latest`).
     fn load_latest(&mut self, cx: &mut Context<Self>) {
-        let load = self.sync.load_latest(self.channel);
+        let load = self.sync.open_latest(self.channel);
         self.await_load(load, None, cx);
     }
 

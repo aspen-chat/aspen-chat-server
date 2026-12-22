@@ -33,6 +33,8 @@ fn android_main(app: gpui_android::AndroidApp) {
             return;
         }
     };
+    // The files storage serves as never changing, kept beside the app's other data.
+    let kept_media = data_dir.join("media");
     Application::with_platform(gpui_android::current_platform(false))
         .with_assets(aspen_gpui::icons::Assets)
         .run(move |cx| {
@@ -42,6 +44,7 @@ fn android_main(app: gpui_android::AndroidApp) {
                 cx.quit();
                 return;
             }
+            aspen_gpui::Media::install_kept(&io, kept_media, cx);
             system_bars::follow_scheme(app, cx);
             gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
                 cx.new(|cx| aspen_gpui::Root::new(io, profile, window, cx))

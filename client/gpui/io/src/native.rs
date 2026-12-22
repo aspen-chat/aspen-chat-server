@@ -516,11 +516,15 @@ impl MediaReader for Io {
             };
             let mut response = http.get(&url).send().await.map_err(unanswered)?;
             let status = response.status().as_u16();
-            let content_type = response
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned);
+            let header = |name| {
+                response
+                    .headers()
+                    .get(name)
+                    .and_then(|value: &reqwest::header::HeaderValue| value.to_str().ok())
+                    .map(str::to_owned)
+            };
+            let content_type = header(reqwest::header::CONTENT_TYPE);
+            let cache_control = header(reqwest::header::CACHE_CONTROL);
             let mut body = Vec::new();
             let mut complete = true;
             if response.status().is_success() {
@@ -537,6 +541,7 @@ impl MediaReader for Io {
             Ok(MediaRead {
                 status,
                 content_type,
+                cache_control,
                 body,
                 complete,
             })

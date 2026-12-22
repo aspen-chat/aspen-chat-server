@@ -28,6 +28,10 @@ A change from either source (an answer or an event):
    - the reactions of each held message window, in `around` reads of at most 100 messages a side, as
      many as cover the window; only the messages a read returned take its reactions
 
+The GPUI client reads again only the reactions of windows a view shows (`Sync::reread_reactions`); a
+held window none shows is marked, and its reactions are read again as a view shows it
+(`Sync::show`).
+
 The event stream is filtered the same way. A blocked user's reactions are never counted, and their
 messages never move `lastMessage`.
 

@@ -468,6 +468,7 @@ mod tests {
             let read = MediaRead {
                 status: self.status,
                 content_type: None,
+                cache_control: None,
                 body,
                 complete,
             };
