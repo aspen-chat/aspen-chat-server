@@ -8,7 +8,8 @@ use gpui::{
 };
 
 use crate::{
-    DeferredPopover, Departure, GlobalState, Popup, ResolvedPosition, Selectable, StyledExt as _,
+    DeferredPopover, Departure, FocusTrapElement as _, GlobalState, Popup, ResolvedPosition,
+    Selectable, StyledExt as _,
     actions::{Cancel, Confirm},
 };
 
@@ -553,6 +554,13 @@ impl RenderOnce for Popover {
                     }
                 })
             });
+        // Aspen fork: Tab and Shift+Tab go round what is in it, since what is beside it is out of
+        // reach (modal, above), as a dialog's do; a menu's keys are its own.
+        let content = if self.menu {
+            content.into_any_element()
+        } else {
+            content.focus_trap("content", &focus_handle).into_any_element()
+        };
         popup.content(content).into_any_element()
     }
 }
@@ -682,6 +690,41 @@ mod tests {
             gpui::Modifiers::default(),
         );
         assert!(modals(cx).is_empty(), "a closed popover keeps nothing out");
+    }
+
+    struct TrapHarness {
+        menu: bool,
+        inside: FocusHandle,
+    }
+
+    impl Render for TrapHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let inside = self.inside.clone();
+            Popover::new("trap-popover")
+                .default_open(true)
+                .when(self.menu, Popover::menu)
+                .trigger_with(|_, _, _| div().child("Open").into_any_element())
+                .content(move |_, _, _| div().id("inside").track_focus(&inside).size(px(40.)))
+        }
+    }
+
+    /// Aspen fork: Tab goes round what is in an open popover, as it does in a dialog, and leaves a
+    /// menu's popover to the menu's own keys.
+    #[gpui::test]
+    fn tab_goes_round_what_is_in_a_popover(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        for menu in [false, true] {
+            let inside = cx.update(|cx| cx.focus_handle().tab_stop(true));
+            let (_, cx) = cx.add_window_view(|_, _| TrapHarness {
+                menu,
+                inside: inside.clone(),
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.update(|window, cx| inside.focus(window, cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let trapped = cx.update(|window, cx| crate::active_focus_trap(window, cx).is_some());
+            assert_eq!(trapped, !menu, "menu: {menu}");
+        }
     }
 
     #[gpui::test]

@@ -907,7 +907,12 @@ fn nothing_names_what_a_spoiler_covers(cx: &mut TestAppContext) {
     let heard = open.heard(cx);
     assert!(telling(&heard).len() > 7, "{heard:#?}");
     // What they covered is pressed and reached with Tab: the cards' links, as the files' buttons.
-    let of = |role: &'static str| heard.iter().filter(move |node| node["role"] == *role);
+    // The author's picture, hidden from assistive technology, is left to the pointer.
+    let of = |role: &'static str| {
+        heard
+            .iter()
+            .filter(move |node| node["role"] == *role && node["hidden"] != true)
+    };
     assert_eq!(of("Link").count(), 2, "{heard:#?}");
     for control in of("Link").chain(of("Button")) {
         let actions = control["on_action"].as_array().unwrap();

@@ -343,6 +343,14 @@ impl NodeWrapper<'_> {
         if state.is_busy() {
             atspi_state.insert(State::Busy);
         }
+        // Aspen fork: what opens and closes something says whether it is open, as browsers say
+        // `aria-expanded`, which Orca reads with it and says again as it changes; 0.19.1 drops it.
+        if let Some(expanded) = state.data().is_expanded() {
+            atspi_state.insert(State::Expandable);
+            if expanded {
+                atspi_state.insert(State::Expanded);
+            }
+        }
         if let Some(selected) = state.is_selected() {
             if !state.is_disabled() {
                 atspi_state.insert(State::Selectable);
@@ -569,6 +577,12 @@ impl NodeWrapper<'_> {
 
     fn current_value(&self) -> Option<f64> {
         self.0.numeric_value()
+    }
+
+    /// Aspen fork: the value in the words the app gives for it beside the number (a slider over
+    /// uneven steps says "100%", not the step it is on), as browsers say `aria-valuetext`.
+    pub(crate) fn value_text(&self) -> Option<String> {
+        self.current_value().and(self.0.value())
     }
 
     pub(crate) fn notify_changes(
@@ -1725,6 +1739,11 @@ impl PlatformNode {
         })
     }
 
+    /// Aspen fork: see [`NodeWrapper::value_text`]; empty where the number is all there is.
+    pub fn value_text(&self) -> Result<String> {
+        self.resolve(|node| Ok(NodeWrapper(&node).value_text().unwrap_or_default()))
+    }
+
     pub fn set_current_value(&self, value: f64) -> Result<()> {
         self.do_action_internal(self.id, |_, _, target_node, target_tree| ActionRequest {
             action: Action::SetValue,
@@ -2034,6 +2053,39 @@ mod aspen_tests {
         );
         let node = tree.state().root().children().next().unwrap();
         reading(NodeWrapper(&node))
+    }
+
+    #[test]
+    fn what_opens_something_says_whether_it_is_open() {
+        let mut button = NodeData::new(Role::Button);
+        button.set_expanded(true);
+        let states = read(button, |node| node.state(true));
+        assert!(states.contains(State::Expandable | State::Expanded));
+
+        let mut button = NodeData::new(Role::Button);
+        button.set_expanded(false);
+        let states = read(button, |node| node.state(true));
+        assert!(states.contains(State::Expandable));
+        assert!(!states.contains(State::Expanded));
+
+        let states = read(NodeData::new(Role::Button), |node| node.state(true));
+        assert!(!states.contains(State::Expandable));
+    }
+
+    #[test]
+    fn a_value_in_words_is_its_text() {
+        let mut slider = NodeData::new(Role::Slider);
+        slider.set_numeric_value(5.0);
+        slider.set_value("100%");
+        assert_eq!(read(slider, |node| node.value_text()).as_deref(), Some("100%"));
+
+        let mut slider = NodeData::new(Role::Slider);
+        slider.set_numeric_value(5.0);
+        assert_eq!(read(slider, |node| node.value_text()), None);
+
+        let mut entry = NodeData::new(Role::TextInput);
+        entry.set_value("typed");
+        assert_eq!(read(entry, |node| node.value_text()), None);
     }
 
     #[test]

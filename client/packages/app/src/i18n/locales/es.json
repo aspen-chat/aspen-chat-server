@@ -509,6 +509,7 @@
     "motionOff": "Apagadas",
     "motionNormal": "Normal",
     "motionTimes": "{speed}×",
+    "motionTimesSaid": "{speed} veces",
     "motionHint": "Todos tus dispositivos comparten esto. En el extremo izquierdo, nada se anima. Donde un dispositivo está configurado para reducir el movimiento, las cosas aparecen y desaparecen en su lugar en vez de moverse.",
     "zoom": "Zoom",
     "zoomKeysHint": "Solo este dispositivo sigue esta configuración. {key} + y {key} − también lo cambian, y {key} 0 lo devuelve al 100%.",

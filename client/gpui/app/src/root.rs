@@ -69,6 +69,10 @@ pub struct Root {
     /// would not open), which takes the keyboard as it shows, so a screen reader reads it and Tab
     /// goes on to its buttons.
     notice_focus: FocusHandle,
+    /// Set as the reader signs in, to what had the keyboard then, until it is in the message box
+    /// of the channel that opens, or something else has it: signing in takes away what had it,
+    /// and left there it would be on nothing a screen reader can say.
+    owes_message_box: Option<Option<FocusHandle>>,
     /// Redraws in the scheme the system turns to, while the reader follows the system's.
     _appearance: Subscription,
     _system_contrast: Task<()>,
@@ -254,6 +258,7 @@ impl Root {
             screen: Screen::AgeQuestion,
             links: Vec::new(),
             notice_focus: cx.focus_handle(),
+            owes_message_box: None,
             _appearance: appearance,
             _system_contrast: crate::system_contrast::follow(window, cx),
             _forced_colors: crate::forced_colors::follow(window, cx),
@@ -466,6 +471,9 @@ impl Root {
                 // A sign-in code's dialog may have signed in; nothing of signing in stays open.
                 window.close_all_dialogs(cx);
                 root.signed_in_as(&account, client.clone(), window, cx);
+                if !crate::layout::touch_only() {
+                    root.owes_message_box = Some(window.focused(cx));
+                }
                 // Signing in may have left the page's address where the app is to open, as the
                 // return from an identity provider does.
                 root.hold_page(root.page_address());
@@ -665,6 +673,33 @@ impl Root {
         if front {
             self.open_links(window, cx);
         }
+    }
+
+    /// Puts the keyboard in the message box signing in owes it to, once a channel is open, unless
+    /// the reader has put it somewhere already. A finger is owed nothing, as the box would bring up
+    /// the keyboard.
+    fn give_message_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(signing_in) = &self.owes_message_box else {
+            return;
+        };
+        // What had it as the reader signed in stays drawn until the next frame is.
+        let elsewhere = window
+            .focused(cx)
+            .is_some_and(|focus| Some(&focus) != signing_in.as_ref() && focus.is_rendered(window));
+        if elsewhere {
+            self.owes_message_box = None;
+            return;
+        }
+        let Some(home) = self.signed_in_home().cloned() else {
+            return;
+        };
+        let root = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            if let Some(message_box) = home.read(cx).message_box(cx) {
+                message_box.update(cx, |message_box, cx| message_box.focus(window, cx));
+                let _ = root.update(cx, |root, _| root.owes_message_box = None);
+            }
+        });
     }
 
     /// The page address of what the account in front shows, as the web build's address bar
@@ -1007,6 +1042,7 @@ impl Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_address(cx);
+        self.give_message_box(window, cx);
         // The browser's own Back is heard as a move of its history.
         #[cfg(target_family = "wasm")]
         let back: Option<AnyElement> = None;

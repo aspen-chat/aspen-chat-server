@@ -42,6 +42,13 @@ impl ValueInterface {
         self.node.current_value().map_err(self.map_error())
     }
 
+    /// Aspen fork: the value in the words the app gives for it, which Orca reads in place of the
+    /// number (`accesskit_atspi_common`'s `value_text`); empty where the number is all there is.
+    #[zbus(property)]
+    fn text(&self) -> fdo::Result<String> {
+        self.node.value_text().map_err(self.map_error())
+    }
+
     #[zbus(property)]
     fn set_current_value(&mut self, value: f64) -> fdo::Result<()> {
         self.node.set_current_value(value).map_err(self.map_error())
