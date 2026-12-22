@@ -3560,8 +3560,9 @@ brackets, tabs, and what one block makes of the next, as micromark does, and any
 grows with its length; `accesskit_android`, which sends Android no accessibility event while
 accessibility is off; `accesskit_atspi_common`, which tells AT-SPI which landmark a landmark is,
 that a disabled button is disabled, which way a sorted heading sorts, which nodes are in a live
-region, which are busy, and a heading's level; `accesskit_unix`, which says what it adds and removes
-in the form libatspi reads, so that a control that leaves and comes back is not dead to Orca;
+region, which are busy, a heading's level, and the words a value is shown in beside its number;
+`accesskit_unix`, which says what it adds and removes in the form libatspi reads, so that a control
+that leaves and comes back is not dead to Orca, and serves those words, which Orca reads a slider by;
 `gpui-component`, whose Close buttons are named in the app's language, whose icon-only buttons'
 tooltips are their names, whose overlays start below the title bar the app draws, whose context
 menus open where and as a browser's do, whose dialogs can show beside what opened them, whose toasts

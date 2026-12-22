@@ -1179,6 +1179,11 @@ cargo test
   - A heading says its level in its `level` attribute, as Firefox and Chromium say `aria-level`.
     0.19.1 says no level, so Orca reads every heading without one and cannot move between them by
     level.
+  - A node with a numeric value that the app also gives in words (AccessKit's `value` beside its
+    `numeric_value`) offers those words as its value's text (`PlatformNode::value_text`, which the
+    `accesskit_unix` fork serves as the Value interface's `Text`), as browsers say
+    `aria-valuetext`. 0.19.1 offers the number alone, so Orca reads a slider over uneven steps by
+    its step: the zoom at 100% is "5, 41 percent".
 
   Its manifest has a `[workspace]` table, marked.
 
@@ -1208,21 +1213,26 @@ The client's `a11y` driver reads both through AT-SPI, as a screen reader does.
   repository root's at the same commit.
 - **Imported in:** the commit "GPUI client: import accesskit_unix 0.22.1 to fork": the published
   manifest, sources, changelog, and README, with the three licence texts.
-- **What differs:** the signals saying a node was added or removed (`AddAccessible` and
-  `RemoveAccessible`) carry their item as one struct (`one_argument`), the form libatspi reads.
-  0.22.1 sends the struct's fields as arguments of their own, which libatspi refuses with "unknown
-  signature". libatspi keeps one object for a node for as long as a screen reader holds it, as Orca
-  holds what it has spoken of, and goes on holding it as defunct after the app adds the node again
-  under the same id. Orca says nothing of a defunct object, however it is reached: with 0.22.1 what
-  leaves and returns under its own id while Orca holds it, as the buttons of a screen drawn again
-  and the member list hidden and shown do, is silent from then on. What returns under a new id, as a
-  dialog opened again does, is not.
+- **What differs:**
+  - The signals saying a node was added or removed (`AddAccessible` and `RemoveAccessible`) carry
+    their item as one struct (`one_argument`), the form libatspi reads. 0.22.1 sends the struct's
+    fields as arguments of their own, which libatspi refuses with "unknown signature". libatspi
+    keeps one object for a node for as long as a screen reader holds it, as Orca holds what it has
+    spoken of, and goes on holding it as defunct after the app adds the node again under the same
+    id. Orca says nothing of a defunct object, however it is reached: with 0.22.1 what leaves and
+    returns under its own id while Orca holds it, as the buttons of a screen drawn again and the
+    member list hidden and shown do, is silent from then on. What returns under a new id, as a
+    dialog opened again does, is not.
+  - The Value interface has its `Text` property (AT-SPI 2.46), the value in the words the app gives
+    for it, from the `accesskit_atspi_common` fork's `value_text`. Orca reads it in place of the
+    number; 0.22.1 lacks the property.
 
   Its manifest has a `[workspace]` table and patches in the `accesskit_atspi_common` fork, marked.
 
-- **Upstream's own fix:** AccessKit/accesskit#819, in `accesskit_unix` 0.24.1, on `accesskit` 0.25;
-  GPUI 0.3.0 builds its tree with 0.24. Drop this fork when the client moves to a GPUI release on
-  `accesskit` 0.25 or later.
+- **Upstream's own fix:** AccessKit/accesskit#819, in `accesskit_unix` 0.24.1, on `accesskit` 0.25,
+  for the signals; none for the value's text, which 0.24.2 lacks too. GPUI 0.3.0 builds its tree
+  with 0.24. Drop this fork when the client moves to a GPUI release on `accesskit` 0.25 or later and
+  an adapter that serves the value's text.
 
 ### Running its tests
 
@@ -1235,7 +1245,8 @@ cp ../../Cargo.lock .   # ignored
 cargo test
 ```
 
-The client's `a11y` driver checks that what leaves and comes back is live to libatspi.
+The client's `a11y` driver checks that what leaves and comes back is live to libatspi, and the Orca
+check (`desktop/linux/orca/check.py`) that a slider is said by the value it shows.
 
 ## `gpui-component`
 
