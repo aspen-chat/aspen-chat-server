@@ -5,6 +5,8 @@
 //! - every component schema becomes a Rust type, except those `aspen_wire` already defines
 //!   (the `message_gen` records and requests, the ids, and every other type of its own), which
 //!   are used as they are, so a record is one type on both sides of the wire;
+//! - a write's answer with what it sideloads beside the record (`SideloadedWrite_Community`) is
+//!   `aspen_wire::Created`, the record's own type with `included`, as a `create` event's is;
 //! - every operation becomes a function taking its path parameters, a query struct, and its body,
 //!   and returning a [`Call`] typed by what it answers, so a server change to an endpoint fails
 //!   to compile here;
@@ -59,6 +61,21 @@ fn main() {
             replaced.insert(name.clone(), path.clone());
         }
     }
+    let mut written = Vec::new();
+    for (name, schema) in schemas {
+        if let Some(record) = written_with_included(schema) {
+            let path = replaced.get(record).unwrap_or_else(|| {
+                panic!("{name} answers a write of {record}, which aspen_wire does not define")
+            });
+            let path = format!("::aspen_wire::Created<::{path}, crate::Included>");
+            // Operations name their answers by typify's names, which the replacement leaves
+            // unwritten.
+            let alias = format_ident!("{}", type_name(name));
+            let ty: syn::Type = syn::parse_str(&path).expect("a written record's type parses");
+            written.push(quote! { pub type #alias = #ty; });
+            replaced.insert(name.clone(), path);
+        }
+    }
 
     let baseline_path = manifest.join("baseline.json");
     println!("cargo::rerun-if-changed={}", baseline_path.display());
@@ -97,6 +114,7 @@ fn main() {
         #(pub use #replaced_paths;)*
         /// The component schemas `aspen_wire` defines, used as its own types.
         pub const FROM_WIRE: &[&str] = &[#(#replaced_names),*];
+        #(#written)*
         #types
         #unions
         /// One function per operation of the API, by its `operationId`.
@@ -110,6 +128,24 @@ fn main() {
     let file: syn::File = syn::parse2(file).expect("generated code parses");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("api.rs");
     std::fs::write(out, prettyplease::unparse(&file)).unwrap();
+}
+
+/// The record a write's answer holds, when `schema` is that answer with what it sideloads beside
+/// the record's fields (`api::include::SideloadedWrite`): `allOf` the record and an object of
+/// `included` alone. It is read as `aspen_wire::Created`, the record's own type with `included`,
+/// as a `create` event carries its sideloads, where typify would copy the record's fields into a
+/// type of its own.
+fn written_with_included(schema: &Value) -> Option<&str> {
+    let [record, beside] = schema.get("allOf")?.as_array()?.as_slice() else {
+        return None;
+    };
+    let record = record
+        .get("$ref")?
+        .as_str()?
+        .strip_prefix("#/components/schemas/")?;
+    let properties = beside.get("properties")?.as_object()?;
+    let included = properties.get("included")?.get("$ref")?.as_str()?;
+    (properties.len() == 1 && included == "#/components/schemas/Included").then_some(record)
 }
 
 /// Every type `aspen_wire` defines, by name, with its path: the records and requests
@@ -218,7 +254,7 @@ fn generate_types(
         serde_json::from_value(root).expect("component schemas read as JSON Schema");
     let mut settings = typify::TypeSpaceSettings::default();
     for (name, path) in replaced {
-        settings.with_replacement(name, path, std::iter::empty());
+        settings.with_replacement(type_name(name), path, std::iter::empty());
     }
     let mut space = typify::TypeSpace::new(&settings);
     space

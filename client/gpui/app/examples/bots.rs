@@ -303,10 +303,12 @@ fn main() {
     operator(&command, &["admin", "grant", &owner.name]);
     clear_leftovers(&io, &origin, &owner);
 
-    let community = block_on(owner.client.call(operations::create_community(&request(
-        json!({ "name": format!("{COMMUNITY_PREFIX}{}", owner.name) }),
-    ))))
-    .expect("making the community");
+    let community = block_on(owner.client.call(operations::create_community(
+        &Default::default(),
+        &request(json!({ "name": format!("{COMMUNITY_PREFIX}{}", owner.name) })),
+    )))
+    .expect("making the community")
+    .record;
     let channel = community
         .default_channel
         .expect("a community starts with a text channel");

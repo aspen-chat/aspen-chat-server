@@ -423,6 +423,17 @@ impl Sync {
         }
     }
 
+    /// Reads the presence of `user` for a view about to show it, when the reads of everyone shown
+    /// (`presence_candidates`) leave them out: someone held from a message's `create`, which
+    /// carries no presence, or from a read long ago.
+    pub fn read_presence(&self, user: UserId) {
+        if self.store().presence_candidates().contains(&user) {
+            return;
+        }
+        let sync = self.clone();
+        self.spawn(async move { sync.read_statuses(&[user]).await });
+    }
+
     /// Reads the presence of `ids`, at most `Limits::statuses_per_read`, into the store. A
     /// failed read leaves what is shown for the next round to correct.
     async fn read_statuses(&self, ids: &[UserId]) {

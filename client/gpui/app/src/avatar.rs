@@ -10,7 +10,6 @@ use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_core::initials::initials;
 use aspen_client_core::signed_out::media_url;
-use aspen_client_core::store::Missing;
 use aspen_client_core::sync::Sync;
 use aspen_wire::IconId;
 use gpui_kit::*;
@@ -70,23 +69,9 @@ pub fn avatar(
 ) -> AnyElement {
     let asked = size;
     let (size, _) = size.measures();
-    let held = icon.map(|icon| {
-        let store = sync.store();
-        (
-            store.icon(icon).cloned(),
-            store.missing(Missing::Icon(icon)),
-        )
-    });
-    let picture = match held {
-        None | Some((None, true)) => None,
-        Some((None, false)) => {
-            if let Some(icon) = icon {
-                sync.ensure_icon(icon);
-            }
-            Some(Seen::Reading)
-        }
-        Some((Some(record), _)) => Some(picture_at(&record.download_url, size, cx)),
-    };
+    let picture = icon
+        .and_then(|icon| sync.client().icon_url(icon))
+        .map(|url| picture_at(&url, size, cx));
     drawn(name, picture, asked, cx)
 }
 

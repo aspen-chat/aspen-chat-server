@@ -42,6 +42,11 @@ pub struct DeploymentProfile {
     pub mana: ManaPolicy,
     /// The limits on what its requests may carry, which clients hold forms and uploads to.
     pub limits: Limits,
+    /// Where any icon's picture is read from, without a session: an RFC 6570 URI template whose
+    /// one variable, `id`, is the icon's id (`https://media.example.org/icons/{id}`). A record
+    /// naming an icon by id (a user's, a community's, an emoji's) is shown with no read of the
+    /// icon; `GET /icons/{icon}` tells its media type.
+    pub icon_url_template: String,
 }
 
 /// What a deployment's channels' mana may be.
@@ -101,6 +106,7 @@ impl DeploymentProfile {
             icon: read.icon.clone().map(|icon| icon_to_api(state, icon)),
             web_client_url: state.config.public_url.clone(),
             limits: LIMITS,
+            icon_url_template: aspen_app::icon::url_template(&state.media_store),
         }
     }
 }

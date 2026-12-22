@@ -93,6 +93,7 @@ export async function stubDeploymentProfile(
       ...profile,
       limits: LIMITS,
       webClientUrl: new URL(route.request().url()).origin,
+      iconUrlTemplate: `${new URL(route.request().url()).origin}/media/icons/{id}`,
     };
     return route.fulfill({
       status: 200,

@@ -638,6 +638,35 @@ fn callers_at_once_share_one_read_of_the_profile_and_later_ones_read_again() {
     assert_eq!(h.script.paths().len(), 2);
 }
 
+/// An icon's picture is where the profile's template puts it, and from a deployment whose
+/// profile predates the template, nowhere.
+#[test]
+fn an_icons_picture_is_where_the_profiles_template_puts_it() {
+    let icon: aspen_wire::IconId =
+        serde_json::from_value(serde_json::json!("1c0e1c0e-1c0e-71c0-81c0-0000000c0001")).unwrap();
+    for (template, expected) in [
+        (
+            Some("https://media.example.org/icons/{id}"),
+            Some("https://media.example.org/icons/1c0e1c0e-1c0e-71c0-81c0-0000000c0001"),
+        ),
+        (None, None),
+    ] {
+        let h = harness(None, Rc::new(Solved(None)), move |_| {
+            let mut profile = serde_json::json!({
+                "displayName": "Gardeners", "icon": null, "webClientUrl": ORIGIN,
+                "limits": aspen_wire::limits::LIMITS,
+            });
+            if let Some(template) = template {
+                profile["iconUrlTemplate"] = template.into();
+            }
+            json(200, profile)
+        });
+        assert_eq!(h.client.icon_url(icon), None, "before the profile is read");
+        futures::executor::block_on(h.client.deployment_profile()).unwrap();
+        assert_eq!(h.client.icon_url(icon).as_deref(), expected);
+    }
+}
+
 /// A deployment whose profile predates `limits` is held to this build's own, and read as one
 /// that states them.
 #[test]

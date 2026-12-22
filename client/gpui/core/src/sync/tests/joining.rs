@@ -19,19 +19,6 @@ fn community_path() -> String {
     format!("/api/v1/communities/{JOINED}")
 }
 
-/// The community's read whole, with its one channel.
-fn community_read() -> Response {
-    json(
-        200,
-        json!({
-            "data": record_json("community", json!({ "id": JOINED, "name": "Gardeners" })),
-            "included": { "channels": [
-                record_json("channel", json!({ "id": JOINED_CHANNEL, "community": JOINED })),
-            ] },
-        }),
-    )
-}
-
 fn invite(code: &str, expires_at: Option<&str>) -> Value {
     record_json(
         "invite",
@@ -100,16 +87,53 @@ fn an_invite_unknown_is_the_deployments_not_found_and_one_without_its_community_
     assert!(matches!(bare, Error::Malformed { .. }), "{bare}");
 }
 
+/// The names of the sideloads in `names`, as they are sent.
+fn sideload_names<T: serde::Serialize>(names: &[T]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| {
+            serde_json::to_value(name)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
 #[test]
-fn joining_holds_the_membership_and_the_community_whole() {
+fn joining_sideloads_the_community_and_what_a_read_of_it_does() {
+    let joined = sideload_names(&crate::sync::joining::JOIN_SIDELOADS);
+    let read = sideload_names(&crate::sync::reads::COMMUNITY_SIDELOADS);
+    assert_eq!(joined[0], "community");
+    assert_eq!(joined[1..], read[..]);
+}
+
+/// What joining or making the community answers: `record`, with the community, its one channel,
+/// and the caller's membership beside it.
+fn written_with_community(record: Value) -> Response {
+    let mut answer = record;
+    answer["included"] = json!({
+        "communities": [record_json("community", json!({ "id": JOINED, "name": "Gardeners" }))],
+        "channels": [record_json("channel", json!({ "id": JOINED_CHANNEL, "community": JOINED }))],
+        "userCommunities": [record_json(
+            "membership",
+            json!({ "community": JOINED, "user": ME, "sortIndex": 3 }),
+        )],
+    });
+    json(201, answer)
+}
+
+#[test]
+fn joining_holds_the_membership_and_the_community_whole_from_its_answer() {
     let mut h = live(
-        |request| match path(request) {
-            p if p == format!("{}/members/@me", community_path()) => Some(json(
-                201,
-                record_json("membership", json!({ "community": JOINED, "user": ME })),
-            )),
-            p if p == community_path() => Some(community_read()),
-            _ => None,
+        |request| {
+            (path(request) == format!("{}/members/@me", community_path())).then(|| {
+                written_with_community(record_json(
+                    "membership",
+                    json!({ "community": JOINED, "user": ME, "sortIndex": 3 }),
+                ))
+            })
         },
         vec![],
     );
@@ -120,21 +144,29 @@ fn joining_holds_the_membership_and_the_community_whole() {
     assert_eq!(sent[0].method, Method::Put);
     let body: Value = serde_json::from_slice(sent[0].body.as_deref().unwrap()).unwrap();
     assert_eq!(body, json!({ "inviteCode": "abc123" }));
+    let include = sideload_names(&crate::sync::joining::JOIN_SIDELOADS).join(",");
+    assert_eq!(query(&sent[0]), [("include".into(), include)]);
+    assert_eq!(h.asked(&community_path()), 0, "no read after");
     let store = h.sync.store();
     assert!(store.is_member(joined()));
+    assert_eq!(
+        store.community(joined()).map(|c| c.name.as_str()),
+        Some("Gardeners")
+    );
     assert_eq!(store.channels(joined()).len(), 1);
+    assert_eq!(store.community_order(joined()), 3);
 }
 
 #[test]
-fn a_community_made_is_held_with_its_maker_a_member() {
+fn a_community_made_is_held_whole_from_its_answer_with_its_maker_a_member() {
     let mut h = live(
-        |request| match path(request).as_str() {
-            "/api/v1/communities" => Some(json(
-                201,
-                record_json("community", json!({ "id": JOINED, "name": "Gardeners" })),
-            )),
-            p if p == community_path() => Some(community_read()),
-            _ => None,
+        |request| {
+            (path(request) == "/api/v1/communities").then(|| {
+                written_with_community(record_json(
+                    "community",
+                    json!({ "id": JOINED, "name": "Gardeners" }),
+                ))
+            })
         },
         vec![],
     );
@@ -146,6 +178,9 @@ fn a_community_made_is_held_with_its_maker_a_member() {
     let sent = h.requests("/api/v1/communities");
     let body: Value = serde_json::from_slice(sent[0].body.as_deref().unwrap()).unwrap();
     assert_eq!(body["name"], "Gardeners");
+    let include = sideload_names(&crate::sync::reads::COMMUNITY_SIDELOADS).join(",");
+    assert_eq!(query(&sent[0]), [("include".into(), include)]);
+    assert_eq!(h.asked(&community_path()), 0, "no read after");
     let store = h.sync.store();
     assert!(store.is_member(joined()));
     assert_eq!(
@@ -153,6 +188,7 @@ fn a_community_made_is_held_with_its_maker_a_member() {
         Some("Gardeners")
     );
     assert_eq!(store.channels(joined()).len(), 1);
+    assert_eq!(store.community_order(joined()), 3);
 }
 
 #[test]

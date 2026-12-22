@@ -189,6 +189,16 @@ pub fn storage_key(id: IconId) -> String {
     crate::media_store::PublicPrefix::Icons.key(id.0)
 }
 
+/// The placeholder [`url_template`] holds for an icon's id.
+pub const URL_TEMPLATE_ID: &str = "{id}";
+
+/// Where every icon's picture is read from, without a session: an RFC 6570 URI template whose
+/// one variable, `id`, is the icon's id, which expands to what [`storage_key`] is served at. So a
+/// client shows any icon a record names with no read of its own.
+pub fn url_template(store: &crate::media_store::MediaStore) -> String {
+    store.public_url(&crate::media_store::PublicPrefix::Icons.key(URL_TEMPLATE_ID))
+}
+
 /// How an icon is served: as its type, shown in place.
 fn served(mime_type: &str) -> Served {
     Served {

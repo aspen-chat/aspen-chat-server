@@ -107,16 +107,24 @@ fn main() {
     let [owner, me] = std::array::from_fn(|_| support::register(&io, &origin));
     let owner = support::signed_in(&io, &origin, &owner);
     let garden = format!("Garden {}", fastrand::u16(..));
-    let community = block_on(owner.call(operations::create_community(&request(json!({
-        "name": garden,
-    })))))
+    let community = block_on(owner.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": garden,
+        })),
+    )))
     .expect("making the community")
+    .record
     .id;
     // A second community, never joined, whose invites are the ones that do not work.
-    let elsewhere = block_on(owner.call(operations::create_community(&request(json!({
-        "name": format!("Elsewhere {}", fastrand::u16(..)),
-    })))))
+    let elsewhere = block_on(owner.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": format!("Elsewhere {}", fastrand::u16(..)),
+        })),
+    )))
     .expect("making a second community")
+    .record
     .id;
     let invite = |community, body: serde_json::Value| {
         block_on(owner.call(operations::create_invite(&community, &request(body))))

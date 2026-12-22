@@ -30,12 +30,14 @@ fn main() {
         client
     };
     let owner = register();
-    let community = block_on(
-        owner.call(operations::create_community(&support::request(json!({
+    let community = block_on(owner.call(operations::create_community(
+        &Default::default(),
+        &support::request(json!({
             "name": "A crowd",
-        })))),
-    )
-    .expect("making a community");
+        })),
+    )))
+    .expect("making a community")
+    .record;
     // One invite for all: how often one person may make them is limited.
     let invite = block_on(owner.call(operations::create_invite(
         &community.id,
@@ -45,6 +47,7 @@ fn main() {
     for _ in 0..count {
         block_on(register().call(operations::join_community(
             &community.id,
+            &Default::default(),
             &support::request(json!({ "inviteCode": invite.code })),
         )))
         .expect("joining");

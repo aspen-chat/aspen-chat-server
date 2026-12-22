@@ -81,8 +81,9 @@ impl PublicPrefix {
         }
     }
 
-    /// The key of the object `id` names under this prefix.
-    pub fn key(self, id: uuid::Uuid) -> String {
+    /// The key of the object `id` names under this prefix: an id, or a template's placeholder
+    /// for one (`icon::url_template`).
+    pub fn key(self, id: impl std::fmt::Display) -> String {
         format!("{}/{id}", self.as_str())
     }
 
@@ -1011,6 +1012,23 @@ mod tests {
         prefixes.sort_unstable();
         prefixes.dedup();
         assert_eq!(prefixes.len(), PublicPrefix::VARIANTS.len());
+    }
+
+    /// The icon URL template, expanded with an icon's id, is where that icon's picture is.
+    #[tokio::test]
+    async fn the_icon_url_template_expands_to_each_icons_address() {
+        let config = MediaS3Config {
+            public_base_url: "https://media.example.org/".to_string(),
+            ..keyed()
+        };
+        let store = MediaStore::S3(S3::from_s3(&config).await.unwrap());
+        let template = crate::icon::url_template(&store);
+        assert_eq!(template, "https://media.example.org/icons/{id}");
+        let id = crate::IconId(uuid::Uuid::from_u128(7));
+        assert_eq!(
+            template.replace(crate::icon::URL_TEMPLATE_ID, &id.0.to_string()),
+            store.public_url(&crate::icon::storage_key(id))
+        );
     }
 
     /// Evidence keeps its key beneath its own prefix, once however often it is moved.

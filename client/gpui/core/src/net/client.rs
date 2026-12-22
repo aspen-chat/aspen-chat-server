@@ -12,6 +12,7 @@ use aspen_client_api::{
     LoginRequest, LoginResult, LogoutRequest, ProblemCode, SecondFactorMethod, SecondFactorRequest,
     TokenRefreshRequest, TokenRefreshResponse, TypedSecondFactor, operations,
 };
+use aspen_wire::IconId;
 use aspen_wire::limits::{LIMITS, Limits};
 use base64::Engine;
 use futures::FutureExt;
@@ -126,6 +127,8 @@ struct Inner {
     earning: RefCell<Option<Shared<LocalBoxFuture<'static, Earning>>>>,
     /// The deployment's limits as its profile last gave them.
     limits: Cell<Option<Limits>>,
+    /// Where the deployment's icons are, as its profile last gave it ([`Client::icon_url`]).
+    icon_url_template: RefCell<Option<String>>,
     /// The read of the deployment's profile in flight, shared so that callers at once send one
     /// request.
     profile_read: RefCell<Option<ProfileRead>>,
@@ -188,6 +191,7 @@ impl Client {
             refreshing: RefCell::default(),
             earning: RefCell::default(),
             limits: Cell::default(),
+            icon_url_template: RefCell::default(),
             profile_read: RefCell::default(),
         })))
     }
@@ -317,6 +321,10 @@ impl Client {
                     client.0.profile_read.borrow_mut().take();
                     let profile = read?;
                     client.0.limits.set(Some(limits_of(&profile)));
+                    client
+                        .0
+                        .icon_url_template
+                        .replace(profile.icon_url_template.clone());
                     Ok(profile)
                 }
                 .boxed_local()
@@ -332,6 +340,15 @@ impl Client {
     /// read of it has answered. Each deployment holds its own, as its version has them.
     pub fn known_limits(&self) -> Option<Limits> {
         self.0.limits.get()
+    }
+
+    /// Where the picture of the icon `icon` names is, by the template the deployment's profile
+    /// last gave (`iconUrlTemplate`), so a record naming it is shown with no read of the icon.
+    /// `None` before any read of the profile has answered, and from a deployment whose profile
+    /// predates the template, where icons are not shown.
+    pub fn icon_url(&self, icon: IconId) -> Option<String> {
+        let template = self.0.icon_url_template.borrow();
+        Some(expand_icon_url(template.as_deref()?, icon))
     }
 
     /// Revokes the refresh token on the deployment and forgets the session here. The session is
@@ -923,6 +940,15 @@ fn bearer(mut request: Request, session: &Session) -> Request {
     request.set_header("authorization", format!("Bearer {}", session.session_token));
     request
 }
+
+/// `template`, an RFC 6570 URI template whose one variable is `id`, expanded with `icon`'s id,
+/// which needs no encoding.
+fn expand_icon_url(template: &str, icon: IconId) -> String {
+    template.replace(ICON_URL_ID, &icon.0.to_string())
+}
+
+/// The expression of `iconUrlTemplate`'s one variable.
+const ICON_URL_ID: &str = "{id}";
 
 /// The limits `profile`'s deployment holds requests to. One whose profile predates `limits` is
 /// taken to hold this build's own ([`LIMITS`]); a request past one of its real limits is refused
