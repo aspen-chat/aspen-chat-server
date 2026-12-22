@@ -1270,8 +1270,8 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
 ## `gpui-component`
 
 - **Upstream:** [longbridge/gpui-kit](https://github.com/longbridge/gpui-kit), `crates/component`,
-  version 1.0.0 as published on crates.io (commit `9c586e3a`): gpui-kit's components, which
-  `gpui-kit` re-exports as `gpui_kit::component`. Apache-2.0, `LICENSE-APACHE`.
+  version 1.0.0 as published on crates.io (the commit `forks/gpui-kit.commit` names): gpui-kit's
+  components, which `gpui-kit` re-exports as `gpui_kit::component`. Apache-2.0, `LICENSE-APACHE`.
 - **Imported in:** the commit "GPUI client: import gpui-component 1.0.0 to fork": the published
   manifest, build script, sources, tests, locales, README, and licence, without cargo's
   `Cargo.toml.orig` and `.cargo_vcs_info.json` or its `Cargo.lock`.
@@ -1474,25 +1474,14 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
 ### Running its tests
 
 Its unit tests read assets, themes, and fixtures from elsewhere in the gpui-kit repository and do
-not compile here. Run them with the fork's sources and gpui-base's laid over a checkout of gpui-kit
-at `9c586e3a`, whose own `gpui` the forks here replace, with the client's toolchain:
+not compile here. `forks/kit-tests.sh` runs them, the whole set, with this fork's sources and
+gpui-base's laid over a checkout of gpui-kit at the commit `forks/gpui-kit.commit` names, whose own
+`gpui` the forks here replace, with the client's toolchain; CI's forks' tests run it too. It takes a
+checkout from `ASPEN_GPUI_KIT_DIR`, and fetches one where none is there:
 
 ```sh
-forks="$PWD/client/gpui/forks"
-rsync -rlD --checksum --delete "$forks/gpui-base/src/" <gpui-kit>/crates/base/src/
-rsync -rlD --checksum --delete "$forks/gpui-component/src/" <gpui-kit>/crates/component/src/
-cp "$forks/gpui-component/locales/ui.yml" <gpui-kit>/crates/component/locales/
-patches=()
-for fork in gpui gpui_renderer_wgpu gpui_platform_linux cosmic-text harfrust accesskit_atspi_common; do
-  patches+=(--config "patch.crates-io.$fork.path=\"$forks/$fork\"")
-done
-(cd <gpui-kit> && cargo +1.100.0 "${patches[@]}" test -p gpui-component --features test-support \
-  --lib -- --skip a_press_on_the_bar_itself_still_moves_the_window)
+ASPEN_GPUI_KIT_DIR=<gpui-kit> client/gpui/forks/kit-tests.sh
 ```
-
-The whole set runs, since the assertion on unnamed icon-only buttons reaches every test that draws
-one. The test skipped expects the panic of a test window that cannot be moved, which the `gpui`
-fork's can.
 
 ## `gpui_platform_linux`
 

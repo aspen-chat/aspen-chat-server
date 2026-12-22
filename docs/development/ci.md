@@ -67,26 +67,28 @@ release (`release`).
   `cargo clippy -- -D warnings` on Linux and for `wasm32-unknown-unknown` (every crate but
   `aspen-desktop` and the browser helper `aspen-browser`, without the tests, whose dependencies do
   not build there), and its tests, then each fork's tests from the fork's own directory with the
-  client's lockfile copied in (`client/gpui/forks/README.md`), and `gpui_renderer_wgpu`'s text
-  system linted without its renderer, as the Apple platform builds it, since no job builds the
-  client for iOS. Its API crate is generated from the `openapi.yaml` the `servers` job writes; its
-  core is built from the emoji picker's data, and its tests and text checks draw from the faces the
-  TypeScript client ships, as the desktop app does on Linux: the Fontsource packages, which
-  `pnpm install --ignore-scripts` lays out in `client/`, and the emoji face in
-  `client/packages/app/fonts/noto-color-emoji/`. GPUI's Linux platform needs fontconfig, FreeType,
-  and xkbcommon with its X11 half, and its text checks draw what those faces leave to the system
-  from the Noto faces (`fonts-noto-core`, `fonts-noto-cjk`, `fonts-noto-color-emoji`) and DejaVu
-  Sans, and its spell checker's tests load Enchant and Hunspell, all of which the job installs with
-  apt. The text checks' comparison with Chromium's pixels (`client/gpui/scripts/text_pixels.mjs`) is
-  not run: GPUI's offscreen renderer needs a Vulkan adapter, which a runner has only through Mesa's
-  software one, and it has not been run there. The browser helper links CEF: its build downloads
-  CEF's binary distribution into `CEF_PATH`, which the job caches by the `cef` release
-  `client/gpui/browser/Cargo.toml` pins, and builds CEF's C++ wrapper with CMake and Ninja; apt
-  installs Ninja and the libraries `libcef.so` links, and the job lets unprivileged processes make
-  user namespaces (`kernel.apparmor_restrict_unprivileged_userns=0`), which Ubuntu 24.04 forbids and
-  Chromium's sandbox, under which the helper's tests run, needs. The desktop app's build script
-  lists the crates of the capture helper it ships from that helper's own workspace, offline, so the
-  job fetches that workspace's crates first (`cargo fetch --locked`).
+  client's lockfile copied in (`client/gpui/forks/README.md`), gpui-component's over a checkout of
+  gpui-kit (`client/gpui/forks/kit-tests.sh`), fetched at the commit `forks/gpui-kit.commit` names
+  and cached by it, and `gpui_renderer_wgpu`'s text system linted without its renderer, as the Apple
+  platform builds it, since no job builds the client for iOS. Its API crate is generated from the
+  `openapi.yaml` the `servers` job writes; its core is built from the emoji picker's data, and its
+  tests and text checks draw from the faces the TypeScript client ships, as the desktop app does on
+  Linux: the Fontsource packages, which `pnpm install --ignore-scripts` lays out in `client/`, and
+  the emoji face in `client/packages/app/fonts/noto-color-emoji/`. GPUI's Linux platform needs
+  fontconfig, FreeType, and xkbcommon with its X11 half, and its text checks draw what those faces
+  leave to the system from the Noto faces (`fonts-noto-core`, `fonts-noto-cjk`,
+  `fonts-noto-color-emoji`) and DejaVu Sans, and its spell checker's tests load Enchant and
+  Hunspell, all of which the job installs with apt. The text checks' comparison with Chromium's
+  pixels (`client/gpui/scripts/text_pixels.mjs`) is not run: GPUI's offscreen renderer needs a
+  Vulkan adapter, which a runner has only through Mesa's software one, and it has not been run
+  there. The browser helper links CEF: its build downloads CEF's binary distribution into
+  `CEF_PATH`, which the job caches by the `cef` release `client/gpui/browser/Cargo.toml` pins, and
+  builds CEF's C++ wrapper with CMake and Ninja; apt installs Ninja and the libraries `libcef.so`
+  links, and the job lets unprivileged processes make user namespaces
+  (`kernel.apparmor_restrict_unprivileged_userns=0`), which Ubuntu 24.04 forbids and Chromium's
+  sandbox, under which the helper's tests run, needs. The desktop app's build script lists the
+  crates of the capture helper it ships from that helper's own workspace, offline, so the job
+  fetches that workspace's crates first (`cargo fetch --locked`).
 - The GPUI client's Linux packages (`gpui-linux-packages`): `client/gpui/desktop/linux/package.py`
   builds the desktop app and its helpers in release, with calls, in the Debian 12 image of
   `client/gpui/desktop/linux/Dockerfile` (with the WebRTC library `webrtc-linux` made, and
