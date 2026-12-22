@@ -1188,15 +1188,15 @@ cargo test
   - A heading says its level in its `level` attribute, as Firefox and Chromium say `aria-level`.
     0.19.1 says no level, so Orca reads every heading without one and cannot move between them by
     level.
-  - What opens and closes something (AccessKit's `expanded`) is expandable, and expanded while
-    open, as browsers say `aria-expanded`. 0.19.1 drops the flag, so Orca says nothing of a button
-    that opens a panel or a menu, neither on reaching it nor as it opens: Return on Insert an emoji
-    opens the emoji keyboard in silence.
+  - What opens and closes something (AccessKit's `expanded`) is expandable, and expanded while open,
+    as browsers say `aria-expanded`. 0.19.1 drops the flag, so Orca says nothing of a button that
+    opens a panel or a menu, neither on reaching it nor as it opens: Return on Insert an emoji opens
+    the emoji keyboard in silence.
   - A node with a numeric value that the app also gives in words (AccessKit's `value` beside its
     `numeric_value`) offers those words as its value's text (`PlatformNode::value_text`, which the
-    `accesskit_unix` fork serves as the Value interface's `Text`), as browsers say
-    `aria-valuetext`. 0.19.1 offers the number alone, so Orca reads a slider over uneven steps by
-    its step: the zoom at 100% is "5, 41 percent".
+    `accesskit_unix` fork serves as the Value interface's `Text`), as browsers say `aria-valuetext`.
+    0.19.1 offers the number alone, so Orca reads a slider over uneven steps by its step: the zoom
+    at 100% is "5, 41 percent".
 
   Its manifest has a `[workspace]` table, marked.
 
