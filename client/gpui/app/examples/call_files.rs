@@ -39,7 +39,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use support::drive::{
-    click_label, click_within, in_scope, linger, save, settle, settle_on, shows_within, sign_in,
+    click_channel, click_label, click_within, in_scope, linger, save, settle, settle_on,
+    shows_channel, shows_within, sign_in,
 };
 use uuid::Uuid;
 use voice_client::sounds::SoundCue;
@@ -155,7 +156,7 @@ fn main() {
         });
     });
     let window = sign_in(&mut cx, &io, &origin, &first);
-    shows(&mut cx, window, "Lounge");
+    shows_channel(&mut cx, window, "Lounge");
 
     let other_state = Arc::new(Latest::default());
     let (other_engine, answering) = CallEngine::start(
@@ -176,7 +177,7 @@ fn main() {
     });
 
     // In the call, the files panel offers a file and says nothing is offered yet.
-    click_label(&mut cx, window, "Lounge");
+    click_channel(&mut cx, window, "Lounge");
     shows(&mut cx, window, &tr::voice::connected());
     shows(&mut cx, window, &tr::files::offer());
     shows(&mut cx, window, &tr::files::nothing());

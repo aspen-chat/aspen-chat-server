@@ -922,7 +922,7 @@ rm Cargo.lock
   which only its controls give their bounds to and only `ScrollBounce`, `VirtualList`, and a parent
   bound to a `Scrollbar` answer, so a focusable `div` is never brought into view and a `div` that
   scrolls never moves for one. A test's `ElementSnapshot::focused_itself` tells focus on the element
-  from focus on something within it.
+  from focus on something within it, and `ElementSnapshot::busy` reads whether it says it is busy.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all

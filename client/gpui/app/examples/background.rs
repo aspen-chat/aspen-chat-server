@@ -36,8 +36,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{
-    choose_language, click_label, linger, message_box, press, reveal_in_settings, save, settle,
-    shows_box, sign_in, type_into_box,
+    choose_language, click_channel, click_label, linger, message_box, press, reveal_in_settings,
+    save, settle, shows_box, shows_channel, sign_in, type_into_box,
 };
 
 /// What the app asked of the shell.
@@ -290,7 +290,7 @@ fn main() {
     let window = sign_in(&mut cx, &io, &origin, &name);
     cx.update_window(window, |_, window, cx| background::attach(window, cx))
         .unwrap();
-    shows(&mut cx, window, "Lounge");
+    shows_channel(&mut cx, window, "Lounge");
 
     // Shown, the tray offers to hide it, and to quit.
     tray_shows(&mut cx, window, &shell, "Hide", |tray| {
@@ -368,7 +368,7 @@ fn main() {
 
     // In a call, the tray mutes it: ticked while muted, greyed while a moderator's mute stands,
     // and gone with the call.
-    click_label(&mut cx, window, "Lounge");
+    click_channel(&mut cx, window, "Lounge");
     shows(&mut cx, window, &tr::voice::connected());
     let unmuted = TrayCall {
         muted: false,
@@ -424,7 +424,7 @@ fn main() {
     });
 
     // While a message waits for its file, a close that hides asks nothing.
-    click_label(&mut cx, window, "uploads");
+    click_channel(&mut cx, window, "uploads");
     settle(&mut cx, window, |window| shows_box(window, "uploads"));
     let large = large_file(&directory, 64 * 1024 * 1024);
     let over = cx

@@ -38,8 +38,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use support::drive::{
-    BoxOf, click, find_with_role, message_box, press, save, settle, settle_on, shows_box, sign_in,
-    sign_in_at, status_choice,
+    BoxOf, click, find_with_role, listed_channel, message_box, press, save, settle, settle_on,
+    shows_box, sign_in, sign_in_at, status_choice,
 };
 
 /// How far something travels as it appears (`motion::DISTANCE`), and a panel
@@ -669,7 +669,7 @@ fn a_category_unfolding_drops_its_channels_in(
     directory: &Path,
 ) {
     settle_on(cx, window, "Projects folded", |window| {
-        window.try_find_by_label("random").is_some() && window.try_find_by_label("design").is_none()
+        listed_channel(window, "random").is_some() && listed_channel(window, "design").is_none()
     });
     cx.update_window(window, |_, window, cx| {
         let heading = find_with_role(window, "Projects", Role::Button);
@@ -677,7 +677,7 @@ fn a_category_unfolding_drops_its_channels_in(
     })
     .unwrap();
     settle_on(cx, window, "Projects unfolded", |window| {
-        window.try_find_by_label("design").is_some()
+        listed_channel(window, "design").is_some()
     });
     let start = option_bounds(cx, window, "design");
     save(cx, window, directory, "unfolding-start");

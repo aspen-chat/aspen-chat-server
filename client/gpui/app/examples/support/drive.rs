@@ -1102,17 +1102,40 @@ pub fn channel_row(channel: ChannelId) -> SharedString {
     format!("channel-{}", channel.0).into()
 }
 
+/// Whether the channel list shows `channel`'s row.
+pub fn lists(window: &Window, channel: ChannelId) -> bool {
+    !window.find_all(channel_row(channel)).is_empty()
+}
+
 /// Opens `channel` from the channel list, once it is listed.
 pub fn open_channel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, channel: ChannelId) {
-    let row = channel_row(channel);
     settle_on(cx, window, "the channel list", |window| {
-        !window.find_all(row.clone()).is_empty()
+        lists(window, channel)
     });
     cx.update_window(window, |_, window, cx| {
-        let row = window.find(row);
+        let row = window.find(channel_row(channel));
         click(window, &row, cx);
     })
     .unwrap();
+}
+
+/// The id the channel list is drawn with (`home::channels`).
+const CHANNEL_LIST: &str = "channels";
+
+/// The channel list's row labelled `name`, while one is listed. The name alone can also find the
+/// open channel's heading.
+pub fn listed_channel(window: &Window, name: &str) -> Option<ElementSnapshot> {
+    in_scope(window, CHANNEL_LIST, name)
+}
+
+/// Waits until the channel list has a row labelled `name`.
+pub fn shows_channel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    shows_within(cx, window, CHANNEL_LIST, name);
+}
+
+/// Waits for the channel list's row labelled `name`, and opens it.
+pub fn click_channel(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    click_within(cx, window, CHANNEL_LIST, name);
 }
 
 /// The conversation's row of `message`, where one is drawn.

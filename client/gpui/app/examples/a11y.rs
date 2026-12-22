@@ -68,8 +68,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use support::drive::{
-    BoxOf, Kept, answer_yes, clear_box, click_label, hover_newest, linger, open, open_channel,
-    press, reveal, save, settle, show_section, shows_box, type_into, type_into_box,
+    BoxOf, Kept, answer_yes, clear_box, click_channel, click_label, hover_newest, linger,
+    listed_channel, open, open_channel, press, reveal, save, settle, show_section, shows_box,
+    type_into, type_into_box,
 };
 
 /// Why a violation the run finds is left standing: a defect of a crate this client does not
@@ -1249,7 +1250,7 @@ fn main() {
     // The community's voice channel's call, joined, with its files; then the dialog offering a
     // file.
     if support::calls_for("the call's audit") {
-        click_label(&mut cx, window, "lobby");
+        click_channel(&mut cx, window, "lobby");
         settle(&mut cx, window, |window| {
             window.try_find_by_label(&tr::files::offer()).is_some()
         });
@@ -1404,7 +1405,7 @@ fn main() {
     let narrow = support::drive::sign_in_at(&mut cx, &io, &origin, &name, size(px(600.), px(720.)));
     atspi::attach(&mut cx, narrow);
     settle(&mut cx, narrow, |window| {
-        !shows_box(window, "general") && window.try_find_by_label("general").is_some()
+        !shows_box(window, "general") && listed_channel(window, "general").is_some()
     });
     linger(&mut cx, narrow, Duration::from_millis(500));
     save(&mut cx, narrow, &directory, "one-pane-index");

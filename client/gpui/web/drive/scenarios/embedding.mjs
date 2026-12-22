@@ -23,16 +23,18 @@ const VIDEO = {
   video: { src: "https://www.youtube-nocookie.com/embed/aspen", width: 640, height: 360 },
 };
 
-/** A provider's page: a button in two of its corners, one that asks for the full screen, and its
- *  middle of one colour, with what it was given. */
+/** A provider's page: a button at its left edge and one at its right, one that asks for the full
+ *  screen low down, and its middle of one colour, with what it was given. The buttons keep clear
+ *  of its top 40 px, of its middle row, and of each other in a player as narrow as 320 px wide and
+ *  180 high, where what is read of it is read. */
 const PLAYER = `<!doctype html><title>player</title>
 <style>
   html, body { margin: 0; height: 100%; background: rgb(0, 200, 0); }
   button { position: absolute; width: 90px; height: 40px; border: 0; }
   button:hover { background: rgb(0, 0, 250); }
-  #first { left: 0; top: 60px }
-  #whole { left: 200px; top: 60px }
-  #last { right: 0; bottom: 60px }
+  #first { left: 0; top: 40px }
+  #whole { left: 100px; bottom: 10px }
+  #last { right: 0; bottom: 40px }
   #list { position: absolute; left: 0; bottom: 0; width: 90px; height: 50px; overflow: auto }
   #list > div { height: 100px }
 </style>
@@ -196,8 +198,8 @@ async function playing({ signed_in, launch_own }, backend) {
 
   // The pointer is the page's where it shows, and the app's as soon as it is elsewhere.
   const { x, y, width, height } = await frame();
-  const first = [x + 45, y + 80];
-  const last = [x + width - 45, y + height - 80];
+  const first = [x + 45, y + 60];
+  const last = [x + width - 45, y + height - 60];
   await mouse.move(...first);
   await shows(BLUE, [5 / width, 65 / height], "the player's button under the pointer");
   const cursor = () =>
@@ -265,15 +267,29 @@ async function playing({ signed_in, launch_own }, backend) {
   await app.until(async () => (await seen()).at === "first", "Tab to reach the player");
   assert.equal(await focused(app), VIDEO.title);
 
-  // A menu over the player covers it, its shadow falls on it, and it takes the press.
-  await mouse.click(x + 30, y - 17, { button: "right" });
+  // A menu over the player covers it, its shadow falls on it, and it takes the press. It opens
+  // from a press on the message above the player, downward; where the window has too little room
+  // below that for it to reach over the player's top, it opens instead from a press on the card
+  // below the player (its provider's name), upward over it. The player is sampled above its
+  // buttons, which start 40 px down, where it is green whatever the menu's width puts beside it.
+  const band = y + 20;
+  const covers = ({ y: top, height: tall }) => top < band && top + tall > band;
+  let opening = [x + 30, y - 17];
+  await mouse.click(...opening, { button: "right" });
+  if (!covers((await app.find(/./, "Menu")).bounds)) {
+    await keyboard.press("Escape");
+    await app.gone("Copy text", "MenuItem");
+    opening = [x + 30, y + height + 40];
+    await mouse.click(...opening, { button: "right" });
+  }
   const item = await app.find("Copy text", "MenuItem");
+  assert.ok(covers((await app.find(/./, "Menu")).bounds), "the menu does not cover the player");
   const { presses } = await seen();
   assert.ok(unlike(await app.colours(item.bounds, [[0.95, 0.5]]), GREEN), "the menu is under it");
   await app.until(
     async () => {
       const menu = (await app.find(/./, "Menu")).bounds;
-      const beside = { x: menu.x + menu.width, y: y + height / 2, width: 4, height: 4 };
+      const beside = { x: menu.x + menu.width, y: band, width: 4, height: 4 };
       const [[red, green]] = await app.colours(beside, [[0.1, 0.5]]);
       return red < 5 && green > 100 && green < 198;
     },
@@ -285,11 +301,15 @@ async function playing({ signed_in, launch_own }, backend) {
   await app.gone("Copy text", "MenuItem");
   assert.equal((await seen()).presses, presses, "the menu's press reached the player");
   // A press beside a menu only closes it, and while it is open the page is given nothing else.
-  await mouse.click(x + 30, y - 17, { button: "right" });
+  await mouse.click(...opening, { button: "right" });
   await app.find("Copy text", "MenuItem");
   await mouse.move(x + 5, y + height - 30);
   await mouse.wheel(0, 50);
-  await mouse.click(...last);
+  // The last button's right end, clear of a menu that opened at the player's left.
+  const clear = [x + width - 10, y + height - 60];
+  const open = (await app.find(/./, "Menu")).bounds;
+  assert.ok(clear[0] > open.x + open.width, "the press beside the menu falls on it");
+  await mouse.click(...clear);
   await app.gone("Copy text", "MenuItem");
   assert.equal(
     (await seen()).presses,
@@ -330,15 +350,18 @@ async function playing({ signed_in, launch_own }, backend) {
   );
   assert.equal((await frame()).y, y);
   await mouse.move(x + width / 2, y + height / 2);
+  const typed = (await app.find("Message", "MultilineTextInput")).bounds;
+  const below = async () => (await frame()).y + height > typed.y + 20;
+  // As many turns as it takes, from where it starts, to carry it below the messages' end, where
+  // they cut it, with its top still in view.
   await in_step(app, async () => {
-    for (let turn = 0; turn < 8; turn++) {
+    for (let turn = 0; turn < 16 && !(await below()); turn++) {
       await mouse.wheel(0, -45);
       await app.page.waitForTimeout(40);
     }
   });
-  await app.until(async () => (await frame()).y > y + 200, "the messages to scroll");
+  await app.until(below, "the messages to scroll");
   const low = await frame();
-  const typed = (await app.find("Message", "MultilineTextInput")).bounds;
   assert.ok(low.y + low.height > typed.y, "the player does not reach below the messages");
   const under = { ...typed, width: 40 };
   assert.ok(unlike(await app.colours(under, [[0.9, 0.1]]), GREEN), "it shows below the messages");
@@ -361,7 +384,8 @@ async function playing({ signed_in, launch_own }, backend) {
 
   // In another size of window.
   await app.page.setViewportSize({ width: 820, height: 700 });
-  await app.until(async () => (await frame()).width < width, "the player to fit");
+  // Narrower or wider: at this width the member list makes way, and the messages take its room.
+  await app.until(async () => (await frame()).width !== width, "the player to fit");
   await app.page.waitForTimeout(300);
   await edged(app, await frame(), "in a smaller window");
   await app.page.setViewportSize({ width: 1000, height: 800 });
@@ -369,7 +393,7 @@ async function playing({ signed_in, launch_own }, backend) {
 
   // Full screen: the player alone, and the app right afterwards.
   await app.page.waitForTimeout(300);
-  await mouse.click(x + 245, y + 80);
+  await mouse.click(x + 145, y + height - 30);
   await app.until(
     () => app.page.evaluate(() => document.fullscreenElement?.tagName === "IFRAME"),
     "the player to be full screen",
@@ -434,7 +458,7 @@ async function touched({ signed_in, launch_own }) {
   const { x, y, width, height } = (await app.find(VIDEO.title, "Iframe")).bounds;
   const player = app.page.frame({ url: VIDEO.video.src });
   await player.waitForSelector("#first");
-  await app.page.touchscreen.tap(x + 45, y + 80);
+  await app.page.touchscreen.tap(x + 45, y + 60);
   await app.until(
     () => player.evaluate(() => window.seen.at === "first"),
     "the player to be tapped",

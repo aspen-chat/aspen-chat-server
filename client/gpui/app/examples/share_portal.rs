@@ -55,13 +55,14 @@ fn main() {
 mod linux {
     use super::fake_portal::{Answer, FakePortal};
     use super::support::drive::{
-        accessibility, click_label, click_within, linger, save, settle, settle_on, shows_within,
-        sign_in, write_accessibility,
+        accessibility, click_label, click_within, linger, lists, open_channel, save, settle,
+        settle_on, shows_within, sign_in, write_accessibility,
     };
     use super::test_screen::TestScreen;
     use super::{private_bus, support};
     use aspen_client_core::i18n::tr;
     use aspen_client_io::Io;
+    use aspen_wire::ChannelId;
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{AnyWindowHandle, HeadlessAppContext};
     use serde_json::json;
@@ -80,16 +81,14 @@ mod linux {
             support::register(&io, &origin),
             support::register(&io, &origin),
         );
-        support::voice_community(&io, &origin, &first, &second);
+        let lounge = support::voice_community(&io, &origin, &first, &second);
 
         // No `CallScreen`: the app shares through the portal, as at a desk.
         let mut cx = support::drive::app();
         let window = sign_in(&mut cx, &io, &origin, &first);
-        settle(&mut cx, window, |window| {
-            window.try_find_by_label("Lounge").is_some()
-        });
+        settle(&mut cx, window, |window| lists(window, lounge));
         write_accessibility(&mut cx, window);
-        join(&mut cx, window);
+        join(&mut cx, window, lounge);
 
         share(&mut cx, window);
         says_why(&mut cx, window, &tr::voice::share_unsupported());
@@ -124,7 +123,7 @@ mod linux {
         choosing(&mut cx, window, &portal);
         leave(&mut cx, window);
         portal.wait_for_no_session();
-        join(&mut cx, window);
+        join(&mut cx, window, lounge);
         offered(&mut cx, window);
         portal.answer(Answer::Failed);
         linger(&mut cx, window, Duration::from_millis(500));
@@ -165,8 +164,8 @@ mod linux {
     /// Where the share control is: the channel's header, and the call bar.
     const CONTROLS: [&str; 2] = ["voice-share", "call-bar"];
 
-    fn join(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
-        click_label(cx, window, "Lounge");
+    fn join(cx: &mut HeadlessAppContext, window: AnyWindowHandle, lounge: ChannelId) {
+        open_channel(cx, window, lounge);
         settle(cx, window, |window| {
             window.try_find_by_label(&tr::voice::connected()).is_some()
         });
