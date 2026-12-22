@@ -343,6 +343,14 @@ impl NodeWrapper<'_> {
         if state.is_busy() {
             atspi_state.insert(State::Busy);
         }
+        // Aspen fork: what opens and closes something says whether it is open, as browsers say
+        // `aria-expanded`, which Orca reads with it and says again as it changes; 0.19.1 drops it.
+        if let Some(expanded) = state.data().is_expanded() {
+            atspi_state.insert(State::Expandable);
+            if expanded {
+                atspi_state.insert(State::Expanded);
+            }
+        }
         if let Some(selected) = state.is_selected() {
             if !state.is_disabled() {
                 atspi_state.insert(State::Selectable);
@@ -2045,6 +2053,23 @@ mod aspen_tests {
         );
         let node = tree.state().root().children().next().unwrap();
         reading(NodeWrapper(&node))
+    }
+
+    #[test]
+    fn what_opens_something_says_whether_it_is_open() {
+        let mut button = NodeData::new(Role::Button);
+        button.set_expanded(true);
+        let states = read(button, |node| node.state(true));
+        assert!(states.contains(State::Expandable | State::Expanded));
+
+        let mut button = NodeData::new(Role::Button);
+        button.set_expanded(false);
+        let states = read(button, |node| node.state(true));
+        assert!(states.contains(State::Expandable));
+        assert!(!states.contains(State::Expanded));
+
+        let states = read(NodeData::new(Role::Button), |node| node.state(true));
+        assert!(!states.contains(State::Expandable));
     }
 
     #[test]

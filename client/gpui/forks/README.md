@@ -826,10 +826,11 @@ rm Cargo.lock
 
   And in what `Popover` says to a screen reader (`src/popover.rs`, `surface`): a popover's surface
   is a dialog named by `Popover::accessibility_label`, modal while it is open, since the page beside
-  it is out of reach until it closes, and one marked `Popover::menu` takes no role, so the menu
-  inside it is what a screen reader meets. Upstream's surface is always an unnamed dialog that is
-  not modal, so a screen reader leaves it for a page that takes no press, and every menu is read as
-  an unnamed dialog with a menu in it.
+  it is out of reach until it closes, and Tab and Shift+Tab go round what is in it (`focus_trap`),
+  as a dialog's do; one marked `Popover::menu` takes no role, so the menu inside it is what a screen
+  reader meets, and its keys are its own. Upstream's surface is always an unnamed dialog that is not
+  modal, so a screen reader leaves it for a page that takes no press, Tab leaves it for the page
+  behind it, and every menu is read as an unnamed dialog with a menu in it.
 
   And in what is beside an open popup: `shield` (`src/shield.rs`) is a layer over the window, drawn
   before every popup that a press outside closes, which keeps the press, the wheel, and the pointer
@@ -1179,6 +1180,10 @@ cargo test
   - A heading says its level in its `level` attribute, as Firefox and Chromium say `aria-level`.
     0.19.1 says no level, so Orca reads every heading without one and cannot move between them by
     level.
+  - What opens and closes something (AccessKit's `expanded`) is expandable, and expanded while
+    open, as browsers say `aria-expanded`. 0.19.1 drops the flag, so Orca says nothing of a button
+    that opens a panel or a menu, neither on reaching it nor as it opens: Return on Insert an emoji
+    opens the emoji keyboard in silence.
   - A node with a numeric value that the app also gives in words (AccessKit's `value` beside its
     `numeric_value`) offers those words as its value's text (`PlatformNode::value_text`, which the
     `accesskit_unix` fork serves as the Value interface's `Text`), as browsers say
