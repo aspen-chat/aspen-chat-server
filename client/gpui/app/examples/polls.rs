@@ -165,10 +165,12 @@ fn main() {
         Person::new(&io, &origin, name)
     });
 
-    let community = block_on(owner.client.call(operations::create_community(&request(
-        json!({ "name": format!("Polls {}", fastrand::u16(..)) }),
-    ))))
-    .expect("making the community");
+    let community = block_on(owner.client.call(operations::create_community(
+        &Default::default(),
+        &request(json!({ "name": format!("Polls {}", fastrand::u16(..)) })),
+    )))
+    .expect("making the community")
+    .record;
     let general = support::default_channel(&community);
     let community = community.id;
     let general = block_on(
@@ -189,6 +191,7 @@ fn main() {
     .expect("inviting");
     block_on(pal.client.call(operations::join_community(
         &community,
+        &Default::default(),
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining");

@@ -141,10 +141,14 @@ fn foreign_domains(home: &Client) -> Vec<String> {
 
 /// A community made by `owner`, with an invite to it.
 fn community_with_invite(owner: &Client, name: &str) -> (Community, String) {
-    let community = block_on(owner.call(operations::create_community(&request(json!({
-        "name": name,
-    })))))
-    .expect("making the community");
+    let community = block_on(owner.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": name,
+        })),
+    )))
+    .expect("making the community")
+    .record;
     let invite = block_on(owner.call(operations::create_invite(
         &community.id,
         &request(json!({})),

@@ -138,6 +138,9 @@ pub struct Ready {
     /// The deployment's clock as it wrote the frame; `None` from a deployment that does not
     /// say, whose clock is then taken to agree with the device's.
     pub server_time: Option<chrono::DateTime<chrono::Utc>>,
+    /// The revision of the plugin catalogue the deployment runs; `None` from a deployment that
+    /// does not say, whose catalogue is read again on every `ready`.
+    pub plugin_catalogue: Option<String>,
     /// The device's clock as the frame arrived, in milliseconds since the epoch, which
     /// `ServerClock::note` takes the offset against.
     pub received_at_ms: i64,
@@ -382,6 +385,7 @@ impl EventStream {
                 catch_up_follows,
                 web_client_build,
                 server_time,
+                plugin_catalogue,
             } => self.ready(
                 ReadyFrame {
                     user_id,
@@ -391,6 +395,7 @@ impl EventStream {
                     catch_up_follows,
                     web_client_build,
                     server_time: Some(server_time),
+                    plugin_catalogue,
                 },
                 attempt,
                 in_outage,
@@ -451,6 +456,7 @@ impl EventStream {
             catch_up_follows,
             web_client_build,
             server_time,
+            plugin_catalogue,
         } = frame;
         let received_at_ms = self.runtime.now_ms();
         self.status.set(Status::Open);
@@ -469,6 +475,7 @@ impl EventStream {
             catch_up_follows,
             web_client_build,
             server_time,
+            plugin_catalogue,
             received_at_ms,
         });
     }
@@ -539,6 +546,8 @@ struct ReadyFrame {
     web_client_build: Option<String>,
     #[serde(default)]
     server_time: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
+    plugin_catalogue: Option<String>,
 }
 
 fn replayed_whole() -> bool {

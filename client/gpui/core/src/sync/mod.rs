@@ -79,8 +79,7 @@ use aspen_wire::message_enum::server_event::{
 use aspen_wire::plugin::PluginText;
 use aspen_wire::voice::VoiceSessionEndReason;
 use aspen_wire::{
-    AttachmentId, ChannelId, CommunityId, IconId, MessageId, PluginNoticeId, PollId, UserId,
-    VoiceSessionId,
+    AttachmentId, ChannelId, CommunityId, MessageId, PluginNoticeId, PollId, UserId, VoiceSessionId,
 };
 use futures::FutureExt;
 use futures::channel::oneshot;
@@ -388,13 +387,15 @@ struct State {
     latest_loads: HashMap<ChannelId, (u64, Load)>,
     load_ids: u64,
     user_loads: HashMap<UserId, Load>,
+    /// The people to be read together, and the read, while it is not yet sent
+    /// (`join_user_batch`).
+    user_batch: Option<(Vec<UserId>, Load)>,
     /// The channels being read on their own (`ensure_channel`).
     channel_loads: HashSet<ChannelId>,
     /// The channels `ensure_channel` asked for on this connection without an answer.
     channels_unanswered: HashSet<ChannelId>,
     /// The cursors of the pages of DMs being read (`load_more_dms`).
     dm_page_loading: HashSet<String>,
-    icon_loads: HashSet<IconId>,
     /// Read positions to report, the newest per channel, sent together after `READ_REPORT`.
     unreported: HashMap<ChannelId, MessageId>,
     read_report: Option<Abort>,
@@ -447,6 +448,12 @@ struct State {
     plugin_load: Option<Load>,
     /// The read of the catalogue to follow the one in flight (`reload_plugins`), if one is due.
     plugin_reload: Option<Load>,
+    /// The revision of the plugin catalogue held, as its read named it; `None` before one is
+    /// read, after one failed, or from a deployment that does not name it.
+    plugin_revision: Option<String>,
+    /// The revision the latest `ready` named, which a bootstrap landing after it compares with
+    /// what it read.
+    plugin_revision_named: Option<String>,
     pin_loads: HashMap<ChannelId, Load>,
     community_plugin_loads: HashMap<CommunityId, Load>,
     user_annotation_loads: HashMap<UserId, Load>,
@@ -482,10 +489,10 @@ impl Default for State {
             latest_loads: HashMap::new(),
             load_ids: 0,
             user_loads: HashMap::new(),
+            user_batch: None,
             channel_loads: HashSet::new(),
             channels_unanswered: HashSet::new(),
             dm_page_loading: HashSet::new(),
-            icon_loads: HashSet::new(),
             unreported: HashMap::new(),
             read_report: None,
             access_reloads: HashMap::new(),
@@ -514,6 +521,8 @@ impl Default for State {
             chosen_presence_timer: None,
             plugin_load: None,
             plugin_reload: None,
+            plugin_revision: None,
+            plugin_revision_named: None,
             pin_loads: HashMap::new(),
             community_plugin_loads: HashMap::new(),
             user_annotation_loads: HashMap::new(),
@@ -1086,6 +1095,20 @@ impl Sync {
             federation_domain,
         } = read;
         self.0.state.borrow_mut().federation_domain = federation_domain;
+        let (plugins, plugin_revision) = match plugins {
+            Some(read) => (read.data, read.revision),
+            None => (Vec::new(), None),
+        };
+        // A `ready` that came while this was read names the revision its server runs; one other
+        // than what was read here is read again.
+        let catalogue_stale = {
+            let mut state = self.0.state.borrow_mut();
+            state.plugin_revision.clone_from(&plugin_revision);
+            state
+                .plugin_revision_named
+                .as_ref()
+                .is_some_and(|named| Some(named) != plugin_revision.as_ref())
+        };
         // The files of the messages the deployment holds for their uploads: an upload a
         // message waited for when this sync last listened, whose message has since been posted,
         // cancelled, or dropped, is waited for by nothing.
@@ -1153,7 +1176,7 @@ impl Sync {
                 let blocked: Vec<UserId> = blocks.data.iter().map(|block| block.user).collect();
                 store.ingest(blocks.included, None);
                 store.replace_blocks(&blocked);
-                store.set_plugins(plugins.map(|plugins| plugins.data).unwrap_or_default());
+                store.set_plugins(plugins);
                 // Read before the events held back meanwhile, applied after, which settle any
                 // posted since; the same holds of those scheduled for later.
                 store.replace_held_messages(held);
@@ -1176,6 +1199,9 @@ impl Sync {
         self.retain_uploads(&waited_for);
         if let Some(preferences) = preferences {
             self.install_account_preferences(preferences);
+        }
+        if catalogue_stale {
+            drop(self.reload_plugins());
         }
     }
 
@@ -1313,10 +1339,20 @@ impl Sync {
         if self.status() == Status::Failed {
             return;
         }
-        // A change to the plugins the deployment runs while this client was not connected was
-        // told to no one; one small read per connection catches it.
-        drop(self.reload_plugins());
         let bootstrapping = self.0.state.borrow().reading;
+        // A change to the plugins the deployment runs while this client was not connected was
+        // told to no stream; `ready` names the catalogue's revision, and one other than the
+        // catalogue held is read again. A bootstrap in flight compares what it reads with it.
+        let catalogue_stale = {
+            let mut state = self.0.state.borrow_mut();
+            state
+                .plugin_revision_named
+                .clone_from(&ready.plugin_catalogue);
+            ready.plugin_catalogue.is_none() || state.plugin_revision != ready.plugin_catalogue
+        };
+        if catalogue_stale && !bootstrapping {
+            drop(self.reload_plugins());
+        }
         if self.replay_may_lack(&ready) {
             if bootstrapping {
                 self.0.state.borrow_mut().reread_wanted = true;
@@ -1720,7 +1756,7 @@ struct BootstrapRead {
     dms: aspen_client_api::SideloadedPageChannel,
     admin: Option<aspen_client_api::AdminAccess>,
     blocks: aspen_client_api::SideloadedListUserBlock,
-    plugins: Option<aspen_client_api::ListedPluginInfo>,
+    plugins: Option<aspen_client_api::PluginInfoList>,
     held: Vec<HeldMessage>,
     scheduled: Option<aspen_client_api::ListedScheduledMessage>,
     saves: Option<aspen_client_api::ListedSavedMessage>,

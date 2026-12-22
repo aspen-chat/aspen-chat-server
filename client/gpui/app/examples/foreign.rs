@@ -108,10 +108,14 @@ fn main() {
     let host = support::register(&io, &other_origin);
     let host_far = support::signed_in(&io, &other_origin, &host);
     let far_name = format!("Far away {}", fastrand::u16(..));
-    let far = block_on(host_far.call(operations::create_community(&request(json!({
-        "name": far_name,
-    })))))
-    .expect("making the other deployment's community");
+    let far = block_on(host_far.call(operations::create_community(
+        &Default::default(),
+        &request(json!({
+            "name": far_name,
+        })),
+    )))
+    .expect("making the other deployment's community")
+    .record;
     let code = block_on(host_far.call(operations::create_invite(&far.id, &request(json!({})))))
         .expect("inviting")
         .code;

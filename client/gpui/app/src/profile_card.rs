@@ -128,6 +128,7 @@ fn show(
     if sync.store().user(user).is_none() {
         sync.ensure_user(user);
     }
+    sync.read_presence(user);
     let io = Reach::of(window, cx).map(|(_, io)| io);
     let card = cx.new(|cx| ProfileCard::new(sync.clone(), io, user, place, window, cx));
     let sync = sync.clone();

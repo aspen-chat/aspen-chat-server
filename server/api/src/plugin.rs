@@ -27,7 +27,18 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use utoipa::ToSchema;
 
-pub type PluginInfoList = Listed<PluginInfo>;
+/// The plugins this deployment runs, as every client draws them.
+#[aspen_wire::sent]
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginInfoList {
+    /// The plugins that are on, in the order the operator gave them.
+    pub data: Vec<PluginInfo>,
+    /// The catalogue's revision, the same on every API server that runs the same plugins. Each
+    /// event stream's `ready` names the revision its server runs; a client holding a catalogue of
+    /// another reads it again.
+    pub revision: String,
+}
 pub type CommunityPluginList = Listed<CommunityPlugin>;
 pub type UserAnnotationList = Listed<UserAnnotation>;
 pub type AdminPluginList = Listed<AdminPlugin>;
@@ -154,10 +165,9 @@ pub async fn list_plugins(
     _session: SessionUser,
 ) -> ApiResult<Json<PluginInfoList>> {
     let locale = app::locale::current();
-    Ok(Json(
-        state
-            .plugins
-            .loaded()
+    let loaded = state.plugins.loaded();
+    Ok(Json(PluginInfoList {
+        data: loaded
             .iter()
             .map(|p| {
                 PluginInfo::new(
@@ -169,7 +179,8 @@ pub async fn list_plugins(
                 )
             })
             .collect(),
-    ))
+        revision: app::plugin::registry::Plugins::catalogue_revision(&loaded),
+    }))
 }
 
 /// Every plugin this deployment runs, with the community's use of it. Takes Manage plugins.

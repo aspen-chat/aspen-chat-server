@@ -1486,15 +1486,25 @@ enum MessageEnumSource {
     },
 }
 
-/// What a message's `create` event carries beside the message: its files, so its readers show
-/// them without a read of their own. Each key is the one a REST read's `included` gives the same
-/// records under.
+/// What a message's `create` event carries beside the message: its files and its author, so its
+/// readers show it without a read of their own. Each key is the one a REST read's `included`
+/// gives the same records under.
 // `aspen_wire::Created` carries it; `api::include::Included`'s test holds the keys alike.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageIncluded {
     /// The message's files, in its order (`attachments`): every one it names.
     pub attachments: Vec<Attachment>,
+    /// Its author, unless their account is deleted. Their `onlineStatus` is always `offline`
+    /// here: whose presence a reader may learn is the reader's to ask (`GET /users/statuses`).
+    /// Absent from a deployment that predates it, whose readers read the author themselves.
+    #[serde(default)]
+    pub users: Vec<User>,
+    /// The author's membership of the community the message's channel is in, with `sortIndex`
+    /// `null`; none for a DM, or an author no longer a member. Absent from a deployment that
+    /// predates it.
+    #[serde(default)]
+    pub user_communities: Vec<UserCommunity>,
 }
 
 #[cfg(test)]
@@ -1504,6 +1514,15 @@ mod tests {
 
     use super::request::{CommunityUpdateRequest, MessageCreateRequest};
     use super::server_event::{CommunityEvent, MessageEvent, ReactEvent, ServerEvent};
+
+    /// A deployment that sends a message's files but not its author is read as carrying none.
+    #[test]
+    fn an_included_without_the_author_reads_as_none() {
+        let read: super::MessageIncluded =
+            serde_json::from_value(json!({"attachments": []})).unwrap();
+        assert!(read.users.is_empty());
+        assert!(read.user_communities.is_empty());
+    }
 
     /// `ServerEventKind` names each kind as its `serverEvent` tag, which the event's schema
     /// says serde writes, so a kind read from a header or a tag parses as the event's own.

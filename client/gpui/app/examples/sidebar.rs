@@ -201,26 +201,31 @@ fn seed_sidebar(owner: &Client, guest: &Client, general: ChannelId) -> Seeds {
     block_on(owner.call(operations::collapse_category(&archive))).expect("collapsing Archive");
 
     let make = |name: &str| {
-        block_on(owner.call(operations::create_community(&request(
-            json!({ "name": name }),
-        ))))
+        block_on(owner.call(operations::create_community(
+            &Default::default(),
+            &request(json!({ "name": name })),
+        )))
         .expect("making a community")
+        .record
         .id
     };
     let alpha = make("Alpha Squad");
     let beta = make("Beta Testers");
     // The guest makes the third, since the deployment lets an account make three communities at
     // once and the owner has made as many.
-    let delta = block_on(guest.call(operations::create_community(&request(
-        json!({ "name": "Delta" }),
-    ))))
-    .expect("making Delta");
+    let delta = block_on(guest.call(operations::create_community(
+        &Default::default(),
+        &request(json!({ "name": "Delta" })),
+    )))
+    .expect("making Delta")
+    .record;
     let delta_general = support::default_channel(&delta);
     let delta = delta.id;
     let invite = block_on(guest.call(operations::create_invite(&delta, &request(json!({})))))
         .expect("inviting");
     block_on(owner.call(operations::join_community(
         &delta,
+        &Default::default(),
         &request(json!({ "inviteCode": invite.code })),
     )))
     .expect("joining Delta");

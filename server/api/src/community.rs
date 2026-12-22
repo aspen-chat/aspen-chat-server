@@ -1,7 +1,9 @@
 use crate::auth::SessionUser;
 use crate::error::{ApiResult, Problem, unique, violates};
 use crate::extract::{Created, Json, NoContent, Path, Query};
-use crate::include::{IncludeSet, Included, Listed, Sideloaded, SideloadedList, SideloadedPage};
+use crate::include::{
+    IncludeSet, Included, Listed, Sideloaded, SideloadedList, SideloadedPage, SideloadedWrite,
+};
 use crate::message_enum::request::{
     CommunityCreateRequest, CommunityUpdateRequest, UserCommunityCreateRequest,
 };
@@ -59,6 +61,57 @@ pub enum CommunityInclude {
 pub type CommunityRead = Sideloaded<message_enum::Community>;
 /// Body of a community list read; see [`CommunityRead`].
 pub type CommunityList = SideloadedList<message_enum::Community>;
+/// Body of making a community; see [`CommunityRead`].
+pub type CommunityMade = SideloadedWrite<message_enum::Community>;
+/// Body of joining a community; see [`CommunityRead`].
+pub type MembershipJoined = SideloadedWrite<UserCommunity>;
+
+/// Relationships joining a community can sideload: the community joined, and whatever a read of
+/// it can, by the same names ([`CommunityInclude`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum JoinInclude {
+    /// The community joined, as `included.communities`.
+    Community,
+    /// What a read of the community sideloads by that name.
+    #[serde(untagged)]
+    Read(CommunityInclude),
+}
+
+/// The name [`JoinInclude::Community`] is given by, as serde reads it.
+const JOIN_INCLUDE_COMMUNITY: &str = "community";
+
+/// A string schema of every name: [`JOIN_INCLUDE_COMMUNITY`] and [`CommunityInclude`]'s own, so
+/// the list a read of a community takes is written once.
+impl utoipa::PartialSchema for JoinInclude {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::Schema> {
+        use utoipa::openapi::RefOr;
+        use utoipa::openapi::schema::{ObjectBuilder, Schema, Type};
+        let RefOr::T(Schema::Object(read)) = CommunityInclude::schema() else {
+            unreachable!("CommunityInclude's schema is a string enum");
+        };
+        let mut names = vec![serde_json::Value::from(JOIN_INCLUDE_COMMUNITY)];
+        names.extend(read.enum_values.unwrap_or_default());
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .enum_values(Some(names))
+            .description(Some(
+                "`community`, the community joined, or a relationship a read of it sideloads",
+            ))
+            .into()
+    }
+}
+
+impl ToSchema for JoinInclude {}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct JoinQuery {
+    /// Related records to return beside the membership, comma separated.
+    #[serde(default)]
+    #[param(value_type = Option<Vec<JoinInclude>>, style = Form, explode = false)]
+    pub include: IncludeSet<JoinInclude>,
+}
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -285,14 +338,15 @@ pub async fn sideload_communities(
 }
 
 /// Creates a community. The caller becomes its first member and a default text and voice channel
-/// are created.
+/// are created. `include` sideloads what a read of it would, beside the community.
 #[utoipa::path(
     post,
     path = "/communities",
     tag = TAG_COMMUNITIES,
+    params(CommunityReadQuery),
     security(("bearerAuth" = [])),
     responses(
-        (status = CREATED, body = message_enum::Community, headers(("Location" = String, description = "URL of the new community"))),
+        (status = CREATED, body = CommunityMade, headers(("Location" = String, description = "URL of the new community"))),
         (status = BAD_REQUEST, body = Problem),
         (status = UNAUTHORIZED, body = Problem),
         (status = INTERNAL_SERVER_ERROR, body = Problem),
@@ -301,12 +355,14 @@ pub async fn sideload_communities(
 pub async fn create_community(
     State(state): State<GlobalServerContext>,
     SessionUser { user, .. }: SessionUser,
+    Query(query): Query<CommunityReadQuery>,
     Json(request): Json<CommunityCreateRequest>,
-) -> ApiResult<Created<message_enum::Community>> {
+) -> ApiResult<Created<CommunityMade>> {
     let c = app::community::create_community(state.clone(), user.id, &request).await?;
+    let included = sideload_communities(&state, user.id, &[c.id], &query.include).await?;
     Ok(Created::new(
         format!("{API_PREFIX}/communities/{}", c.id.0),
-        c.record(&state),
+        SideloadedWrite::new(c.record(&state), included),
     ))
 }
 
@@ -527,16 +583,17 @@ pub async fn list_community_channels(
 }
 
 /// Joins the calling user to the community using an invite code. Joining a community the user
-/// already belongs to succeeds with `200`.
+/// already belongs to succeeds with `200`. `include` sideloads the community, and what a read of
+/// it would, beside the membership.
 #[utoipa::path(
     put,
     path = "/communities/{community}/members/@me",
     tag = TAG_COMMUNITIES,
-    params(("community" = CommunityId, Path)),
+    params(("community" = CommunityId, Path), JoinQuery),
     security(("bearerAuth" = [])),
     responses(
-        (status = CREATED, description = "Joined", body = UserCommunity),
-        (status = OK, description = "Already a member", body = UserCommunity),
+        (status = CREATED, description = "Joined", body = MembershipJoined),
+        (status = OK, description = "Already a member", body = MembershipJoined),
         (status = BAD_REQUEST, description = "`badRequest` or `validation` (invite invalid, expired, or for another community)", body = Problem),
         (status = UNAUTHORIZED, body = Problem),
         (status = INTERNAL_SERVER_ERROR, body = Problem),
@@ -546,22 +603,35 @@ pub async fn join_community(
     State(state): State<GlobalServerContext>,
     SessionUser { user, .. }: SessionUser,
     Path(community): Path<CommunityId>,
+    Query(query): Query<JoinQuery>,
     Json(request): Json<UserCommunityCreateRequest>,
-) -> ApiResult<(StatusCode, Json<UserCommunity>)> {
-    match app::community::join_community(&state, user.id, community, request.invite_code).await {
-        Ok(app::community::Joining::Joined(membership)) => {
-            Ok((StatusCode::CREATED, Json(membership)))
-        }
-        Ok(app::community::Joining::AlreadyMember(membership)) => {
-            Ok((StatusCode::OK, Json(membership)))
-        }
-        // Two requests to join at once: the other's membership is the one that stands.
-        Err(e) if violates(&e, unique::MEMBERSHIP) => {
-            let membership = app::community::read_membership(&state, user.id, community).await?;
-            Ok((StatusCode::OK, Json(membership)))
-        }
-        Err(e) => Err(e.into()),
+) -> ApiResult<(StatusCode, Json<MembershipJoined>)> {
+    let (status, membership) =
+        match app::community::join_community(&state, user.id, community, request.invite_code).await
+        {
+            Ok(app::community::Joining::Joined(membership)) => (StatusCode::CREATED, membership),
+            Ok(app::community::Joining::AlreadyMember(membership)) => (StatusCode::OK, membership),
+            // Two requests to join at once: the other's membership is the one that stands.
+            Err(e) if violates(&e, unique::MEMBERSHIP) => (
+                StatusCode::OK,
+                app::community::read_membership(&state, user.id, community).await?,
+            ),
+            Err(e) => return Err(e.into()),
+        };
+    let read = query
+        .include
+        .iter()
+        .filter_map(|name| match name {
+            JoinInclude::Community => None,
+            JoinInclude::Read(name) => Some(name),
+        })
+        .collect();
+    let mut included = sideload_communities(&state, user.id, &[community], &read).await?;
+    if query.include.contains(JoinInclude::Community) {
+        let joined = app::community::read_community(&state, user.id, community).await?;
+        included.communities = Some(vec![joined.record(&state)]);
     }
+    Ok((status, Json(SideloadedWrite::new(membership, included))))
 }
 
 #[utoipa::path(
@@ -646,4 +716,43 @@ pub async fn leave_community(
 ) -> ApiResult<NoContent> {
     app::community::leave_community(&state, user.id, community).await?;
     Ok(NoContent)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::de::IntoDeserializer as _;
+
+    fn joined(names: &str) -> Vec<JoinInclude> {
+        let read: Result<IncludeSet<JoinInclude>, serde::de::value::Error> =
+            IncludeSet::deserialize(names.into_deserializer());
+        read.unwrap().iter().collect()
+    }
+
+    /// Every name the schema of joining's `include` lists is one it reads, the community joined
+    /// and each a read of the community takes, and a name it lacks is left out.
+    #[test]
+    fn joining_reads_every_name_its_schema_gives() {
+        let utoipa::openapi::RefOr::T(utoipa::openapi::Schema::Object(schema)) =
+            <JoinInclude as utoipa::PartialSchema>::schema()
+        else {
+            panic!("JoinInclude's schema is an object");
+        };
+        let names: Vec<String> = schema
+            .enum_values
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(names[0], JOIN_INCLUDE_COMMUNITY);
+        assert_eq!(joined(&names.join(",")).len(), names.len());
+        assert_eq!(
+            joined("community,channels,emoji,unheardOf"),
+            [
+                JoinInclude::Community,
+                JoinInclude::Read(CommunityInclude::Channels),
+                JoinInclude::Read(CommunityInclude::Emoji),
+            ]
+        );
+    }
 }

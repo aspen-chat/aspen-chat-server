@@ -344,6 +344,7 @@ function ready(overrides: Partial<ReadyFrame> = {}): ReadyFrame {
     replayedSince: null,
     serverTime: "",
     webClientBuild: null,
+    pluginCatalogue: null,
     ...overrides,
   };
   if (overrides.serverTime === undefined) {

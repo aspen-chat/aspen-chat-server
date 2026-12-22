@@ -140,8 +140,9 @@ export function administration() {
   }
   // How the deployment presents itself, as `GET /deployment` answers and its `PATCH` changes,
   // with the limits a deployment of this build enforces.
-  // Where it is (`webClientUrl`) is the page's origin, which the routes add.
-  const profile: Omit<Schemas["DeploymentProfile"], "webClientUrl"> = {
+  // Where it is (`webClientUrl`) and its icons are (`iconUrlTemplate`) are under the page's
+  // origin, which the routes add.
+  const profile: Omit<Schemas["DeploymentProfile"], "webClientUrl" | "iconUrlTemplate"> = {
     displayName: "Family Server",
     icon: null,
     mana: { maxRecharge: 200, max: 12000, attachmentCost: 600 },

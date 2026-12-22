@@ -111,6 +111,7 @@ export async function stubForeignDeployment(page: Page, { listed }: { listed: bo
         icon: null,
         limits: LIMITS,
         webClientUrl: origin,
+        iconUrlTemplate: `${origin}/media/icons/{id}`,
       };
       return json(route, profile);
     }

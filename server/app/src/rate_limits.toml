@@ -865,6 +865,11 @@ user = { requests = 30, per_seconds = 600, burst = 10 }
 [rate_limits.endpoints."PUT /channels/{channel}/recipients/{user}"]
 user = { requests = 30, per_seconds = 600, burst = 10 }
 
+[rate_limits.endpoints."GET /users"]
+# The client asks for the people it is shown and does not hold, up to a hundred at once, as they
+# come into view.
+user = { requests = 60, per_seconds = 60, burst = 20 }
+
 [rate_limits.endpoints."GET /users/statuses"]
 # The client asks every thirty seconds per device, and again when a page comes into view.
 user = { requests = 30, per_seconds = 60, burst = 10 }

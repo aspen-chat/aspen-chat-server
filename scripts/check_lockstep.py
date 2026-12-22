@@ -934,7 +934,9 @@ def limits_enforced() -> None:
     fields = []
     for line in struct.group(1).splitlines():
         stripped = line.strip()
-        if stripped == "" or stripped.startswith("///"):
+        # A field's attributes (a default for a deployment that predates it) go with the field
+        # on the line after them.
+        if stripped == "" or stripped.startswith("///") or stripped.startswith("#["):
             continue
         field = LIMITS_FIELD.fullmatch(line)
         if field is None:

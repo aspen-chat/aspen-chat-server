@@ -159,7 +159,8 @@ need no session, and how rate limits count.
   asked for the relationship. Each endpoint declares its names as an enum parsed with
   `IncludeSet<E>`; a name it lacks is ignored, never refused. Sideloads are batched in `app`, one
   query per relationship, never per record. A read of one record without `include` returns the bare
-  record.
+  record. A write that takes `include` (joining or making a community) answers its record with
+  `included` beside its fields (`api::include::SideloadedWrite`).
 - **Every list is an object, never a bare array**: `Listed<T>` (`{data}`), or `Page<T>` /
   `SideloadedPage<T>` (`{data, nextCursor}`) for a list read past its first page. Cursors are made
   by `app::cursor` from every column the read is ordered by; `nextCursor` is always present, `null`

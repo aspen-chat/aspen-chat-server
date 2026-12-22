@@ -1556,9 +1556,17 @@ def chosen_presence(world: World, check: Checks) -> None:
 
 
 def channel_online(world: World, check: Checks) -> None:
-    say("a channel's online count: the reader always among it, told as presence changes it, to its viewers alone")
+    say("a channel's online count: the reader always among it, told at once and as it changes, to its viewers alone")
     counted = world.channel("online-count")
     hidden = world.channel("online-count-hidden")
+    seers = world.role("online-seers")
+    seen = world.channel("online-count-seen", overrides=[
+        {"role": world.everyone, "allow": [], "deny": ["viewChannel"]},
+        {"role": seers, "allow": ["viewChannel"], "deny": []}])
+    world.give(seers)
+    # A count is told to a connection at most once each ten seconds (`channel_presence::live::
+    # TOLD_EVERY`), and what an event changed is counted again ten seconds after.
+    told_every = 10.0
 
     def online_in(channel: str) -> int:
         return world.stack.api("GET", f"/channels/{channel}/presence", token=world.member["token"])["online"]
@@ -1569,12 +1577,23 @@ def channel_online(world: World, check: Checks) -> None:
         else:
             world.stack.api("PUT", "/users/@me/presence-override", body, world.member["token"])
 
-    def told(seconds: float = 5.0) -> dict[str, int]:
+    def told(seconds: float) -> dict[str, int]:
         """The last count the member's stream is told of each channel within `seconds`."""
-        seen = len(world.stream.ephemeral)
+        seen_before = len(world.stream.ephemeral)
         world.stream.gather(seconds)
-        return {e["channelId"]: e["online"] for e in world.stream.ephemeral[seen:]
+        return {e["channelId"]: e["online"] for e in world.stream.ephemeral[seen_before:]
                 if e.get("type") == "channelOnline"}
+
+    def told_until(channel: str, want, seconds: float = 2 * told_every + 5) -> int | None:
+        """The last count told of `channel` once one satisfies `want`, gathering for at most
+        `seconds`; the last told, or `None`, when none does."""
+        last = None
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            last = told(0.5).get(channel, last)
+            if last is not None and want(last):
+                return last
+        return last
 
     before = online_in(counted)
     check("a reader is counted online in what they read", before >= 1, before)
@@ -1586,22 +1605,84 @@ def channel_online(world: World, check: Checks) -> None:
 
     world.as_owner("GET", "/users/@me")
     world.as_owner("PUT", "/users/@me/presence-override", {"presenceOverride": "invisible"})
-    world.stream.send({"type": "viewing", "channelIds": [counted, hidden]})
-    # The connection looks up what it views, and the router counts every two seconds.
-    world.stream.gather(3.0)
+    world.stream.send({"type": "viewing", "channelIds": [counted, hidden, seen]})
+    # The connection takes one viewing list a second and looks each channel up; the count follows
+    # at once, with no read of the client's.
+    first = told(3.0)
+    check("a member viewing channels is told each one's count at once",
+          first.get(counted) == online_in(counted) and first.get(seen) == online_in(seen), (first, online_in(seen)))
+
     world.as_owner("PUT", f"/channels/{hidden}/overrides/{world.everyone}", {"allow": [], "deny": ["viewChannel"]})
     world.as_owner("PUT", "/users/@me/presence-override", {"presenceOverride": "doNotDisturb"})
-    heard = told()
-    check("a member viewing a channel is told its count as the owner's presence changes it",
+    heard = told(told_every + 3)
+    check("a member viewing a channel is told its count as the owner's presence changes it, within ten seconds",
           counted in heard and heard[counted] == online_in(counted), (heard, online_in(counted)))
     check("and nothing of a channel they may no longer view, though their client still names it",
           hidden not in heard, heard)
+
+    # Another member arrives, connected throughout, and may view `seen` by a role.
+    base = online_in(seen)
+    joiner = world.recruit("online-joiner")
+    joined = world.stack.events(joiner["token"])
+    # Connected is away until the client says its person is using it.
+    joined.send({"type": "activity"})
+    world.as_owner("PUT", f"/communities/{world.community}/members/{joiner['id']}/roles/{seers}")
+    check("the joiner, connected and active, is counted where they may now read",
+          eventually(lambda: online_in(seen) == base + 1), (base, online_in(seen)))
+    with_joiner = told_until(seen, lambda count: count == base + 1)
+    check("a member who may newly view a channel is counted there, as a fresh read counts",
+          with_joiner == base + 1 and with_joiner == online_in(seen), (base, with_joiner, online_in(seen)))
+    world.as_owner("DELETE", f"/communities/{world.community}/members/{joiner['id']}/roles/{seers}")
+    without = told_until(seen, lambda count: count == base)
+    check("their role taken, the channel hidden from them, the open viewer is told a count without them, "
+          "though nobody's presence changed",
+          without == base and without == online_in(seen), (with_joiner, without, online_in(seen)))
+    check("and a fresh read of what the joiner may no longer view is refused",
+          world.stack.status("GET", f"/channels/{seen}/presence", token=joiner["token"]) in (403, 404))
+    joined.close()
+
+    told(told_every + 3)
+    owner_counted = online_in(counted)
     world.as_owner("PUT", f"/users/@me/blocks/{world.member['id']}")
-    blocked = told()
+    blocked = told_until(counted, lambda count: count < owner_counted)
     check("once the owner blocks them, they are told a count without the owner",
-          counted in heard and blocked.get(counted) == heard[counted] - 1, (heard, blocked))
+          blocked == owner_counted - 1 and blocked == online_in(counted), (owner_counted, blocked, online_in(counted)))
     world.as_owner("DELETE", f"/users/@me/blocks/{world.member['id']}")
     world.as_owner("DELETE", "/users/@me/presence-override")
+
+
+def plugin_catalogue(world: World, check: Checks) -> None:
+    say("the plugin catalogue's revision, which every ready names, moves with the plugins the deployment runs")
+    start_plugin(world, word_filter(), WORD_FILTER_ID)
+
+    def revision() -> str:
+        return world.stack.api("GET", "/plugins", token=world.member["token"])["revision"]
+
+    running_revision = revision()
+    check("the catalogue names its revision, the same at every read",
+          isinstance(running_revision, str) and len(running_revision) == 32 and revision() == running_revision,
+          running_revision)
+    fresh = world.stack.events(world.member["token"])
+    check("and a stream's ready names the same", fresh.ready.get("pluginCatalogue") == running_revision, fresh.ready)
+    fresh.close()
+    world.stream.gather(0.5)
+    world.stream.ephemeral.clear()
+    world.stack.command("plugins", "disable", WORD_FILTER_ID)
+    check("turned off, the plugin is no longer listed", eventually(
+        lambda: all(p["id"] != WORD_FILTER_ID
+                    for p in world.stack.api("GET", "/plugins", token=world.member["token"])["data"])))
+    off_revision = revision()
+    check("and the catalogue's revision moved", off_revision != running_revision, (running_revision, off_revision))
+    world.stream.gather(1.0)
+    check("a stream open throughout is told the catalogue changed",
+          any(e.get("type") == "pluginCatalogueChanged" for e in world.stream.ephemeral), world.stream.ephemeral)
+    later = world.stack.events(world.member["token"])
+    check("and a stream opened after names the revision a fresh read gives",
+          later.ready.get("pluginCatalogue") == off_revision, later.ready)
+    later.close()
+    world.stack.command("plugins", "enable", WORD_FILTER_ID)
+    running(world, WORD_FILTER_ID)
+    check("turned on again, the revision moves again", revision() != off_revision)
 
 
 def typing(world: World, check: Checks) -> None:
@@ -4040,7 +4121,8 @@ def marking_unread(world: World, check: Checks) -> None:
 
 
 def events_carry_what_they_show(world: World, check: Checks) -> None:
-    say("a message's create carries its files, and a read's channelRead the tags it leaves, as fresh reads give them")
+    say("a message's create carries its files and its author, and a read's channelRead the tags it leaves, as fresh reads give them; "
+        "faces need no read, and joining and making a community none after")
     stack, owner, member = world.stack, world.owner["token"], world.member
     place = world.channel("carried")
     bystander = world.recruit("bystander")
@@ -4109,7 +4191,7 @@ def events_carry_what_they_show(world: World, check: Checks) -> None:
         plain = world.post(place, "no files")
         bare = of(world.stream.gather(1.0), "message", type="create", id=plain)
         check("and a message with none carries none",
-              len(bare) == 1 and bare[0].get("included") == {"attachments": []}, bare)
+              len(bare) == 1 and bare[0].get("included", {}).get("attachments") == [], bare)
 
     hidden = world.channel("carried-hidden", overrides=[{"role": world.everyone, "allow": [], "deny": ["viewChannel"]}])
     secret = upload_picture(world, owner, picture(64, 48))
@@ -4152,6 +4234,117 @@ def events_carry_what_they_show(world: World, check: Checks) -> None:
           [(e["lastRead"], e.get("mentions")) for e in read] == [(own, 0)] and state["mentions"] == 0,
           (read, state))
     check("which the poster alone hears", not announced(watching.gather(0.3)))
+
+    say("  the author a message names")
+    newcomer = world.recruit("newcomer")
+    staff = world.role(f"Staff{world.run}")
+    world.as_owner("PUT", f"/communities/{world.community}/members/{newcomer['id']}/roles/{staff}")
+    stack.api("PATCH", f"/communities/{world.community}/members/@me", {"nickname": "Newcomer here"},
+              newcomer["token"])
+    stack.api("PATCH", f"/users/{newcomer['id']}", {"displayName": "First name", "bio": "about me"},
+              newcomer["token"])
+    world.stream.gather(1.0)
+
+    def authored(content: str) -> dict:
+        posted = stack.api("POST", f"/channels/{place}/messages", {"content": content, "attachments": []},
+                           newcomer["token"])["id"]
+        events = of(world.stream.gather(1.0), "message", type="create", id=posted)
+        check(f"{content!r} reaches the member's open stream", len(events) == 1, events)
+        return (events or [{}])[0].get("included", {})
+
+    def fresh_author() -> tuple[dict, dict]:
+        user = stack.api("GET", f"/users/{newcomer['id']}", token=member["token"])
+        membership = stack.api("GET", f"/communities/{world.community}/members/{newcomer['id']}",
+                               token=member["token"])
+        return user, membership
+
+    def matches(carried: dict, content: str) -> None:
+        user, membership = fresh_author()
+        users, memberships = carried.get("users", []), carried.get("userCommunities", [])
+        check(f"{content!r} carries its author's record as a fresh read gives it, field by field, but presence",
+              len(users) == 1 and {**users[0], "onlineStatus": None} == {**user, "onlineStatus": None},
+              {"carried": users, "fresh": user})
+        check("with their presence offline, which the reader asks for themself",
+              [u.get("onlineStatus") for u in users] == ["offline"], users)
+        fresh_membership = {k: membership.get(k) for k in ("community", "user", "roles", "nickname")}
+        check("and their membership, its roles and nickname as a fresh read gives them, its list position its own",
+              [{k: m.get(k) for k in ("community", "user", "roles", "nickname")} for m in memberships]
+              == [fresh_membership] and [m.get("sortIndex") for m in memberships] == [None]
+              and staff in fresh_membership["roles"],
+              {"carried": memberships, "fresh": membership})
+
+    matches(authored("hello, I'm new"), "hello, I'm new")
+    stack.api("PATCH", f"/users/{newcomer['id']}", {"displayName": "Second name"}, newcomer["token"])
+    stack.api("PATCH", f"/communities/{world.community}/members/@me", {"nickname": None}, newcomer["token"])
+    world.stream.gather(0.5)
+    matches(authored("renamed"), "renamed")
+
+    say("  people read a hundred at once")
+    gone = world.account("gone")
+    stack.api("DELETE", f"/users/{gone['id']}", token=gone["token"])
+    asked = [newcomer["id"], world.owner["id"], gone["id"], newcomer["id"], member["id"]]
+    listed = stack.api("GET", f"/users?filter[id]={','.join(asked)}", token=member["token"])
+    one_by_one = [stack.api("GET", f"/users/{u}", token=member["token"])
+                  for u in (newcomer["id"], world.owner["id"], member["id"])]
+    check("each asked once, in the order asked, as a read of each gives them, a deleted account left out",
+          listed.get("data") == one_by_one, {"listed": listed, "one by one": one_by_one})
+    many = ",".join(str(uuid.uuid4()) for _ in range(101))
+    status, text = stack.request("GET", f"/users?filter[id]={many}", token=member["token"])
+    check("more than a hundred are refused", status == 400 and '"validation"' in text, (status, text[:300]))
+
+    say("  a face is where the deployment's icon template puts it")
+    face = upload_icon(world, newcomer["token"], picture(64, 64))
+    stack.api("PATCH", f"/users/{newcomer['id']}", {"icon": face}, newcomer["token"])
+    template = stack.api("GET", "/deployment")["iconUrlTemplate"]
+    record = stack.api("GET", f"/icons/{face}", token=member["token"])
+    check("the template, expanded with the icon a record names, is the icon's own address",
+          template.count("{id}") == 1 and template.replace("{id}", face) == record["downloadUrl"],
+          (template, record))
+    with urllib.request.urlopen(template.replace("{id}", face), timeout=15) as fetched:
+        with urllib.request.urlopen(record["downloadUrl"], timeout=15) as listed:
+            check("which serves its picture without a session", fetched.read() == listed.read() != b"")
+
+    say("  joining and making a community sideload what a read of it does")
+    write_reader = world.account("writeReader")
+    invite = world.as_owner("POST", f"/communities/{world.community}/invites", {})
+    status, text = stack.request(
+        "PUT", f"/communities/{world.community}/members/@me?include=community,channels,roles,unheardOf",
+        {"inviteCode": invite.get("code") or invite.get("id")}, write_reader["token"])
+    joined = json.loads(text) if status == 201 else {}
+    check("joining answers the membership", status == 201 and joined.get("user") == write_reader["id"],
+          (status, text[:300]))
+    fresh_membership = stack.api("GET", f"/communities/{world.community}/members/{write_reader['id']}",
+                                 token=write_reader["token"])
+    check("as a fresh read gives it, its own list position among it",
+          {k: v for k, v in joined.items() if k != "included"} == fresh_membership,
+          {"joined": joined, "fresh": fresh_membership})
+    fresh_read = stack.api("GET", f"/communities/{world.community}?include=channels,roles", token=write_reader["token"])
+    included = joined.get("included", {})
+    check("with the community and what was asked for beside it, as a read of it gives them, and nothing more",
+          sorted(included) == ["categoryOverrides", "channelOverrides", "channels", "communities", "roles"]
+          and included["communities"] == [fresh_read["data"]]
+          and all(included[key] == fresh_read["included"][key]
+                  for key in ("channels", "roles", "channelOverrides", "categoryOverrides")),
+          {"included": included, "fresh": fresh_read})
+    status, text = stack.request("PUT", f"/communities/{world.community}/members/@me",
+                                 {"inviteCode": invite.get("code") or invite.get("id")}, write_reader["token"])
+    again = json.loads(text) if status == 200 else {}
+    check("and joining again, asking for nothing, answers the membership with nothing beside it",
+          status == 200 and again.get("included") == {}
+          and {k: v for k, v in again.items() if k != "included"} == fresh_membership, (status, text[:300]))
+    status, text = stack.request("POST", "/communities?include=channels,members",
+                                 {"name": f"Made {world.run}"}, write_reader["token"])
+    made = json.loads(text) if status == 201 else {}
+    check("making a community answers it", status == 201 and made.get("name") == f"Made {world.run}",
+          (status, text[:300]))
+    if made:
+        fresh_made = stack.api("GET", f"/communities/{made['id']}?include=channels,members",
+                               token=write_reader["token"])
+        check("as a fresh read gives it, with its channels and its maker's membership beside it",
+              {k: v for k, v in made.items() if k != "included"} == fresh_made["data"]
+              and made["included"] == fresh_made["included"]
+              and [m["user"] for m in made["included"]["userCommunities"]] == [write_reader["id"]],
+              {"made": made, "fresh": fresh_made})
     watching.close()
 
 
@@ -5120,7 +5313,7 @@ def widened_access(world: World, check: Checks) -> None:
 SCENARIOS = [private_channels, granting_and_revoking, edits_after_send, moves_and_categories, hidden_categories, hidden_managers,
              role_grants, view_all_channels, widened_access,
              poll_votes, poll_write_ins, deleted_parents, first_replies, thread_echoes, replies, calls, lost_voice_servers, attachments,
-             operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
+             operators, deployment_settings, deployment_profile, deployment_documents, sign_ins, removal, presence, chosen_presence, lost_presence_keys, channel_online, plugin_catalogue, typing, channel_mana, name_colours, dual_invites, device_links, typed_device_links,
              passkeys, security_changes, patches_that_change_nothing,
              nicknames, review_powers, evidence, ban_ranks, banned_owners_bots, deployment_ban_sign_ins, bot_transfers, moderator_ranks, ban_deletions, standing_bans, system_account_bans, community_takedowns, community_bulk_bans, deployment_bulk_bans, job_preview, dm_reads, frequent_emoji, emoji_deletions,
              group_dm_moderators, plugins, profile_annotations, calendar_channels, blackjack_tables, plugin_removal, email, invite_previews,

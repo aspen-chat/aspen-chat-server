@@ -58,9 +58,11 @@ After `identify` the client sends only:
 
 ## What the server sends
 
-The server replies `{"type":"ready","userId":…,"resumed":bool,"serverTime":…}` (`serverTime` is the
-API server's clock as the frame is written, by which the client judges the times the server stamped)
-and then `{"type":"event","sequence":N,"event":{…}}` frames.
+The server replies `{"type":"ready","userId":…,"resumed":bool,"serverTime":…,"pluginCatalogue":…}`
+(`serverTime` is the API server's clock as the frame is written, by which the client judges the
+times the server stamped; `pluginCatalogue` the revision of the plugins it runs, by which the client
+tells whether to read `GET /plugins` again) and then `{"type":"event","sequence":N,"event":{…}}`
+frames.
 
 - `sequence` is the JetStream stream sequence. A client that reconnects with `resumeAfter` set to
   the last sequence it processed gets exactly the events it missed and `resumed: true` when that
@@ -70,13 +72,13 @@ and then `{"type":"event","sequence":N,"event":{…}}` frames.
 - Each `event` payload is an object tagged with `serverEvent` (the entity) and `type` (`create`,
   `update`, `delete`) with the record's fields at the top level, plus a few custom events such as
   `voiceSpeaking`. A `create` may also carry `included`, the related records a reader needs to show
-  the new record, keyed as a REST read's `included` is (a message's files; `create_included` in
-  [`message_gen`](../development/message-gen.md)): the event is published before its transaction
-  commits, so a read sent on it can find nothing yet. The frame's `eventId` names the event when it
-  may reach the client more than once, and is `null` otherwise; its `widensAccess` names a community
-  when the event lets the reader view or do something there they could not before
-  ([Visibility](event-routing/visibility.md#widening-access)), and is `null` otherwise; the client
-  then asks again for what it was refused.
+  the new record, keyed as a REST read's `included` is (a message's files, and its author with their
+  membership; `create_included` in [`message_gen`](../development/message-gen.md)): the event is
+  published before its transaction commits, so a read sent on it can find nothing yet. The frame's
+  `eventId` names the event when it may reach the client more than once, and is `null` otherwise;
+  its `widensAccess` names a community when the event lets the reader view or do something there
+  they could not before ([Visibility](event-routing/visibility.md#widening-access)), and is `null`
+  otherwise; the client then asks again for what it was refused.
 - What happens and is never kept, who is typing and changes to the presence of those a connection
   watches, comes as `{"type":"ephemeral","event":{…}}` frames instead, with no sequence, never
   replayed on resuming.

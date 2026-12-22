@@ -15,6 +15,7 @@ use aspen_schema::community_user;
 use aspen_wire::message_enum;
 use aspen_wire::message_enum::request::{CommunityCreateRequest, CommunityUpdateRequest};
 use aspen_wire::message_enum::server_event::{CommunityEvent, ServerEvent, UserCommunityEvent};
+use aspen_wire::user::UserOnlineStatus;
 use diesel::{
     AsChangeset, BoolExpressionMethods, ExpressionMethods, Insertable, OptionalExtension, QueryDsl,
     Queryable, QueryableByName, Selectable, SelectableHelper,
@@ -1089,36 +1090,43 @@ async fn memberships_of(
     caller: UserId,
     rows: Vec<CommunityMember>,
 ) -> crate::Result<Vec<Membership>> {
-    let mut communities = Vec::with_capacity(rows.len());
-    let mut sort_indexes = Vec::with_capacity(rows.len());
-    let mut nicknames = Vec::with_capacity(rows.len());
-    let mut users = Vec::with_capacity(rows.len());
-    for row in rows {
-        communities.push(row.community);
-        sort_indexes.push(row.sort_index);
-        nicknames.push(row.nickname);
-        users.push(row.user);
+    let mut memberships = with_roles(conn, rows).await?;
+    let ids: Vec<UserId> = memberships.iter().map(|m| m.user.user_pg.id).collect();
+    let statuses = crate::user_status::statuses_for(state, conn, caller, ids).await?;
+    for (membership, (_, online_status)) in memberships.iter_mut().zip(statuses) {
+        membership.user.online_status = online_status;
+        if membership.user.user_pg.id != caller {
+            membership.sort_index = None;
+        }
     }
-    let keys: Vec<(CommunityId, UserId)> = communities
+    Ok(memberships)
+}
+
+/// Member rows as memberships with the roles each holds, each `offline` and with its list
+/// position, which [`memberships_of`] and [`announced_authors_memberships`] then settle for
+/// whom they are read.
+async fn with_roles(
+    conn: &mut AsyncPgConnection,
+    rows: Vec<CommunityMember>,
+) -> crate::Result<Vec<Membership>> {
+    let keys: Vec<(CommunityId, UserId)> = rows
         .iter()
-        .zip(&users)
-        .map(|(community, user)| (*community, user.id))
+        .map(|row| (row.community, row.user.id))
         .collect();
     let mut roles = crate::role::roles_of_members(conn, &keys).await?;
-    let users = crate::user::with_online_status(state, conn, caller, users).await?;
-    Ok(communities
+    Ok(rows
         .into_iter()
-        .zip(sort_indexes)
-        .zip(nicknames)
-        .zip(users)
-        .map(|(((community, sort_index), nickname), user)| Membership {
-            community,
-            nickname,
+        .map(|row| Membership {
+            community: row.community,
             roles: roles
-                .remove(&(community, user.user_pg.id))
+                .remove(&(row.community, row.user.id))
                 .unwrap_or_default(),
-            sort_index: (user.user_pg.id == caller).then_some(sort_index),
-            user,
+            nickname: row.nickname,
+            sort_index: Some(row.sort_index),
+            user: crate::user::User {
+                user_pg: row.user,
+                online_status: UserOnlineStatus::Offline,
+            },
         })
         .collect())
 }
@@ -1298,14 +1306,42 @@ pub async fn read_authors_memberships(
     caller: UserId,
     written: &[(ChannelId, UserId)],
 ) -> crate::Result<Vec<Membership>> {
-    use diesel::sql_types::{Array, Uuid};
     if written.is_empty() {
         return Ok(Vec::new());
     }
+    let mut conn = state.connection_pool.get().await?;
+    let rows = authors_member_rows(conn.as_mut(), written).await?;
+    memberships_of(state, conn.as_mut(), caller, rows).await
+}
+
+/// [`read_authors_memberships`] as a message's `create` event carries them to everyone who may
+/// view its channel, read on `conn` inside the transaction that posts it: no one's list position,
+/// and everyone `offline`, since whose presence a reader may learn is the reader's to ask
+/// (`app::user_status::statuses_for`).
+pub(crate) async fn announced_authors_memberships(
+    conn: &mut AsyncPgConnection,
+    written: &[(ChannelId, UserId)],
+) -> crate::Result<Vec<Membership>> {
+    if written.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = authors_member_rows(conn, written).await?;
+    let mut memberships = with_roles(conn, rows).await?;
+    for membership in &mut memberships {
+        membership.sort_index = None;
+    }
+    Ok(memberships)
+}
+
+/// The member rows [`read_authors_memberships`] reads.
+async fn authors_member_rows(
+    conn: &mut AsyncPgConnection,
+    written: &[(ChannelId, UserId)],
+) -> crate::Result<Vec<CommunityMember>> {
+    use diesel::sql_types::{Array, Uuid};
     let (channels, authors): (Vec<uuid::Uuid>, Vec<uuid::Uuid>) =
         written.iter().map(|(c, u)| (c.0, u.0)).unzip();
-    let mut conn = state.connection_pool.get().await?;
-    let rows: Vec<CommunityMember> = diesel::sql_query(
+    Ok(diesel::sql_query(
         r#"
         SELECT DISTINCT cu.community, cu.sort_index, cu.nickname, u.id, u.name, u.password_hash, u.icon,
                u.created_at, u.last_seen_at, u.deleted_at, u.display_name, u.pronouns, u.bio,
@@ -1321,9 +1357,8 @@ pub async fn read_authors_memberships(
     )
     .bind::<Array<Uuid>, _>(channels)
     .bind::<Array<Uuid>, _>(authors)
-    .load(conn.as_mut())
-    .await?;
-    memberships_of(state, conn.as_mut(), caller, rows).await
+    .load(conn)
+    .await?)
 }
 
 /// One member of `community`, with their roles, for a member of it (or a deployment moderator):
