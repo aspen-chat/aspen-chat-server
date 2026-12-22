@@ -2042,12 +2042,13 @@ and pressed, `app::navigate::follow` takes it where it leads:
 
 - **A route of the home** opens here: `core::route` maps it to a `Destination`, which `Home::go`
   shows, as `selfLinkRoute` and the router do. A channel or DM the store lacks is read first
-  (`Sync::read_channel`), and a read that fails for another reason than its not being there says so
-  with Try again and a way home, as `RouteError` does; a thread opens beside its channel; a message
-  opens its channel around it (`Conversation::show_linked`), its row flashed in the accent's soft
-  tint (held while animations are off) until the reader scrolls. A community the caller is not in, a
-  channel they may not see, and a DM not theirs are said in place of the channel, as
-  `CommunityScreen` and `ChannelScreen` say them.
+  (`Sync::read_channel`), as soon as the store holds a bootstrap none is reading again, live or not,
+  and a read that fails for another reason than its not being there says so with Try again and a way
+  home, as `RouteError` does; a thread opens beside its channel; a message opens its channel around
+  it (`Conversation::show_linked`), its row flashed in the accent's soft tint (held while animations
+  are off) until the reader scrolls. A community the caller is not in, a channel they may not see,
+  and a DM not theirs are said in place of the channel, as `CommunityScreen` and `ChannelScreen` say
+  them.
 - **A route of another deployment the account uses** (`/at/{domain}/…`, or a link at that
   deployment's own address: `Sync::known_hosts` names them, each sync told by `Home` which the
   account uses) is `Destination::At` it, which `Home::go` shows on that deployment. While the app is

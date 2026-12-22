@@ -1997,6 +1997,45 @@ fn a_connection_made_while_the_bootstrap_reads_reads_the_plugins_again_only_for_
 }
 
 #[test]
+fn what_plugins_say_of_someone_is_read_only_where_the_catalogue_read_has_a_plugin_on() {
+    let annotations = format!("/api/v1/users/{AUTHOR}/annotations");
+    let read_with = |catalogue: Option<Value>| {
+        let mut h = live(
+            move |request| match path(request).as_str() {
+                "/api/v1/plugins" => Some(match &catalogue {
+                    Some(catalogue) => json(200, catalogue.clone()),
+                    None => problem(404, "notFound"),
+                }),
+                annotations if annotations.ends_with("/annotations") => {
+                    Some(json(200, json!({ "data": [] })))
+                }
+                _ => None,
+            },
+            vec![],
+        );
+        let author: UserId = serde_json::from_value(json!(AUTHOR)).unwrap();
+        assert!(
+            h.pool
+                .run_until(h.sync.load_user_annotations(author))
+                .is_ok()
+        );
+        h
+    };
+    let none_on = read_with(Some(json!({ "data": [], "revision": "r" })));
+    assert_eq!(none_on.asked(&annotations), 0);
+    let one_on = read_with(Some(
+        json!({ "data": [record_json("plugin", json!({}))], "revision": "r" }),
+    ));
+    assert_eq!(one_on.asked(&annotations), 1);
+    let unread = read_with(None);
+    assert_eq!(
+        unread.asked(&annotations),
+        1,
+        "a catalogue not read says nothing of what is on"
+    );
+}
+
+#[test]
 fn a_message_altered_by_a_plugin_not_known_reads_the_plugins_and_one_known_does_not() {
     let altered = |id: &str, plugin: &str| {
         let mut message = message_record(id, "2027-01-15T08:00:01Z");

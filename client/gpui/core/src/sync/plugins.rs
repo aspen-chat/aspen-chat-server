@@ -119,8 +119,14 @@ impl Sync {
 
     /// Reads what plugins say about `user`, each time a view of them opens: what changes while
     /// one is open, `userAnnotation` events keep current, but a plugin a community turns off
-    /// takes its notes away without one.
+    /// takes its notes away without one. Nothing is read where the catalogue held, as its read
+    /// named it, has no plugin on, so none to say anything.
     pub fn load_user_annotations(&self, user: UserId) -> Load {
+        let none_on =
+            self.0.state.borrow().plugin_revision.is_some() && self.store().plugins().is_empty();
+        if none_on {
+            return futures::future::ready(Ok(())).boxed_local().shared();
+        }
         self.read_once(
             user,
             |state| &mut state.user_annotation_loads,
