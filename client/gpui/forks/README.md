@@ -1504,12 +1504,20 @@ ASPEN_GPUI_KIT_DIR=<gpui-kit> client/gpui/forks/kit-tests.sh
   - On both, a window opened unshown makes no first map (Wayland's first commit) until it is shown,
     and reads as hidden until then.
 
+  A Wayland toplevel also carries the icon `WindowParams::icon` gives it, over xdg-toplevel-icon-v1
+  (staging, `wayland-protocols`' `staging` feature) where the compositor has it, as X11 carries it
+  in `_NET_WM_ICON` (`wayland/window_icon.rs`): the pixels premultiplied into a `wl_shm` buffer at
+  scale 1, kept with the icon for as long as the window lives. An unmapped toplevel forgets its icon
+  with its other attributes, so it is given again in `give_attributes`. A compositor without the
+  protocol finds the icon by the app id, in the launcher entry of that name, as upstream's windows
+  always are. The `gpui` fork's `WindowOptions::icon` and `WindowParams::icon` say so.
+
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, `harfrust`, and `accesskit_atspi_common` forks, so it builds on what the client
   builds, all marked.
 
 - **Upstream's own fix:** none. Drop this fork when a GPUI release can hide a window and show it
-  again on Linux, and call that from `aspen_gpui::background`.
+  again on Linux, called from `aspen_gpui::background`, and gives a Wayland window its icon.
 
 ### Running its tests
 
@@ -1533,9 +1541,10 @@ display mode tests' `run_scenario_in` (made visible to the crate, each marked).
 
 Hiding and showing need a compositor, which no unit test has. On Wayland the desktop shell check
 (`client/gpui/desktop/linux/shell/check.py`) hides the window and shows it again in a nested KWin,
-from the tray, a second launch, and a start at sign-in. On X11, run the desktop app in a nested
-`kwin_wayland --virtual --xwayland` with `WAYLAND_DISPLAY` unset, close its window, and show it
-again from the tray, checking that it comes back drawn, titled, and as large as it was.
+from the tray, a second launch, and a start at sign-in, and reads from the app's Wayland requests
+that the icon is given at 128 px and given again each time the window shows. On X11, run the desktop
+app in a nested `kwin_wayland --virtual --xwayland` with `WAYLAND_DISPLAY` unset, close its window,
+and show it again from the tray, checking that it comes back drawn, titled, and as large as it was.
 
 ## `gpui_platform_web`
 

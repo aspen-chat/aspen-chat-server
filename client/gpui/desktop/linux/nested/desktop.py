@@ -81,7 +81,7 @@ class Desktop:
         self.children[name] = child
         return child
 
-    def launch(self, *arguments: str, name: str = "app") -> subprocess.Popen:
+    def launch(self, *arguments: str, name: str = "app", **environment: str) -> subprocess.Popen:
         return self.start(
             name,
             str(self.app),
@@ -90,6 +90,7 @@ class Desktop:
             RUST_BACKTRACE="1",
             # zbus writes a line for every call a screen reader makes, hundreds of megabytes a run.
             RUST_LOG="info,zbus=warn,tracing::span=warn",
+            **environment,
         )
 
     @property

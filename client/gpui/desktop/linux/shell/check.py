@@ -38,6 +38,9 @@ the behaviour it is named for is missing:
 - `quitting`: the menu's Quit Aspen ends the app, and its tray icon goes.
 - `started_at_sign_in`: the app started as its autostart entry starts it keeps its window hidden,
   and the icon shows it.
+- `window_icon`: the window gives KWin its icon, the canopy mark's 128 px export, over
+  xdg-toplevel-icon-v1, and gives it again each time it shows, as the app's Wayland requests say
+  (`WAYLAND_DEBUG`, on the launch `started_at_sign_in` made).
 - `terminated`: SIGTERM, as the session's end sends, ends it cleanly.
 
 What it needs is in `NEEDS`. Where something is missing it says what, and exits 0 having checked
@@ -52,6 +55,7 @@ import dataclasses
 import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -662,11 +666,69 @@ def started_at_sign_in(check: Check) -> None:
     arguments = shlex.split(command.replace("\\\\", "\\"))
     if Path(arguments[0]) != check.desktop.app:
         check.fault(f"the autostart entry starts {arguments[0]}, not {check.desktop.app}")
-    check.desktop.launch(*arguments[1:])
+    # Each Wayland request the app makes is written to its log, which `window_icon` reads.
+    check.desktop.launch(*arguments[1:], WAYLAND_DEBUG="client")
     check.desktop.until("the tray item", lambda: bool(check.watcher.items), 30)
     check.stays_hidden("started at sign-in")
     check.activate()
     check.showing(True, "the tray icon was clicked")
+
+
+# A request as libwayland writes it under `WAYLAND_DEBUG`: `[time] {queue} -> interface#id.
+# request(arguments)`, with `@` for `#` before libwayland 1.22.
+REQUEST = re.compile(
+    r" -> (?P<interface>\w+)[#@](?P<id>\d+)\.(?P<request>\w+)\((?P<arguments>.*)\)$"
+)
+# The icon the window carries (`window_icon` in `desktop/src/main.rs`): 128 px square, its rows
+# 4 bytes a pixel, in `wl_shm`'s ARGB8888 (format 0).
+ICON_SIDE, ARGB8888 = 128, "0"
+
+
+def requests(interface: str, request: str) -> list[list[str]]:
+    """The arguments of each `interface.request` the app has made since `started_at_sign_in`
+    launched it, in order."""
+    made = []
+    for line in (sandbox.RUN / "log" / "app.log").read_text(errors="replace").splitlines():
+        found = REQUEST.search(line)
+        if found and (found["interface"], found["request"]) == (interface, request):
+            made.append([argument.strip() for argument in found["arguments"].split(",")])
+    return made
+
+
+def window_icon(check: Check) -> None:
+    bound = [
+        arguments for arguments in requests("wl_registry", "bind")
+        if '"xdg_toplevel_icon_manager_v1"' in arguments
+    ]
+    if not bound:
+        raise LookupError("the app bound no xdg_toplevel_icon_manager_v1, which KWin offers")
+    pixels = [
+        arguments for arguments in requests("wl_shm_pool", "create_buffer")
+        if arguments[2:] == [str(ICON_SIDE), str(ICON_SIDE), str(ICON_SIDE * 4), ARGB8888]
+    ]
+    if not pixels:
+        check.fault(f"the app made no {ICON_SIDE} px ARGB8888 buffer for an icon")
+    added = requests("xdg_toplevel_icon_v1", "add_buffer")
+    if not any(arguments[1] == "1" for arguments in added):
+        check.fault(f"the app added no buffer to an icon at scale 1: {added}")
+
+    def given() -> int:
+        return sum(
+            arguments[1] != "nil"
+            for arguments in requests("xdg_toplevel_icon_manager_v1", "set_icon")
+        )
+
+    before = given()
+    if before == 0:
+        check.fault("the app gave its window no icon")
+    check.close()
+    check.showing(False, "the window was closed")
+    check.activate()
+    if check.showing(True, "the tray icon was clicked"):
+        again = given()
+        check.note(f"the icon was given {before} times before the window hid, {again} after")
+        if again <= before:
+            check.fault("the window showed again without its icon given again")
 
 
 def terminated(check: Check) -> None:
@@ -687,6 +749,7 @@ SCREENS: dict[str, Callable[[Check], None]] = {
     "open_at_sign_in": open_at_sign_in,
     "quitting": quitting,
     "started_at_sign_in": started_at_sign_in,
+    "window_icon": window_icon,
     "terminated": terminated,
 }
 

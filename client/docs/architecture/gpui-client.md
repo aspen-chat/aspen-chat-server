@@ -2866,24 +2866,25 @@ once it is and as it arrives after. A headless window is not active until a driv
   app's id, `aspen-gpui` (`APP_ID` in `desktop/src/main.rs`), or in the Flatpak `$FLATPAK_ID`, as
   its Wayland app id and X11 class, which names its desktop entries and the tray item too: the
   desktop matches the window to its entry by it, and on Wayland the window asks for the XDG
-  activation token that lets the tray and a second launch raise it only under one. On X11 it also
-  carries the 128 px PNG of `packages/desktop/build/icons/` as its icon (`window_icon`); on Wayland
-  its icon is its desktop entry's. Opening at sign-in is the XDG autostart entry
-  `aspen-gpui.desktop` (`desktop/src/autostart.rs`, the same text as the Electron app's with its own
-  icon, `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside the Electron
-  app's, and starting the app with `--background`, which opens its window hidden. Settings shows
-  both choices, the second read back from the entry and offered only in a release build outside
-  Flatpak. On macOS the Dock keeps the app instead (`background::Keeper::Dock`): closing the window
-  always hides it, as a Mac app's window closes without quitting, with nothing told and no choice
-  offered, and the Dock's icon shows it again (GPUI's `on_reopen`, which AppKit asks for once no
-  window is visible). Opening at sign-in there is the app's login item (`desktop/src/login_item.rs`,
-  `SMAppService.mainAppService`, macOS 13 and later), which System Settings' Login Items lists by
-  the bundle's name, offered in any app bundle and read back from the system, so one the reader
-  turned off there reads as off; turning it on where the reader had turned it off there opens Login
-  Items, where only they can allow it. A launch at sign-in is told apart, while the app finishes
-  launching, by the Apple event that opened it (`keyAELaunchedAsLogInItem`, as the Electron app's
-  `wasOpenedAtLogin`), and opens the window hidden in the Dock. Windows has neither hiding nor a
-  tray yet, so its window closes.
+  activation token that lets the tray and a second launch raise it only under one. It also carries
+  the 128 px PNG of `packages/desktop/build/icons/` as its icon (`window_icon`): X11's
+  `_NET_WM_ICON`, and on Wayland xdg-toplevel-icon-v1 where the compositor has it (KWin does; the
+  `gpui_platform_linux` fork), elsewhere its desktop entry's. Opening at sign-in is the XDG
+  autostart entry `aspen-gpui.desktop` (`desktop/src/autostart.rs`, the same text as the Electron
+  app's with its own icon, `spec/autostart_entry_vectors.json`), named Aspen GPUI so it lives beside
+  the Electron app's, and starting the app with `--background`, which opens its window hidden.
+  Settings shows both choices, the second read back from the entry and offered only in a release
+  build outside Flatpak. On macOS the Dock keeps the app instead (`background::Keeper::Dock`):
+  closing the window always hides it, as a Mac app's window closes without quitting, with nothing
+  told and no choice offered, and the Dock's icon shows it again (GPUI's `on_reopen`, which AppKit
+  asks for once no window is visible). Opening at sign-in there is the app's login item
+  (`desktop/src/login_item.rs`, `SMAppService.mainAppService`, macOS 13 and later), which System
+  Settings' Login Items lists by the bundle's name, offered in any app bundle and read back from the
+  system, so one the reader turned off there reads as off; turning it on where the reader had turned
+  it off there opens Login Items, where only they can allow it. A launch at sign-in is told apart,
+  while the app finishes launching, by the Apple event that opened it (`keyAELaunchedAsLogInItem`,
+  as the Electron app's `wasOpenedAtLogin`), and opens the window hidden in the Dock. Windows has
+  neither hiding nor a tray yet, so its window closes.
 - **The log file** (`desktop/src/file_log.rs`, as [the desktop log](desktop-log.md) describes the
   Electron app's): `aspen.log` in the profile's `logs/` directory (`~/Library/Logs/Aspen GPUI` on
   macOS), rolled to `aspen.old.log` at 256 KiB, each entry stamped in UTC to the millisecond, cut at
@@ -2915,7 +2916,8 @@ shown and the channel open; the chime of a DM recorded on the speaker chosen for
 nothing on the default; signing in, and the deployment lost and found again at once through a relay
 the check cuts, playing nothing, and lost past the grace playing disconnected and then reconnected
 on that speaker; Settings writing, removing, and reading back the autostart entry, and the app
-started by that entry's `Exec` hidden; Quit Aspen ending the app and taking its icon away, and
+started by that entry's `Exec` hidden; the window's icon given to KWin, and given again when the
+window shows, as its Wayland requests say; Quit Aspen ending the app and taking its icon away, and
 SIGTERM ending it as a quit does. It takes about a minute. Where something it needs is missing it
 says what and checks nothing, which `ASPEN_SHELL_REQUIRED` makes a failure.
 

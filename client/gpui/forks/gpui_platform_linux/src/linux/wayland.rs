@@ -5,6 +5,8 @@ mod display;
 mod popup;
 mod serial;
 mod window;
+// Aspen fork: a toplevel's icon, over xdg-toplevel-icon-v1.
+mod window_icon;
 
 /// Contains Types for configuring layer_shell surfaces.
 pub mod layer_shell;
