@@ -233,7 +233,10 @@ class Check:
     def around(self):
         """Goes through what is shown with Tab, from where focus is until it is there again, and
         back with Shift+Tab, and holds that a key came to every control there is but the tabs.
-        Answers the tab it passed, if any."""
+        Answers the tab it passed, if any. A control is known by its place in the tree, so one that
+        moved while the keys went round (a member gone offline moves to another list) is judged only
+        where it was both before and after."""
+        before = self.session.pressable()
         reached: set[str] = set()
         # What the arrows came to: a group of radio buttons, say, is gone through from the first
         # of it Tab comes to, and the next group from its own.
@@ -264,7 +267,9 @@ class Check:
         unreached = [
             stop
             for path, stop in self.session.pressable().items()
-            if path not in reached and not stop.startswith(("page tab", *self.NOT_STOPS))
+            if path in before
+            and path not in reached
+            and not stop.startswith(("page tab", *self.NOT_STOPS))
         ]
         for stop in unreached:
             self.fault(f"no key came to {stop}")
