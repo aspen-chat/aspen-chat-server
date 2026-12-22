@@ -3629,24 +3629,26 @@ named, every one that works pressable and reached from the keyboard, none that i
 pressable, images named, headings and labels not empty, dialogs named, list items in lists, every
 landmark saying its kind, one main landmark, a heading of level 1 titling the page (but on the age
 gate, which as the TypeScript client's has none), named regions named by their headings, no content
-outside landmarks, no duplicate ids, menus named, and exactly one polite live region. A screen may
-expect more: a named node of a role, a landmark's kind, or a heading's level, as a DM or a channel
-alone on one pane is titled by a heading of level 1 (`layout::pane_heading_level`) and of level 2
-beside the sidebar, whose title is the page's. It audits each of Settings' sections, and holds that
-their list says of each its name, whether it is chosen, and its place, that the panel is named by
-its tab, and the levels of the headings within. It presses Settings' announce switch through AT-SPI,
-as a screen reader would, and checks that a message posted by someone else is heard and the reader's
-own is not, and that nothing is heard while the setting is off. It checks the conversation's tree,
-and that of community settings' Emoji tab, is the same in every palette, scheme, and contrast, whose
-colours `theme.rs`'s tests hold to WCAG's contrast. In a channel and among the DMs it goes through
-the whole window with Tab, and through each list of links or tabs with Up and Down, and fails on any
-control that takes focus and a press and that none of them came to, but for the handles rows are
-dragged by, whose keys are the row's. With the title bar Linux's window draws where the app
-decorates it, it audits the conversation again and checks nothing of the strip, its window buttons
-included, is in the tree: the strip is hidden from assistive technology (`title_bar::strip`, through
-the `gpui` fork's `aria_hidden`), as the web client's is, since the window's title says what it
-shows. A violation the kit causes and this client does not fork is listed in its `KNOWN`, with the
-reason, and the run fails when one is no longer found.
+outside landmarks, no duplicate ids, menus named, exactly one polite live region, and no stop of Tab
+the tree has no node for (one with no role, which a screen reader comes to and says only the window
+of), which the window's dump lists (the `gpui` fork). A screen may expect more: a named node of a
+role, a landmark's kind, or a heading's level, as a DM or a channel alone on one pane is titled by a
+heading of level 1 (`layout::pane_heading_level`) and of level 2 beside the sidebar, whose title is
+the page's. It audits each of Settings' sections, and holds that their list says of each its name,
+whether it is chosen, and its place, that the panel is named by its tab, and the levels of the
+headings within. It presses Settings' announce switch through AT-SPI, as a screen reader would, and
+checks that a message posted by someone else is heard and the reader's own is not, and that nothing
+is heard while the setting is off. It checks the conversation's tree, and that of community
+settings' Emoji tab, is the same in every palette, scheme, and contrast, whose colours `theme.rs`'s
+tests hold to WCAG's contrast. In a channel and among the DMs it goes through the whole window with
+Tab, and through each list of links or tabs with Up and Down, and fails on any control that takes
+focus and a press and that none of them came to, but for the handles rows are dragged by, whose keys
+are the row's. With the title bar Linux's window draws where the app decorates it, it audits the
+conversation again and checks nothing of the strip, its window buttons included, is in the tree: the
+strip is hidden from assistive technology (`title_bar::strip`, through the `gpui` fork's
+`aria_hidden`), as the web client's is, since the window's title says what it shows. A violation the
+kit causes and this client does not fork is listed in its `KNOWN`, with the reason, and the run
+fails when one is no longer found.
 
 `desktop/linux/orca/check.py` listens instead of reading: it runs the release app and Orca in a
 sandbox of their own (`nested/sandbox.py`: a nested KWin with nothing on screen, a session bus and

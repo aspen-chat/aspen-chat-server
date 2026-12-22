@@ -271,8 +271,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     glyph's place, as the web's blanks what waits for a face on its way.
   - `Window::debug_a11y_tree_json` says where each node is (`bounds`, in physical pixels), so the
     web build's driver finds a control drawn on the canvas, which controls are `disabled`, so a
-    driver or a test does not take one for a control that works, and what is `modal`. 0.3.0's JSON
-    leaves all three out.
+    driver or a test does not take one for a control that works, and what is `modal`, and lists the
+    frame's stops of Tab that have no node (`unexposed_tab_stops`, each by its element id and, in a
+    debug build, where it was made), which the client's `a11y` driver fails on: Tab comes to one and
+    a screen reader, finding nothing focused, says only the window. 0.3.0's JSON leaves all four
+    out, and only logs a focused element that has no node.
   - How far a box scrolls (`Interactivity::clamp_scroll_position`, the `ScrollHandle`'s
     `max_offset`) counts its border out of the room its content may take, so a bordered box scrolls
     its content's far end to its padding's, as a browser scrolls a `pre` to its end. 0.3.0 counts
