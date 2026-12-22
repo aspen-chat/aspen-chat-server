@@ -3242,7 +3242,8 @@ desktop's; In a browser, below, says where the web build differs.
     shows has a tile of its own, tiled first, as `ScreenTile` draws a camera: the picture at the
     camera's own shape (16:9 until a frame comes), as wide as four avatar tiles and their gaps, or
     the row where it is narrower, and no taller than 70% of the window, ringed while they speak,
-    with their name and marks under it; the rest have a tile of their avatar. A tile's width is
+    with their name centred under it and their marks under that; the rest have a tile of their
+    avatar on the raised ground, its name and marks centred under it the same way. A tile's width is
     given to the element that opens its call menu (`calls::menu::with_participant_menu`), which is
     what the row lays out. The large screen and each camera tile have a button, and a double click,
     that makes the picture full screen, and F does for the large screen while focus is anywhere on
