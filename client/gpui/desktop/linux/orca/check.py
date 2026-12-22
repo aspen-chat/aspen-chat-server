@@ -164,7 +164,8 @@ class Check:
     # Messages are many, and each kind has a check of its own (`messages`).
     MOST_MESSAGES = 8
     MOST_STOPS = 160
-    # What is dragged by a pointer: the keys that move a row are pressed on the row.
+    # What is dragged by a pointer, no stop of Tab on the screen or in its row: the keys that move
+    # a row are pressed on the row.
     NOT_STOPS = ("button 'Drag ",)
 
     def arrows(self, stop) -> set[str]:
@@ -195,7 +196,12 @@ class Check:
         listed = row.role == "list item" or (
             row.role == "article" and self.session.parent_role() == "list item"
         )
-        controls = self.session.controls_beneath() if listed else {}
+        beneath = self.session.controls_beneath() if listed else {}
+        controls = {
+            path: control
+            for path, control in beneath.items()
+            if not control.startswith(self.NOT_STOPS)
+        }
         if not controls:
             return set()
         came: set[str] = set()
