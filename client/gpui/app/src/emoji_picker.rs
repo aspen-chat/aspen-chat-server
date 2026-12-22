@@ -492,10 +492,13 @@ impl EmojiPicker {
         h_flex().justify_around().gap_0p5().px_1().children(buttons)
     }
 
-    /// The skin tone control: the chosen tone's hand, which opens the six to choose from.
+    /// The skin tone control: the chosen tone's swatch, which opens the six to choose from, each
+    /// named as the hand in it is.
     fn tones(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
+        let edge = cx.tokens().ink_muted;
         let chosen = Self::tone(cx);
+        let choosing = self.choosing_tone;
         let hand = data::all()
             .iter()
             .find(|emoji| emoji.glyph == "✋")
@@ -513,14 +516,22 @@ impl EmojiPicker {
                 .justify_center()
                 .rounded_md()
                 .cursor_pointer()
-                .font(fonts::emoji_unscaled(cx))
                 .tab_index(0)
-                .text_size(px(20.))
                 .hover(|button| button.bg(theme.accent))
                 .focus_visible(|button| button.bg(theme.accent))
-                .when(tone == chosen, |button| button.bg(theme.list_active))
+                // Among the six, the chosen one is marked.
+                .when(choosing && tone == chosen, |button| {
+                    button.bg(theme.list_active)
+                })
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .child(glyph)
+                .child(
+                    div()
+                        .size(px(15.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(edge)
+                        .bg(swatch(tone)),
+                )
         };
         if !self.choosing_tone {
             return button(chosen, 0)
@@ -543,6 +554,18 @@ impl EmojiPicker {
             }))
             .into_any_element()
     }
+}
+
+/// The colour `emoji-picker-react` shows `tone` as (its `epr-tone-*` styles).
+fn swatch(tone: SkinTone) -> Rgba {
+    rgb(match tone {
+        SkinTone::Neutral => 0xffd225,
+        SkinTone::Light => 0xffdfbd,
+        SkinTone::MediumLight => 0xe9c197,
+        SkinTone::Medium => 0xc88e62,
+        SkinTone::MediumDark => 0xa86637,
+        SkinTone::Dark => 0x60463a,
+    })
 }
 
 /// The emoji `step` rows above or below emoji `at`, in its column where that row has one; `None`
@@ -693,10 +716,11 @@ impl Render for EmojiPicker {
                     .gap_1()
                     .p_1()
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.search).aria_label(tr::emoji_search())),
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.search)
+                                .prefix(Icon::MagnifyingGlass.sized(16.))
+                                .aria_label(tr::emoji_search()),
+                        ),
                     )
                     .child(tones),
             )
