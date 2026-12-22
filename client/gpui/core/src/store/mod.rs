@@ -41,6 +41,7 @@ pub use kept::FrequentEmojiEntry;
 pub use live::ChosenPresence;
 pub use messages::{EmojiReactions, MessageWindow, Reactions, WindowRecency};
 pub use moderation::{PagedList, further_along};
+pub use plugins::notes_people;
 pub use polls::Options;
 pub use reads::MuteInForce;
 pub use topic::{Missing, Topic};

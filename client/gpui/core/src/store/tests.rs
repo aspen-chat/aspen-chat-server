@@ -1145,6 +1145,23 @@ fn what_plugins_say_of_a_message_not_held_comes_with_the_message() {
 }
 
 #[test]
+fn a_plugin_no_longer_granted_to_note_people_takes_its_notes_of_them() {
+    let (mut store, _) = store();
+    let person: UserId = parse(json!("11111111-1111-7111-8111-000000000002"));
+    store.set_plugins(vec![record("plugin", json!({}))]);
+    store.set_user_annotations(person, vec![record("userAnnotation", json!({}))]);
+    assert_eq!(
+        store.user_annotations(person).map(|held| held.len()),
+        Some(1)
+    );
+    store.set_plugins(vec![record("plugin", json!({ "annotatesUsers": false }))]);
+    assert_eq!(
+        store.user_annotations(person).map(|held| held.len()),
+        Some(0)
+    );
+}
+
+#[test]
 fn a_channel_removed_or_let_go_takes_its_commands() {
     let (mut store, _) = store();
     store.ingest(

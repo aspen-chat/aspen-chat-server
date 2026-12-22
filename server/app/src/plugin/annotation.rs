@@ -564,6 +564,11 @@ pub async fn of_user(
         .filter(user_annotation::user.eq(subject))
         // A removed plugin's notes are read nowhere while a job takes them away.
         .filter(plugin::removed_at.is_null())
+        // Nor those of a plugin no longer granted to note people, so the catalogue's
+        // `annotatesUsers` says whose notes this read can answer.
+        .filter(plugin::granted.contains(vec![Some(
+            super::PluginPermission::UsersAnnotate.to_string(),
+        )]))
         .filter(
             plugin::mode
                 .eq(super::Mode::Everywhere.to_string())

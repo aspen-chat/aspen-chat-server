@@ -282,6 +282,7 @@
     "version": "1.0.0",
     "mode": "everywhere",
     "dms": false,
+    "annotatesUsers": true,
     "channelTypes": [],
     "communitySettings": [],
     "messages": {},

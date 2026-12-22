@@ -3496,7 +3496,14 @@ def profile_annotations(world: World, check: Checks) -> None:
     say("a plugin's annotation of a person is shown only where the plugin runs, to those who share it")
     stack, member = world.stack, world.member
     start_plugin(world, word_filter(), WORD_FILTER_ID)
-    # No example plugin annotates people, so the row is written as a plugin's would be.
+    listed = [p for p in stack.api("GET", "/plugins", token=member["token"])["data"] if p["id"] == WORD_FILTER_ID]
+    check("the catalogue says a plugin not granted users.annotate notes nobody",
+          len(listed) == 1 and listed[0].get("annotatesUsers") is False, listed)
+    # No example plugin annotates people, so the grant and the row are written as a plugin's would
+    # be.
+    grant = f"UPDATE plugin SET granted = array_append(granted, 'users.annotate') WHERE id = '{WORD_FILTER_ID}'"
+    ungrant = f"UPDATE plugin SET granted = array_remove(granted, 'users.annotate') WHERE id = '{WORD_FILTER_ID}'"
+    stack.sql(grant)
     stack.sql("INSERT INTO user_annotation (id, plugin, \"user\", kind, severity, label) "
               f"VALUES (gen_random_uuid(), '{WORD_FILTER_ID}', '{member['id']}', 'checked', 'info', "
               "'{\"key\": \"checked\"}')")
@@ -3516,11 +3523,18 @@ def profile_annotations(world: World, check: Checks) -> None:
           stack.api("GET", path, token=world.owner["token"])["data"] == []
           and stack.api("GET", path, token=member["token"])["data"] == [])
     world.as_owner("PUT", plugin_here, {"settings": {"watchWords": [], "words": []}, "grant": []})
+    check("turned on again, it is read again", len(stack.api("GET", path, token=member["token"])["data"]) == 1)
+    stack.sql(ungrant)
+    check("nor where it runs once the plugin is no longer granted to note people",
+          stack.api("GET", path, token=world.owner["token"])["data"] == []
+          and stack.api("GET", path, token=member["token"])["data"] == [])
+    stack.sql(grant)
     world.as_owner("DELETE", f"/communities/{world.community}/members/{member['id']}")
     check("nor to anyone they no longer share a community with",
           stack.api("GET", path, token=world.owner["token"])["data"] == [])
     world.as_owner("DELETE", plugin_here)
     stack.command("plugins", "disable", WORD_FILTER_ID)
+    stack.sql(ungrant)
     stack.sql(f"DELETE FROM user_annotation WHERE \"user\" = '{member['id']}'")
 
 

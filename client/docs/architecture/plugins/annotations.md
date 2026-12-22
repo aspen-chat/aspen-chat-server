@@ -41,8 +41,11 @@ popover saying which plugin said it, with its detail and link, so nothing depend
 | Drawn by        | `UserAnnotations` on `ProfileCard`                                                      |
 
 The GPUI client reads them as each card opens (`Sync::load_user_annotations`), except where the
-catalogue it holds, read with the revision its read named, has no plugin on: then none can say
-anything.
+catalogue it holds, read with the revision its read named, lists no plugin that may note people
+(`annotatesUsers`, `store::notes_people`): the deployment answers only those plugins' notes, so the
+read could answer none. An entry from a deployment that does not say may. A new catalogue takes the
+notes of people held from a plugin it lists as no longer noting them, as it takes those of a plugin
+it no longer lists.
 
 ## Changed by a plugin
 

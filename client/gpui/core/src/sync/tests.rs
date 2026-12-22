@@ -1997,7 +1997,7 @@ fn a_connection_made_while_the_bootstrap_reads_reads_the_plugins_again_only_for_
 }
 
 #[test]
-fn what_plugins_say_of_someone_is_read_only_where_the_catalogue_read_has_a_plugin_on() {
+fn what_plugins_say_of_someone_is_read_only_where_the_catalogue_read_lists_one_noting_people() {
     let annotations = format!("/api/v1/users/{AUTHOR}/annotations");
     let read_with = |catalogue: Option<Value>| {
         let mut h = live(
@@ -2027,6 +2027,23 @@ fn what_plugins_say_of_someone_is_read_only_where_the_catalogue_read_has_a_plugi
         json!({ "data": [record_json("plugin", json!({}))], "revision": "r" }),
     ));
     assert_eq!(one_on.asked(&annotations), 1);
+    let none_noting = read_with(Some(json!({
+        "data": [record_json("plugin", json!({ "annotatesUsers": false }))],
+        "revision": "r",
+    })));
+    assert_eq!(
+        none_noting.asked(&annotations),
+        0,
+        "plugins on, none granted to note people"
+    );
+    let mut older = record_json("plugin", json!({}));
+    older.as_object_mut().unwrap().remove("annotatesUsers");
+    let unsaid = read_with(Some(json!({ "data": [older], "revision": "r" })));
+    assert_eq!(
+        unsaid.asked(&annotations),
+        1,
+        "a deployment that does not say may answer notes"
+    );
     let unread = read_with(None);
     assert_eq!(
         unread.asked(&annotations),
