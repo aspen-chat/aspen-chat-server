@@ -14,6 +14,15 @@ because it reaches another service.
 3. The request answers at once.
 4. The job's work follows within moments.
 
+## Keys
+
+A job's `key` names it among the jobs of its kind, unique with it (`UNIQUE (kind, key)`), so a job
+can be found, replaced, or cancelled by what it is about. The column compares by its bytes
+(`COLLATE "C"`) whatever collation the database was made with, so the keys of one subject that share
+a prefix (`{bot}/{event}`, `{plugin}/{key}`) are one range of that index. A kind that reads such a
+range (`announceUser`) depends on it; a language's collation skips punctuation such as `/` and would
+put other keys inside the range.
+
 ## Pages
 
 - [Steps and failing](steps.md): kinds, bounded steps and their transactions, checkpoints, outcomes,

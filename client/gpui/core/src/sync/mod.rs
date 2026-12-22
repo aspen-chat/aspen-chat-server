@@ -44,7 +44,7 @@ pub use conversations::{Echoed, REACTORS_PAGE};
 pub use joining::InviteLookup;
 pub use kept::{Load, MessagePage, PollMade, SAVED_PAGE, VOTERS_PAGE};
 pub use live::{
-    PRESENCE_POLL, PRESENCE_READ_MS, PresenceWatch, TYPING_EXPIRY_MS, TYPING_REFRESH_MS, Viewing,
+    PRESENCE_RETRY, PresenceWatch, TYPING_EXPIRY_MS, TYPING_REFRESH_MS, Viewing,
     WATCH_ACK_TIMEOUT_MS,
 };
 pub use manage::OverrideTarget;
@@ -452,10 +452,11 @@ struct State {
     places: Vec<(ChannelId, Weak<Cell<Option<MessageId>>>)>,
     /// The channels whose online count is shown, each with how many places show it.
     presence_channels: IndexMap<ChannelId, usize>,
-    /// The next presence poll.
+    /// The wait before this connection's whole read of presence: for the deployment to take up
+    /// the watch, or to try a failed read again.
     presence_timer: Option<Abort>,
-    /// When everyone's presence was last read whole; `None` until it is, and on every connection.
-    presence_read_at: Option<i64>,
+    /// Whether this connection's whole read of presence is yet to be made.
+    presence_read_due: bool,
     /// The app is out of the reader's sight (`Sync::set_shown`).
     hidden: bool,
     /// When this connection's first watch list was sent, while the first whole read waits for
@@ -539,7 +540,7 @@ impl Default for State {
             places: Vec::new(),
             presence_channels: IndexMap::new(),
             presence_timer: None,
-            presence_read_at: None,
+            presence_read_due: false,
             hidden: false,
             first_watch_at: None,
             watch_sent: Vec::new(),

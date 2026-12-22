@@ -87,10 +87,15 @@ impl Nats {
         self.0.client.connection_state() == async_nats::connection::State::Connected
     }
 
-    pub(crate) async fn publish(&self, subject: String, payload: Bytes) -> Result<()> {
+    pub(crate) async fn publish(
+        &self,
+        subject: String,
+        headers: Headers,
+        payload: Bytes,
+    ) -> Result<()> {
         self.0
             .client
-            .publish(subject, payload)
+            .publish_with_headers(subject, header_map(&headers), payload)
             .await
             .map_err(|e| failed("publishing")(boxed(e)))
     }

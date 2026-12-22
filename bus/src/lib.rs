@@ -365,10 +365,22 @@ impl Bus {
 
     /// Publishes `payload` on `subject` to whoever subscribes now; nothing keeps it.
     pub async fn publish(&self, subject: impl Into<String>, payload: Bytes) -> Result<()> {
+        self.publish_with_headers(subject, Headers::new(), payload)
+            .await
+    }
+
+    /// Publishes `payload` with `headers` on `subject` to whoever subscribes now; nothing keeps
+    /// it.
+    pub async fn publish_with_headers(
+        &self,
+        subject: impl Into<String>,
+        headers: Headers,
+        payload: Bytes,
+    ) -> Result<()> {
         match self {
-            Bus::Nats(nats) => nats.publish(subject.into(), payload).await,
-            Bus::Memory(memory) => memory.publish(subject.into(), payload).await,
-            Bus::Remote(remote) => remote.publish(subject.into(), payload).await,
+            Bus::Nats(nats) => nats.publish(subject.into(), headers, payload).await,
+            Bus::Memory(memory) => memory.publish(subject.into(), headers, payload).await,
+            Bus::Remote(remote) => remote.publish(subject.into(), headers, payload).await,
         }
     }
 

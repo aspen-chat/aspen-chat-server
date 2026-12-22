@@ -31,6 +31,7 @@
 use super::{CommunityOnline, community_online, hidden_with, renew_community_online};
 use crate::context::GlobalServerContext;
 use crate::events::{ChannelHome, channel_home, dm_recipients};
+use crate::presence_feed::{Heard, HintFeed};
 use crate::{ChannelId, CommunityId, UserId};
 use aspen_schema::{community_user, dm_recipient, user_block};
 use aspen_wire::ephemeral::EphemeralEvent;
@@ -549,6 +550,13 @@ impl Router {
         }
     }
 
+    /// Presence hints were lost on their way here: everything viewed here is counted again.
+    /// Presence is read from Valkey, which a hint never runs ahead of, so once is enough.
+    fn hints_lost(&mut self) {
+        self.due.extend(self.by_community.keys());
+        self.due_direct.extend(self.connections.keys());
+    }
+
     /// Changes from the event feed were dropped: everything viewed here is counted again.
     fn moves_lost(&mut self) {
         self.due.extend(self.by_community.keys());
@@ -794,7 +802,7 @@ async fn route(
     mut moves: mpsc::Receiver<Moved>,
     moves_lost: Arc<AtomicBool>,
 ) {
-    let mut hints = crate::presence_feed::subscribe_hints(&state.bus).await;
+    let mut hints = HintFeed::subscribe(&state.bus).await;
     let mut router = Router::default();
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -831,16 +839,9 @@ async fn route(
                 };
                 router.moved(moved);
             },
-            message = hints.next() => {
-                let Some(message) = message else {
-                    error!("the presence hint subscription ended, subscribing again");
-                    hints = crate::presence_feed::subscribe_hints(&state.bus).await;
-                    continue;
-                };
-                match serde_json::from_slice::<Vec<UserId>>(&message.payload) {
-                    Ok(users) => router.hint(users),
-                    Err(e) => warn!("a presence hint could not be read: {e}"),
-                }
+            heard = hints.next() => match heard {
+                Heard::Hinted(users) => router.hint(users),
+                Heard::Lost(_) => router.hints_lost(),
             },
             _ = tick.tick() => {
                 let now = Instant::now();
@@ -1379,6 +1380,25 @@ mod tests {
         assert_eq!(
             router.take_counting(now).expect("lost").communities.len(),
             1
+        );
+    }
+
+    #[test]
+    fn lost_hints_count_everything_viewed_here_once_from_presence_read_again() {
+        let now = Instant::now();
+        let mut router = Router::default();
+        let _received = connected(&mut router, 1, user(1));
+        view(&mut router, 1, vec![in_community(10)]);
+        router.fresh.clear();
+        router.hints_lost();
+        let counting = router.take_counting(now).expect("lost");
+        assert_eq!(counting.communities.len(), 1);
+        assert!(counting.communities[0].renew);
+        assert!(
+            router
+                .take_counting(now + TOLD_EVERY + TICK)
+                .is_none_or(|again| again.communities.is_empty()),
+            "presence runs ahead of no commit, so once is enough"
         );
     }
 }

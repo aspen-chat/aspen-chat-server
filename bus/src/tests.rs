@@ -126,6 +126,24 @@ fn filters_match_whole_tokens() {
     assert!(!matches("a.*.c", "a.b.d"));
 }
 
+both!(core_messages_carry_their_headers, |bus: Bus| async move {
+    let subject = unique("headed");
+    let mut heard = bus.subscribe(subject.clone()).await.unwrap();
+    bus.flush().await.unwrap();
+    let mut headers = Headers::new();
+    headers.insert("Aspen-Test", "one");
+    bus.publish_with_headers(subject.clone(), headers, Bytes::from_static(b"x"))
+        .await
+        .unwrap();
+    bus.publish(subject, Bytes::from_static(b"y"))
+        .await
+        .unwrap();
+    let first = next(&mut heard).await;
+    assert_eq!(first.headers.get("Aspen-Test"), Some("one"));
+    let second = next(&mut heard).await;
+    assert_eq!(second.headers.get("Aspen-Test"), None);
+});
+
 both!(
     subscribers_get_what_matches_and_a_group_gets_it_once,
     |bus: Bus| async move {
@@ -729,6 +747,20 @@ async fn a_command_reaches_a_memory_bus_through_its_socket() {
         .await
         .unwrap();
     assert_eq!(next(&mut woken).await.payload, "now");
+    let mut headers = Headers::new();
+    headers.insert("Aspen-Test", "core");
+    remote
+        .publish_with_headers("wake", headers, Bytes::from_static(b"again"))
+        .await
+        .unwrap();
+    let woken_again = next(&mut woken).await;
+    assert_eq!(
+        (
+            woken_again.payload.as_ref(),
+            woken_again.headers.get("Aspen-Test")
+        ),
+        (b"again".as_ref(), Some("core"))
+    );
 
     // A bucket written through the socket is the server's, and its watchers hear of it.
     let config = BucketConfig {

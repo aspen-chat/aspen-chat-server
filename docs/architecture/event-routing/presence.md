@@ -93,9 +93,11 @@ Connected or not:
 ## Reading presence
 
 - Clients ask `GET /users/statuses?ids=…` (at most 100 ids) for the users they show.
-- The reference client does so when it connects, once the server says it has taken up whom the
-  connection watches (`presenceWatching`), and at most every two minutes after, since its event
-  stream tells it of changes.
+- The GPUI client does so once a connection, once the server says it has taken up whom the
+  connection watches (`presenceWatching`), and again only after `PRESENCE_RETRY` (thirty seconds)
+  when that read failed; its event stream tells it of every change after, even past a hint lost
+  between servers (see [Losses](#losses)). The TypeScript client reads them again every two minutes
+  besides.
 - Every record that carries `onlineStatus` fills it the same way for the caller:
   `GET /users/{user}`, the `users` sideloaded with messages, reactors, DMs, blocks, and report
   cases, members, and bots.
@@ -105,7 +107,7 @@ Connected or not:
 | Part     | Where                                                                                                                           |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Logic    | `app::presence_feed`                                                                                                            |
-| Hints    | Core NATS subject `aspen.presence` (`PRESENCE_SUBJECT`), a JSON array of user ids                                               |
+| Hints    | Core NATS subject `aspen.presence` (`PRESENCE_SUBJECT`), a JSON array of user ids, numbered in its headers                      |
 | Watching | The client frame `watchPresence`, at most `MAX_WATCHED_PRESENCE` (500) users                                                    |
 | Telling  | `ephemeral` frames of type `presence`, each a list of `{id, onlineStatus}`, and `presenceWatching` for each watch list taken up |
 | Window   | `PRESENCE_WINDOW_MILLIS` (one second)                                                                                           |
@@ -165,8 +167,49 @@ A hint says only that someone's presence may have changed. It is made:
    up is never answered.
 7. Someone a watcher may no longer learn the presence of is told to them as `offline`.
 
-A lost hint (a full queue, a core NATS message dropped) leaves a watcher behind until the next
-change, the watching server's own timer for the user, or the client's next whole read.
+### Losses
+
+Core NATS keeps nothing, so a hint can be lost: dropped from a full queue on the server that made
+it, published while that server could not reach NATS, or missed by a subscriber NATS dropped as slow
+or that was reconnecting. Each loss is noticed, and answered by telling everything again.
+
+| Header                    | What it holds                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| `Aspen-Presence-Origin`   | The publishing process, a random id chosen as it starts (`ORIGIN_HEADER`)            |
+| `Aspen-Presence-Sequence` | The batch's number among its origin's, from one (`SEQUENCE_HEADER`)                  |
+| `Aspen-Presence-Lost`     | Present when its origin dropped or failed to publish hints before it (`LOST_HEADER`) |
+
+- **Publishing.** The task that gathers hints numbers each batch it publishes. It marks the next
+  batch lost when a hint or an expiry could not be queued (`PresenceFeed::changed`,
+  `PresenceFeed::expires`, a full timer list) or a publish failed. Every `HEARTBEAT` (five seconds)
+  in which it published nothing it publishes an empty batch, so a batch lost after the last of a
+  burst shows within seconds.
+- **Hearing.** Each of the server's two routers reads hints through a `HintFeed`, which keeps the
+  last number heard from each origin, forgetting one silent for `ORIGIN_FORGOTTEN_AFTER` (a minute).
+  A batch is a loss when:
+  - its number is not one more than its origin's last;
+  - it is marked lost;
+  - its origin is heard first, past its first batch, `FIRST_HEARD_AFTER` (fifteen seconds) into the
+    subscription, since an origin publishes at least every two heartbeats, so the batch before was
+    published while this server listened (this covers an origin heard again after it was forgotten);
+  - its payload cannot be read.
+
+  The feed is a loss too when its subscription ends (it subscribes again) or the server is back
+  after being cut off from NATS (`Bus::connected`, looked at every heartbeat), and it numbers what
+  it hears afresh after either. A batch with no numbers, from a server that does not number them,
+  shows nothing.
+
+- **Telling again.** On a loss the presence router marks every pair it watches to be told
+  (`Router::hints_lost`) and forgets its kept decisions, so the next tellings read everyone watched
+  here from Valkey, as many pairs a window as `MAX_PAIRS_PER_TELLING` allows, and send each
+  connection only what differs from what it was last told. The online count router makes every
+  community and DM viewed here due once (see
+  [Online count of a channel](#online-count-of-a-channel)).
+
+A loss costs each server that noticed it one telling of everything it watches. A server that loses
+hints, and those that miss them, are told in the log (`warn`). `lost_presence_hints` in
+`scripts/check_permissions.py` changes a watched user's presence in Valkey alone, then publishes a
+batch whose number skips one, and one marked lost, and checks that each has the change told.
 
 ### Cost
 
@@ -261,6 +304,7 @@ It costs as much as the number connected.
      which communities viewed here they belong to (`community_user (community, "user")`), and a DM
      is due when a hinted user is a recipient. More than 65,536 hinted users between windows
      (`MAX_HINTED`) make every community viewed here due;
+   - hints lost (see [Losses](#losses)): every community and DM viewed here, once;
    - the event feed (`app::event_feed`), as it follows the stream, for each change to who may view
      what in a community (a role's permissions or its deletion, an override, a channel moved or
      deleted, a category deleted, the owner, a resync), each membership made or ended and each
@@ -327,12 +371,14 @@ invisible. Each server keeps a community's for ten seconds the same way.
    its community due, so those already viewing it are told the count with them.
 5. **Does every path that changes it announce it?** Every change to a key or override hints, at once
    or by a timer at its expiry, kept on the server that set it and on every server that watches the
-   user, so no one server's restart loses it. A change to who may learn it hints only for a block;
-   the rest are caught at the next change, or the client's next whole read. Every change to who
-   counts in a channel is an event of the stream, which each server's event feed reads whole and
-   hands the router (`moves_online_counts` decides each by name).
+   user, so no one server's restart loses it, and a hint lost on its way is noticed and everything
+   watched is told again (see [Losses](#losses)). A change to who may learn it hints only for a
+   block; the rest are caught at the next change. Every change to who counts in a channel is an
+   event of the stream, which each server's event feed reads whole and hands the router
+   (`moves_online_counts` decides each by name).
 6. **Is it published inside the transaction that makes the change?** Hints from overrides and blocks
    are made once the transaction commits; the rest change Valkey, which has no transaction. A hint
-   is published on core NATS and lost with no harm beyond lateness.
+   is published on core NATS, which keeps nothing, so its loss is noticed by number and answered by
+   telling again (see [Losses](#losses)).
 
 [Design notes](design-notes.md#presence)

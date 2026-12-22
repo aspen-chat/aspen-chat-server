@@ -203,8 +203,8 @@ fn live(
     h
 }
 
-/// A deployment where the caller belongs to nothing, follows nothing, holds nothing back, and
-/// blocks no one, with the built-in limits; it has no admin read to give, and no plugins, and
+/// A deployment where the caller belongs to nothing, follows nothing, holds nothing back, sees
+/// no one's presence, and blocks no one, with the built-in limits; it has no admin read to give, and no plugins, and
 /// takes no part in federation.
 fn empty(request: &Request) -> Response {
     match path(request).as_str() {
@@ -223,7 +223,9 @@ fn empty(request: &Request) -> Response {
             200,
             json!({ "data": [], "included": {}, "nextCursor": null }),
         ),
-        "/api/v1/users/@me/thread-follows" => json(200, json!({ "data": [] })),
+        "/api/v1/users/@me/thread-follows" | "/api/v1/users/statuses" => {
+            json(200, json!({ "data": [] }))
+        }
         "/api/v1/users/@me/preferences" => json(200, json!({ "values": {}, "updatedAt": null })),
         "/api/v1/auth/methods" => methods(None),
         _ => problem(404, "notFound"),
@@ -1315,7 +1317,32 @@ fn the_first_whole_read_of_presence_waits_for_the_watch_to_be_taken_up() {
     let read = h.requests("/api/v1/users/statuses");
     assert_eq!(read.len(), 1);
     assert_eq!(the_query(&read[0], "ids").as_deref(), Some(ME));
-    assert!(h.runtime.waiting().contains(&PRESENCE_POLL));
+}
+
+#[test]
+fn presence_is_read_whole_once_a_connection_and_again_only_after_a_failure() {
+    let failing = Rc::new(Cell::new(true));
+    let answers = Rc::clone(&failing);
+    let statuses = "/api/v1/users/statuses";
+    let mut h = live(
+        move |request| {
+            (path(request) == statuses && answers.get()).then(|| problem(500, "internal"))
+        },
+        vec![],
+    );
+    h.sync.on_ephemeral(EphemeralEvent::PresenceWatching);
+    h.run();
+    assert_eq!(h.asked(statuses), 1);
+    failing.set(false);
+    h.pass(PRESENCE_RETRY.as_millis() as i64, PRESENCE_RETRY);
+    assert_eq!(h.asked(statuses), 2, "a failed read is tried again");
+    assert!(
+        !h.runtime.waiting().contains(&PRESENCE_RETRY),
+        "and one that succeeded is not"
+    );
+    h.runtime.now.set(h.runtime.now.get() + 600_000);
+    h.run();
+    assert_eq!(h.asked(statuses), 2, "the stream tells the rest");
 }
 
 #[test]
@@ -1325,14 +1352,10 @@ fn a_hidden_app_reads_no_presence_and_reads_it_at_once_when_shown_again() {
     h.sync.set_shown(false);
     h.sync.on_ephemeral(EphemeralEvent::PresenceWatching);
     h.run();
-    assert_eq!(h.asked(statuses), 0);
-    assert!(
-        h.runtime.waiting().contains(&PRESENCE_POLL),
-        "the polls keep their time"
-    );
-    h.pass(PRESENCE_POLL.as_millis() as i64, PRESENCE_POLL);
-    assert_eq!(h.asked(statuses), 0);
-    assert!(h.runtime.waiting().contains(&PRESENCE_POLL));
+    h.runtime.now.set(h.runtime.now.get() + 600_000);
+    h.run();
+    assert_eq!(h.asked(statuses), 0, "the read waits while hidden");
+    assert!(!h.runtime.waiting().contains(&PRESENCE_RETRY));
 
     // A sync made abroad while hidden starts hidden.
     let script = Script::new(empty);
@@ -1392,7 +1415,6 @@ fn whom_to_watch_is_told_again_once_what_it_follows_settles() {
     );
 }
 
-/// What happens while a request is on its way, run as the deployment answers it.
 #[test]
 fn a_channels_online_count_is_told_by_the_stream_and_never_read() {
     let presence = format!("/api/v1/channels/{CHANNEL}/presence");
@@ -1412,12 +1434,14 @@ fn a_channels_online_count_is_told_by_the_stream_and_never_read() {
     let _watch = h.sync.watch_channel_presence(channel_id());
     h.sync.on_ephemeral(EphemeralEvent::PresenceWatching);
     h.run();
-    h.pass(PRESENCE_READ_MS, PRESENCE_POLL);
+    h.runtime.now.set(h.runtime.now.get() + 600_000);
+    h.run();
     assert_eq!(
         h.asked("/api/v1/users/statuses"),
-        2,
-        "the whole reads went on"
+        1,
+        "the whole read was made, once"
     );
+    assert!(!h.runtime.waiting().contains(&PRESENCE_RETRY));
     assert_eq!(h.asked(&presence), 0);
 }
 

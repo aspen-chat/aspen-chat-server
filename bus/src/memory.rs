@@ -172,11 +172,16 @@ impl Memory {
         taken
     }
 
-    pub(crate) async fn publish(&self, subject: String, payload: Bytes) -> Result<()> {
+    pub(crate) async fn publish(
+        &self,
+        subject: String,
+        headers: Headers,
+        payload: Bytes,
+    ) -> Result<()> {
         self.deliver(Message {
             subject,
             reply: None,
-            headers: Headers::new(),
+            headers,
             payload,
         });
         Ok(())

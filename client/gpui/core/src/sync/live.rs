@@ -23,12 +23,8 @@ pub const TYPING_REFRESH_MS: i64 = TYPING_REFRESH_SECONDS as i64 * 1000;
 /// How long someone is shown typing after they last said so: the server's
 /// `TYPING_EXPIRY_SECONDS`.
 pub const TYPING_EXPIRY_MS: i64 = TYPING_EXPIRY_SECONDS as i64 * 1000;
-/// How often the presence of everyone shown is read whole while the sync is live. The stream
-/// tells of changes to those watched as they happen (`watchPresence`); this read catches what it
-/// could not: a change lost on the way, and those beyond what one connection may watch.
-pub const PRESENCE_READ_MS: i64 = 120_000;
-/// [`PRESENCE_READ_MS`], as the wait between reads.
-pub const PRESENCE_POLL: Duration = Duration::from_millis(PRESENCE_READ_MS as u64);
+/// How long after a whole read of presence failed it is tried again.
+pub const PRESENCE_RETRY: Duration = Duration::from_secs(30);
 /// How long changes to whom to watch settle before the server is told.
 pub(super) const WATCH_SETTLE: Duration = Duration::from_millis(250);
 /// How long a connection's first whole read of presence waits for the server to say it took up
@@ -322,7 +318,7 @@ impl Sync {
         let now = self.0.runtime.now_ms();
         let mut state = self.0.state.borrow_mut();
         state.first_watch_at = (!state.watch_sent.is_empty()).then_some(now);
-        state.presence_read_at = None;
+        state.presence_read_due = true;
     }
 
     /// The server took up a watch list of this connection's: the first whole read, waiting for
@@ -337,9 +333,9 @@ impl Sync {
     }
 
     /// Whether the app is in the reader's sight: a page's `visibilityState`, a window's
-    /// visibility. Out of it, presence polls keep their time but read nothing, since nobody would
-    /// see what they read; back in it, a live sync reads at once rather than at the next poll. A
-    /// sync starts in sight, and one made abroad as its home stands.
+    /// visibility. Out of it, a connection's whole read of presence waits, since nobody would see
+    /// what it read; back in it, a live sync makes that read at once. A sync starts in sight, and
+    /// one made abroad as its home stands.
     pub fn set_shown(&self, shown: bool) {
         let was_hidden = std::mem::replace(&mut self.0.state.borrow_mut().hidden, !shown);
         if shown && was_hidden && self.status() == Status::Live {
@@ -352,9 +348,12 @@ impl Sync {
         self.spawn(async move { sync.poll_presence().await });
     }
 
-    /// Reads the presence of everyone shown, then again after `PRESENCE_POLL` for as long as the
-    /// sync stays live. A round while the app is hidden (`set_shown`), or whose limits cannot be
-    /// read, reads nothing and is tried again at the next.
+    /// Reads the presence of everyone shown, once a connection: the stream tells every change to
+    /// those watched from when the server took up the watch, and the users a later watch list adds
+    /// as they are, even past a change lost between servers (`app::presence_feed`'s losses). Those
+    /// beyond what one connection may watch stay as this read found them until a watch list takes
+    /// them up. While the app is hidden (`set_shown`) the read waits; one that fails, or whose
+    /// limits cannot be read, is tried again after [`PRESENCE_RETRY`].
     pub(super) async fn poll_presence(&self) {
         self.0.state.borrow_mut().presence_timer = None;
         if self.status() != Status::Live {
@@ -363,12 +362,16 @@ impl Sync {
         let now = self.0.runtime.now_ms();
         let (read_due, first_watch_at, generation) = {
             let state = self.0.state.borrow();
-            let due = state
-                .presence_read_at
-                .is_none_or(|at| now - at >= PRESENCE_READ_MS);
-            (due, state.first_watch_at, state.generation)
+            (
+                state.presence_read_due,
+                state.first_watch_at,
+                state.generation,
+            )
         };
-        if read_due && let Some(first) = first_watch_at {
+        if !read_due {
+            return;
+        }
+        if let Some(first) = first_watch_at {
             let waited = now - first;
             if waited < WATCH_ACK_TIMEOUT_MS {
                 // Before the server takes up the watch, a change would be in neither the read nor
@@ -387,31 +390,30 @@ impl Sync {
             self.tell_watching();
         }
         if self.0.state.borrow().hidden {
-            self.poll_presence_later();
             return;
         }
-        if read_due {
-            self.0.state.borrow_mut().presence_read_at = Some(now);
-            let ids = self.store().presence_candidates();
-            match self.limits().await {
-                Ok(limits) => {
-                    let batch = limits.statuses_per_read.max(1) as usize;
-                    let reads = ids.chunks(batch).map(|batch| self.read_statuses(batch));
-                    futures::future::join_all(reads).await;
-                }
-                Err(error) => log::info!("presence poll skipped, its limits unread: {error}"),
+        self.0.state.borrow_mut().presence_read_due = false;
+        let ids = self.store().presence_candidates();
+        let read = match self.limits().await {
+            Ok(limits) => {
+                let batch = limits.statuses_per_read.max(1) as usize;
+                let reads = ids.chunks(batch).map(|batch| self.read_statuses(batch));
+                futures::future::join_all(reads)
+                    .await
+                    .into_iter()
+                    .all(|read| read)
             }
-        }
-        if self.current(generation) && self.status() == Status::Live {
-            self.poll_presence_later();
-        }
-    }
-
-    /// Polls again after `PRESENCE_POLL`, unless a poll is already due.
-    fn poll_presence_later(&self) {
-        if self.0.state.borrow().presence_timer.is_none() {
-            let timer = self.after(PRESENCE_POLL, |sync| sync.poll_presence_soon());
-            self.0.state.borrow_mut().presence_timer = Some(timer);
+            Err(error) => {
+                log::info!("presence read skipped, its limits unread: {error}");
+                false
+            }
+        };
+        if !read && self.current(generation) && self.status() == Status::Live {
+            self.0.state.borrow_mut().presence_read_due = true;
+            if self.0.state.borrow().presence_timer.is_none() {
+                let timer = self.after(PRESENCE_RETRY, |sync| sync.poll_presence_soon());
+                self.0.state.borrow_mut().presence_timer = Some(timer);
+            }
         }
     }
 
@@ -431,12 +433,14 @@ impl Sync {
             return;
         }
         let sync = self.clone();
-        self.spawn(async move { sync.read_statuses(&[user]).await });
+        self.spawn(async move {
+            sync.read_statuses(&[user]).await;
+        });
     }
 
-    /// Reads the presence of `ids`, at most `Limits::statuses_per_read`, into the store. A
-    /// failed read leaves what is shown for the next round to correct.
-    async fn read_statuses(&self, ids: &[UserId]) {
+    /// Reads the presence of `ids`, at most `Limits::statuses_per_read`, into the store; whether
+    /// it was read.
+    async fn read_statuses(&self, ids: &[UserId]) -> bool {
         let generation = self.0.state.borrow().generation;
         let since = self.0.runtime.now_ms();
         let query = GetStatusesQuery {
@@ -447,11 +451,16 @@ impl Sync {
                 .join(","),
         };
         match self.0.client.call(ops::get_statuses(&query)).await {
-            Ok(read) if self.current(generation) => {
-                self.write(|store| store.apply_statuses(&read.data, Some(since)));
+            Ok(read) => {
+                if self.current(generation) {
+                    self.write(|store| store.apply_statuses(&read.data, Some(since)));
+                }
+                true
             }
-            Ok(_) => {}
-            Err(error) => log::info!("reading presence failed: {error}"),
+            Err(error) => {
+                log::info!("reading presence failed: {error}");
+                false
+            }
         }
     }
 
@@ -512,7 +521,9 @@ impl Sync {
             && let Some(me) = self.store().my_user_id()
         {
             let sync = self.clone();
-            self.spawn(async move { sync.read_statuses(&[me]).await });
+            self.spawn(async move {
+                sync.read_statuses(&[me]).await;
+            });
         }
         self.schedule_chosen_presence_end();
     }

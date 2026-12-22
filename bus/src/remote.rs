@@ -33,6 +33,8 @@ pub struct Remote {
 enum Request {
     Publish {
         subject: String,
+        #[serde(default)]
+        headers: Vec<(String, String)>,
         payload: Vec<u8>,
     },
     PublishToStream {
@@ -311,9 +313,15 @@ impl Remote {
         }
     }
 
-    pub(crate) async fn publish(&self, subject: String, payload: Bytes) -> Result<()> {
+    pub(crate) async fn publish(
+        &self,
+        subject: String,
+        headers: Headers,
+        payload: Bytes,
+    ) -> Result<()> {
         self.ask(&Request::Publish {
             subject,
+            headers: pairs(&headers),
             payload: payload.to_vec(),
         })
         .await
@@ -326,14 +334,10 @@ impl Remote {
         headers: Headers,
         payload: Bytes,
     ) -> Result<PublishAck> {
-        let headers = headers
-            .iter()
-            .map(|(name, value)| (name.to_string(), value.to_string()))
-            .collect();
         match self
             .ask(&Request::PublishToStream {
                 subject,
-                headers,
+                headers: pairs(&headers),
                 payload: payload.to_vec(),
             })
             .await?
@@ -505,8 +509,12 @@ async fn answer_one(stream: UnixStream, bus: &Bus) -> std::io::Result<()> {
 
 async fn answered(bus: &Bus, request: Request) -> Answer {
     let result = match request {
-        Request::Publish { subject, payload } => bus
-            .publish(subject, Bytes::from(payload))
+        Request::Publish {
+            subject,
+            headers,
+            payload,
+        } => bus
+            .publish_with_headers(subject, held(headers), Bytes::from(payload))
             .await
             .map(|()| Answer::Done),
         Request::PublishToStream {
@@ -514,12 +522,8 @@ async fn answered(bus: &Bus, request: Request) -> Answer {
             headers,
             payload,
         } => {
-            let mut held = Headers::new();
-            for (name, value) in headers {
-                held.insert(name, value);
-            }
             match bus
-                .publish_to_stream(subject, held, Bytes::from(payload))
+                .publish_to_stream(subject, held(headers), Bytes::from(payload))
                 .await
             {
                 Ok(ack) => ack.await.map(Answer::Sequence),
@@ -576,4 +580,21 @@ async fn answered(bus: &Bus, request: Request) -> Answer {
             | Error::Failed { .. }),
         ) => Answer::Failed(e.to_string()),
     }
+}
+
+/// `headers` as the protocol writes them.
+fn pairs(headers: &Headers) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+/// Headers as the protocol wrote them.
+fn held(pairs: Vec<(String, String)>) -> Headers {
+    let mut headers = Headers::new();
+    for (name, value) in pairs {
+        headers.insert(name, value);
+    }
+    headers
 }
