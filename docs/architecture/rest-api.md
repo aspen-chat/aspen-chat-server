@@ -21,6 +21,24 @@ parameters (`?before=`, `?after=`, `?around=`, `?limit=`) over UUIDv7 ids. A rea
 cannot reasonably fit in a query string should be a `POST .../search` today and may move to the HTTP
 `QUERY` method (RFC 10008) once utoipa, axum, and openapi-typescript all support OpenAPI 3.2.
 
+## Reads that wait for a change
+
+A client that would otherwise ask again every few seconds for something only another device moves on
+(a sign-in code's progress, `app::device_link`) may ask the read to wait: `?wait=` in seconds, with
+the state it last heard (`?status=`). The read answers at once when the state already differs, as
+soon as it changes, or with the state as it stands when the wait is over. So:
+
+- The wait is clamped to a named constant (`aspen_wire::device_link::MOST_WAIT_SECONDS`, 25), well
+  under the sixty seconds a reverse proxy commonly allows, and to what
+  `[connections] request_seconds` leaves.
+- The read names what the caller heard, never "from now on", so a change made between two reads is
+  answered at once rather than missed.
+- Whatever changes it tells so on a core NATS subject once the change is written; every server's
+  waiting reads hear it. Nothing keeps those words, so one lost costs a read the rest of its wait.
+- A read refused, or one the caller may not see, answers at once as it would without waiting.
+- An older deployment ignores `wait`, so a client keeps its interval as the least time between two
+  reads it begins, and asks no faster of a deployment that answers at once.
+
 ## Reads may sideload related records with `?include=`
 
 A read that supports it accepts a comma-separated list of relationship names

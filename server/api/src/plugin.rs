@@ -24,7 +24,7 @@ use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use utoipa::ToSchema;
 
 /// The plugins this deployment runs, as every client draws them.
@@ -65,6 +65,10 @@ pub struct PluginInfo {
     pub mode: Mode,
     /// Whether it runs in DMs, which every DM says while any plugin does.
     pub dms: bool,
+    /// Whether it may note things on people's profiles (`users.annotate`).
+    /// `GET /users/{user}/annotations` answers only the notes of plugins that may, so a client
+    /// reads it only while a plugin listed here does.
+    pub annotates_users: bool,
     /// Its own account, when it has one.
     pub principal: Option<UserId>,
     /// The community permissions its account asks for where it is turned on.
@@ -96,7 +100,7 @@ impl PluginInfo {
     fn new(
         manifest: &Manifest,
         mode: Mode,
-        dms: bool,
+        granted: &BTreeSet<PluginPermission>,
         principal: Option<UserId>,
         locale: &str,
     ) -> Self {
@@ -119,7 +123,8 @@ impl PluginInfo {
             author: manifest.author.clone(),
             homepage: manifest.homepage.clone(),
             mode,
-            dms,
+            dms: granted.contains(&PluginPermission::Dms),
+            annotates_users: granted.contains(&PluginPermission::UsersAnnotate),
             principal,
             principal_permissions: manifest
                 .principal
@@ -169,15 +174,7 @@ pub async fn list_plugins(
     Ok(Json(PluginInfoList {
         data: loaded
             .iter()
-            .map(|p| {
-                PluginInfo::new(
-                    &p.manifest,
-                    p.mode,
-                    p.holds(PluginPermission::Dms),
-                    p.principal,
-                    locale,
-                )
-            })
+            .map(|p| PluginInfo::new(&p.manifest, p.mode, &p.granted, p.principal, locale))
             .collect(),
         revision: app::plugin::registry::Plugins::catalogue_revision(&loaded),
     }))
@@ -397,7 +394,7 @@ impl AdminPlugin {
             plugin: PluginInfo::new(
                 &installed.manifest,
                 installed.mode,
-                installed.granted.contains(&PluginPermission::Dms),
+                &installed.granted,
                 installed.principal,
                 locale,
             ),

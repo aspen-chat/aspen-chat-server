@@ -2,7 +2,7 @@
 //! leaving it, the list's later pages), threads (starting one with its first reply, opening one,
 //! following it, echoing a reply into its parent), who reacted to a message, and blocking.
 
-use super::{DM_PAGE, Sent, Sync};
+use super::{Abort, DM_PAGE, Sent, Sync};
 use crate::net::Error;
 use crate::net::server_delay;
 use crate::net::stream::reconnect_delay;
@@ -14,6 +14,8 @@ use aspen_client_api::{DmCreateRequest, DmInclude, Included, PageUser, ProblemCo
 use aspen_wire::message_enum::server_event::{ReactEvent, ServerEvent};
 use aspen_wire::message_enum::{Channel, Message};
 use aspen_wire::{AttachmentId, ChannelId, MessageId, UserId};
+use futures::future::{AbortHandle, Abortable};
+use std::rc::Rc;
 
 /// How many people one read of those who reacted with an emoji asks for.
 pub const REACTORS_PAGE: i32 = 50;
@@ -347,16 +349,17 @@ impl Sync {
 
     /// Blocks someone for the caller, or lifts the block: their messages collapse and their
     /// reactions go, and neither may write in their one-to-one DM. The store follows the answer
-    /// at once, and then reads again what the deployment counts without them.
+    /// at once, and then reads again what the deployment counts without them, even when the
+    /// event told of it first: the answer proves the change committed, which the event's read,
+    /// made once [`Sync::committed`] allows, may have come before.
     pub async fn set_blocked(&self, user: UserId, blocked: bool) -> Result<(), Error> {
         if blocked {
             self.0.client.call(ops::block_user(&user)).await?;
         } else {
             self.0.client.call(ops::unblock_user(&user)).await?;
         }
-        if self.write(|store| store.set_blocked(user, blocked)) {
-            self.block_changed(futures::future::ready(()));
-        }
+        self.write(|store| store.set_blocked(user, blocked));
+        self.block_changed(futures::future::ready(()));
         Ok(())
     }
 }
@@ -369,26 +372,33 @@ impl Sync {
     /// everything held again, as a gap in the stream does, which says so itself when it fails.
     ///
     /// It is read once `ready` ends: at once where the deployment answered the change, and once
-    /// it is committed where an event told of it ([`Sync::committed`]).
+    /// it is committed where an event told of it ([`Sync::committed`]). Each call ends the one
+    /// before, wherever it is (waiting, reading, or waiting to try again), so a read made before
+    /// a slow commit installs nothing once a later one is asked for.
     pub(super) fn block_changed(&self, ready: impl Future<Output = ()> + 'static) {
+        let (handle, registration) = AbortHandle::new_pair();
         let generation = {
             let mut state = self.0.state.borrow_mut();
-            // This read covers whatever one still waiting to try again would have.
-            state.block_reread = None;
+            state.block_reread = Some(Abort(handle));
             state.generation
         };
         let sync = self.clone();
         self.spawn(async move {
-            ready.await;
-            if sync.current(generation) {
-                sync.reread_after_block(generation, 0);
-            }
+            let reread = async move {
+                ready.await;
+                if sync.current(generation) {
+                    sync.reread_after_block(generation).await;
+                }
+            };
+            // Ended by the next block's read, or by `stop`.
+            let _ = Abortable::new(reread, registration).await;
         });
     }
 
-    fn reread_after_block(&self, generation: u64, attempt: u32) {
-        let sync = self.clone();
-        self.spawn(async move {
+    async fn reread_after_block(self, generation: u64) {
+        let mut sync = self;
+        let mut attempt: u32 = 0;
+        loop {
             let Err(error) = sync.reread_blocked_counts(generation).await else {
                 return;
             };
@@ -405,11 +415,20 @@ impl Sync {
             if let Some(asked) = error.retry_after() {
                 wait = wait.max(server_delay(asked, random));
             }
-            let retry = sync.after(wait, move |sync| {
-                sync.reread_after_block(generation, attempt.saturating_add(1));
-            });
-            sync.0.state.borrow_mut().block_reread = Some(retry);
-        });
+            // The wait holds the sync only weakly, as every timer of its does.
+            let sleep = sync.0.runtime.sleep(wait);
+            let weak = Rc::downgrade(&sync.0);
+            drop(sync);
+            sleep.await;
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            sync = Sync(inner);
+            if !sync.current(generation) {
+                return;
+            }
+            attempt = attempt.saturating_add(1);
+        }
     }
 
     /// Reads again what the deployment leaves blocked people out of: every read state of the

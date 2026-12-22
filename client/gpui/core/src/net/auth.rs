@@ -11,15 +11,26 @@ use super::{Client, Error, Session, securely_reached};
 use aspen_client_api::{
     AccountOffer, DeviceLink, DeviceLinkAccount, DeviceLinkClaim, DeviceLinkClaimRequest,
     DeviceLinkEntryRequest, DeviceLinkKind, DeviceLinkProgress, DeviceLinkRequest, DeviceLinkScan,
-    IdentityProviderAccountRequest, IdentityProviderClaim, IdentityProviderClaimRequest,
-    IdentityProviderFlowRequest, IdentityProviderPurpose, LinkedIdentity, LoginResult, Passkey,
-    PasskeyCeremonyOutcome, PasskeyCeremonyRequest, PasskeyClaimRequest, PasskeyHandoff,
-    PasskeyPurpose, PasswordResetCodeRequest, PasswordResetCompletionRequest, PasswordResetRequest,
-    ReauthenticateRequest, ReauthenticationMethod, SecondFactorMethod, UserCreateRequest,
-    operations,
+    DeviceLinkStatus, IdentityProviderAccountRequest, IdentityProviderClaim,
+    IdentityProviderClaimRequest, IdentityProviderFlowRequest, IdentityProviderPurpose,
+    LinkedIdentity, LoginResult, Passkey, PasskeyCeremonyOutcome, PasskeyCeremonyRequest,
+    PasskeyClaimRequest, PasskeyHandoff, PasskeyPurpose, PasswordResetCodeRequest,
+    PasswordResetCompletionRequest, PasswordResetRequest, ReauthenticateRequest,
+    ReauthenticationMethod, SecondFactorMethod, UserCreateRequest, operations,
 };
+use aspen_wire::device_link::MOST_WAIT_SECONDS;
 use aspen_wire::{IdentityProviderId, UserId};
 use icu_normalizer::ComposingNormalizerBorrowed;
+
+/// The query of a read of a sign-in code that waits for it to stand otherwise than `heard`: the
+/// longest wait any deployment allows, which one with a shorter request deadline shortens. A
+/// deployment that predates waiting ignores both and answers at once.
+fn wait_query(heard: Option<DeviceLinkStatus>) -> (Option<i64>, Option<DeviceLinkStatus>) {
+    match heard {
+        Some(status) => (Some(MOST_WAIT_SECONDS as i64), Some(status)),
+        None => (None, None),
+    }
+}
 
 /// What a sign-in code this device took is, as the server said.
 #[derive(Debug, Clone)]
@@ -309,9 +320,20 @@ impl Client {
         })
     }
 
-    /// Where a sign-in code this signed-in device shows stands.
-    pub async fn device_link_progress(&self, id: &str) -> Result<DeviceLinkProgress, Error> {
-        self.call(operations::get_device_link(&id.to_owned())).await
+    /// Where a sign-in code this signed-in device shows stands: with `heard`, once it stands
+    /// otherwise than that, or after the longest wait the deployment allows
+    /// ([`wait_query`]).
+    pub async fn device_link_progress(
+        &self,
+        id: &str,
+        heard: Option<DeviceLinkStatus>,
+    ) -> Result<DeviceLinkProgress, Error> {
+        let (wait, status) = wait_query(heard);
+        self.call(operations::get_device_link(
+            &id.to_owned(),
+            &operations::GetDeviceLinkQuery { wait, status },
+        ))
+        .await
     }
 
     /// Confirms the device a sign-in code is for, signing it in to this account.
@@ -333,16 +355,21 @@ impl Client {
 
     /// Asks for the sign-in a code promises this device, with the verifier it was started or
     /// scanned with; once the other device confirms, the session is stored. `account` is the
-    /// account this device's person confirmed after [`DeviceLinkClaimed::ConfirmAccount`].
+    /// account this device's person confirmed after [`DeviceLinkClaimed::ConfirmAccount`]. With
+    /// `heard`, it answers once the code stands otherwise than that, as
+    /// [`Client::device_link_progress`] does.
     pub async fn claim_device_link(
         &self,
         id: &str,
         verifier: &str,
         account: Option<UserId>,
+        heard: Option<DeviceLinkStatus>,
     ) -> Result<DeviceLinkClaimed, Error> {
+        let (wait, status) = wait_query(heard);
         let claimed = self
             .call(operations::claim_device_link(
                 &id.to_owned(),
+                &operations::ClaimDeviceLinkQuery { wait, status },
                 &Default::default(),
                 &DeviceLinkClaimRequest {
                     account,

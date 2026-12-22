@@ -736,7 +736,8 @@ fn a_step_of_signing_in_this_build_does_not_know_is_said_to_be_one() {
         assert_eq!(said, crate::i18n::tr::newer_answer("chat.example.org"));
     }
     assert!(client.session().is_none());
-    let claimed = futures::executor::block_on(client.claim_device_link("l1", "v", None)).unwrap();
+    let claimed =
+        futures::executor::block_on(client.claim_device_link("l1", "v", None, None)).unwrap();
     assert!(matches!(claimed, DeviceLinkClaimed::Waiting));
 }
 
@@ -1193,4 +1194,47 @@ fn a_session_recording_no_deployment_is_adopted_or_forgotten_as_told() {
     let (forgot, _) = client_over(ORIGIN, &forgetting, UnrecordedSession::Forget);
     assert_eq!(forgot.session(), None);
     assert_eq!(forgetting.load(), None);
+}
+
+#[test]
+fn a_read_of_a_sign_in_code_waits_only_with_what_it_heard() {
+    use aspen_client_api::DeviceLinkStatus;
+    let h = harness_holding_device(Rc::new(Solved(None)), |_| {
+        json(200, serde_json::json!({ "status": "waiting" }))
+    });
+    let query = |request: &Request| -> Vec<(String, String)> {
+        url::Url::parse(&request.url)
+            .unwrap()
+            .query_pairs()
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect()
+    };
+    futures::executor::block_on(async {
+        h.client.device_link_progress("l1", None).await.unwrap();
+        h.client
+            .device_link_progress("l1", Some(DeviceLinkStatus::Scanned))
+            .await
+            .unwrap();
+        h.client
+            .claim_device_link("l1", "v", None, Some(DeviceLinkStatus::Waiting))
+            .await
+            .unwrap();
+    });
+    let sent = h.script.sent.borrow();
+    let most = aspen_wire::device_link::MOST_WAIT_SECONDS.to_string();
+    assert!(query(&sent[0]).is_empty(), "asked at once");
+    assert_eq!(
+        query(&sent[1]),
+        [
+            ("wait".to_owned(), most.clone()),
+            ("status".to_owned(), "scanned".to_owned())
+        ]
+    );
+    assert_eq!(
+        query(&sent[2]),
+        [
+            ("wait".to_owned(), most),
+            ("status".to_owned(), "waiting".to_owned())
+        ]
+    );
 }

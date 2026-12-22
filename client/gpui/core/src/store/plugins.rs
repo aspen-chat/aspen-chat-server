@@ -287,8 +287,9 @@ impl RecordStore {
 
     /// Installs the plugins the deployment runs, as its catalogue answered. What was held of a
     /// plugin the catalogue no longer lists goes with it: its annotations of messages and
-    /// people, and each community's use of it. Nothing says when a plugin is removed but the
-    /// catalogue.
+    /// people, and each community's use of it; and so do its annotations of people where it
+    /// lists one no longer granted to note them, whose notes the deployment no longer answers.
+    /// Nothing says when a plugin is removed or its grant changes but the catalogue.
     pub fn set_plugins(&mut self, plugins: Vec<PluginInfo>) {
         self.batch(|store| {
             store.plugins = plugins;
@@ -296,6 +297,12 @@ impl RecordStore {
             let runs: std::collections::HashSet<String> = store
                 .plugins
                 .iter()
+                .map(|plugin| plugin.id.clone())
+                .collect();
+            let notes_people: std::collections::HashSet<String> = store
+                .plugins
+                .iter()
+                .filter(|plugin| notes_people(plugin))
                 .map(|plugin| plugin.id.clone())
                 .collect();
             let messages: Vec<MessageId> = store.annotations.keys().copied().collect();
@@ -318,7 +325,7 @@ impl RecordStore {
             let users: Vec<UserId> = store.user_annotations.keys().copied().collect();
             for user in users {
                 if let Some(held) = store.user_annotations.get_mut(&user) {
-                    held.retain(|_, annotation| runs.contains(&annotation.plugin));
+                    held.retain(|_, annotation| notes_people.contains(&annotation.plugin));
                 }
                 store.touch(Topic::UserAnnotations(user));
             }
@@ -442,3 +449,10 @@ impl RecordStore {
 
 /// What plugins say about each message held, by message and then by annotation id.
 pub(super) type Annotations = IndexMap<AnnotationId, MessageAnnotation>;
+
+/// Whether `plugin` may note things on people's profiles, so a read of someone's annotations
+/// may answer its notes: as its catalogue entry says, and so where a deployment that predates
+/// saying so does not.
+pub fn notes_people(plugin: &PluginInfo) -> bool {
+    plugin.annotates_users != Some(false)
+}

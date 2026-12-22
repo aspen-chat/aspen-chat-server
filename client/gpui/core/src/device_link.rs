@@ -16,7 +16,9 @@ pub const USER_CODE_ALPHABET: &str = "BCDFGHJKLMNPQRSTVWXZ";
 /// Letters in a user code, as the server's `device_link::CODE_LENGTH`.
 pub const USER_CODE_LENGTH: usize = 8;
 
-/// How often a code's progress is asked while it shows, within the server's limit.
+/// The least time between two reads of a code's progress that one device begins, within the
+/// server's limit: each read waits for the code to move on, and a deployment that answers at
+/// once (one that predates waiting) is asked this often.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// A typed user code as the server reads it: in compatibility form (full-width letters as the
