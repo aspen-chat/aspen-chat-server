@@ -1,7 +1,8 @@
 //! Drives the players of the sounds and videos messages carry headlessly against a running
-//! deployment, saving each state as a PNG: sounds at rest, one described, one with a long name,
-//! one of unknown length, one covered as a spoiler, and one that cannot be played; a sound
-//! playing, muted, scrubbed by the keyboard, and played to its end; the same right to left; and
+//! deployment, saving each state as a PNG: sounds at rest, one described, others with longer
+//! names, each player as wide as its name needs from 24rem up to the message's width, one of
+//! unknown length, one covered as a spoiler, and one that cannot be played; a sound playing, muted,
+//! scrubbed by the keyboard, and played to its end; right to left, its replay arrow turned; and
 //! a video by its poster, then playing in the poster's room; a video 64 pixels wide, whose controls
 //! its room holds, playing on over the whole window and back; and on macOS an H.264 video, which
 //! VideoToolbox decodes, playing in place to its end rather than opening in the browser.
@@ -28,7 +29,7 @@ use aspen_client_io::Io;
 use aspen_wire::{AttachmentId, ChannelId};
 use futures::executor::block_on;
 use gpui_kit::base::LayoutDirection;
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -108,7 +109,28 @@ fn main() {
         "audio/wav",
         json!({}),
     );
-    post(&me, channel, "Three sounds", &[tone, described, long]);
+    let middling = upload(
+        &me,
+        &io,
+        fixture!("tone.wav"),
+        "a-tone-heard-at-the-start-of-the-day.wav",
+        "audio/wav",
+        json!({}),
+    );
+    let longer = upload(
+        &me,
+        &io,
+        fixture!("tone.wav"),
+        "another-recording-whose-name-runs-on-further-still-past-the-room-a-player-is-given-in-any-message.wav",
+        "audio/wav",
+        json!({}),
+    );
+    post(
+        &me,
+        channel,
+        "Five sounds",
+        &[tone, described, middling, long, longer],
+    );
     shows(&mut cx, window, &tr::audio::play("tone.opus"));
     shows(&mut cx, window, &tr::audio::play("A steady tone"));
     // The length is read before anything plays.
@@ -117,6 +139,7 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_secs(1));
     save(&mut cx, window, &directory, "sounds");
+    widths(&mut cx, window);
 
     // Playing: heard through the speaker, the control turned to pause.
     LOUDEST.store(0, Ordering::Relaxed);
@@ -283,10 +306,167 @@ fn main() {
         save(&mut cx, window, &directory, "h264-ended");
     }
 
-    // Right to left: the players mirrored, the replay arrow turning the other way.
+    // Right to left: the players mirrored, the replay arrow turning the other way, clockwise, as
+    // it turns counter-clockwise left to right. A sound posted last, so that it is in view.
+    let last = upload(
+        &me,
+        &io,
+        fixture!("tone.opus"),
+        "last.opus",
+        "audio/ogg",
+        json!({}),
+    );
+    post(&me, channel, "One more", &[last]);
+    shows(&mut cx, window, &tr::audio::play("last.opus"));
+    click_label(&mut cx, window, &tr::audio::play("last.opus"));
+    shows(&mut cx, window, &tr::audio::replay("last.opus"));
+    away(&mut cx, window);
+    let turning = ink(&mut cx, window, &tr::audio::replay("last.opus"));
     right_to_left(&mut cx, window, &me);
     linger(&mut cx, window, Duration::from_secs(1));
     save(&mut cx, window, &directory, "sounds-rtl");
+    let turned = ink(&mut cx, window, &tr::audio::replay("last.opus"));
+    let unlike = |a: &[bool], b: &[bool]| a.iter().zip(b).filter(|(a, b)| a != b).count();
+    // The arrow is no mirror of itself, so that turning it shows.
+    assert!(
+        unlike(&turning, &mirror(&turning)) >= 16,
+        "the replay arrow reads alike both ways"
+    );
+    assert!(
+        unlike(&turned, &mirror(&turning)) * 3 < unlike(&turned, &turning),
+        "right to left, the replay arrow turns as it does left to right"
+    );
+}
+
+/// Takes the pointer to the window's corner, away from any button, whose ground it lights.
+fn away(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_move(point(px(2.), px(2.)), None, cx)
+    })
+    .unwrap();
+    linger(cx, window, Duration::from_millis(300));
+}
+
+/// The cells a side of the grid [`ink`] reads a button by.
+const GRID: usize = 16;
+
+/// Which cells of a grid over the middle of the button labelled `label` are ink, drawn unlike its
+/// ground (the colour most of the grid is), row by row.
+fn ink(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str) -> Vec<bool> {
+    let (bounds, factor) = cx
+        .update_window(window, |_, window, _| {
+            (window.find_by_label(label).bounds(), window.scale_factor())
+        })
+        .unwrap();
+    let image = cx.capture_screenshot(window).unwrap();
+    let at = |share: f32, from: Pixels, across: Pixels| {
+        (f32::from(from + across * (0.2 + 0.6 * share)) * factor) as u32
+    };
+    let cells = (0..GRID).map(|cell| (cell as f32 + 0.5) / GRID as f32);
+    let drawn: Vec<[u8; 3]> = cells
+        .clone()
+        .flat_map(|y| cells.clone().map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let [r, g, b, _] = image
+                .get_pixel(
+                    at(x, bounds.origin.x, bounds.size.width),
+                    at(y, bounds.origin.y, bounds.size.height),
+                )
+                .0;
+            [r, g, b]
+        })
+        .collect();
+    let mut counts = std::collections::HashMap::new();
+    for colour in &drawn {
+        *counts.entry(*colour).or_insert(0) += 1;
+    }
+    let ground = counts
+        .into_iter()
+        .max_by_key(|(colour, count)| (*count, *colour))
+        .unwrap()
+        .0;
+    drawn
+        .iter()
+        .map(|colour| {
+            colour
+                .iter()
+                .zip(ground)
+                .map(|(a, b)| a.abs_diff(b) as u32)
+                .sum::<u32>()
+                > 90
+        })
+        .collect()
+}
+
+/// What [`ink`] read, turned left for right.
+fn mirror(ink: &[bool]) -> Vec<bool> {
+    (0..ink.len())
+        .map(|at| ink[at - at % GRID + (GRID - 1 - at % GRID)])
+        .collect()
+}
+
+/// A sound player as wide as its name needs, from 24rem, up to the message's width: in a column
+/// wide enough for each name, then in one too narrow for the longer two, whose names give way to
+/// the controls beside them.
+fn widths(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    let names = [
+        "tone.opus",
+        "a-tone-heard-at-the-start-of-the-day.wav",
+        "a-recording-whose-name-runs-on-well-past-the-room-a-player-is-given-in-a-message.wav",
+        "another-recording-whose-name-runs-on-further-still-past-the-room-a-player-is-given-in-any-message.wav",
+    ];
+    let measured = |cx: &mut HeadlessAppContext| {
+        cx.update_window(window, |_, window, _| {
+            (
+                names.map(|name| {
+                    support::drive::find_with_role(window, name, Role::Group)
+                        .bounds()
+                        .size
+                        .width
+                }),
+                window.rem_size(),
+            )
+        })
+        .unwrap()
+    };
+    cx.simulate_window_resize(window, size(px(1800.), px(720.)));
+    linger(cx, window, Duration::from_millis(500));
+    let ([short, middling, long, longer], rem) = measured(cx);
+    assert!(
+        (short - rem * 24.).abs() < px(1.),
+        "a short name's player is {short} wide, not 24rem"
+    );
+    assert!(
+        short < middling && middling < long && long < longer,
+        "players {short}, {middling}, {long}, and {longer} wide do not grow with their names"
+    );
+    cx.simulate_window_resize(window, support::drive::WINDOW);
+    linger(cx, window, Duration::from_millis(500));
+    let (narrow, _) = measured(cx);
+    assert!(
+        (narrow[0] - short).abs() < px(1.),
+        "{} wide in a narrower column",
+        narrow[0]
+    );
+    assert!(
+        (narrow[2] - narrow[3]).abs() < px(1.) && narrow[3] < longer,
+        "the longer two are {} and {} wide, not the message's width",
+        narrow[2],
+        narrow[3]
+    );
+    cx.update_window(window, |_, window, _| {
+        for name in names {
+            let player = support::drive::find_with_role(window, name, Role::Group).bounds();
+            for control in [tr::audio::mute_title(name), tr::audio::volume(name)] {
+                let right = window.find_by_label(&control).bounds().right();
+                assert!(
+                    right <= player.right() + px(0.5),
+                    "{control} lies outside its player"
+                );
+            }
+        }
+    })
+    .unwrap();
 }
 
 /// Plays `tall.webm`, 64 pixels wide in its message, there, over the whole window, and there again,

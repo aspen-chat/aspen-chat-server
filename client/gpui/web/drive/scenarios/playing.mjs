@@ -4,13 +4,14 @@
 // browser cannot play is the file to save. A video's picture is drawn through WebGL and through
 // WebGPU, under whatever the app draws over it, in its message and, with no break, over the whole
 // window. What is played plays through the speaker the voice chat does, and stops with the channel it
-// is in.
+// is in. A sound's player is as wide as its name needs from 24rem up to the message's width, and its
+// replay arrow turns against the direction of reading.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { audited } from "../audit.mjs";
 import { without_speaker_choice } from "../calls.mjs";
-import { BACKENDS } from "../driver.mjs";
+import { BACKENDS, said } from "../driver.mjs";
 
 const fixture = (name) => readFileSync(new URL(name, import.meta.url));
 const sound = (name) => fixture(`../../../media/tests/fixtures/${name}`);
@@ -102,6 +103,35 @@ const scrubs = async (app, title) => {
   return aria.on_action?.includes("SetValue") === true;
 };
 
+/** The cells a side of the grid `arrow` reads a button by. */
+const GRID = 16;
+
+/** Which cells of a grid over the middle of the button named `name` are ink, drawn unlike its
+ *  ground (the colour most of the grid is), row by row. */
+async function arrow(app, name) {
+  const { bounds } = await app.find(name, "Button");
+  const across = Array.from({ length: GRID }, (_, at) => 0.2 + (0.6 * (at + 0.5)) / GRID);
+  const drawn = await app.colours(
+    bounds,
+    across.flatMap((y) => across.map((x) => [x, y])),
+  );
+  const counts = new Map();
+  for (const colour of drawn) {
+    counts.set(String(colour), (counts.get(String(colour)) ?? 0) + 1);
+  }
+  const [[most]] = [...counts].sort(([, a], [, b]) => b - a);
+  const ground = most.split(",").map(Number);
+  return drawn.map(
+    (colour) => colour.reduce((sum, v, at) => sum + Math.abs(v - ground[at]), 0) > 90,
+  );
+}
+
+/** `ink` as `arrow` reads it, turned left for right. */
+const mirror = (ink) => ink.map((_, at) => ink[at - (at % GRID) + (GRID - 1 - (at % GRID))]);
+
+/** How many cells two readings of `arrow` differ in. */
+const unlike = (a, b) => a.filter((cell, at) => cell !== b[at]).length;
+
 async function sounds({ signed_in }) {
   const app = await signed_in("/", { init: noting, viewport: { width: 1100, height: 1000 } });
   const { keyboard, mouse } = app.page;
@@ -139,6 +169,10 @@ async function sounds({ signed_in }) {
   await app.find("Replay tone.opus", "Button");
   await reads(app, "Position in tone.opus", "0:02 of 0:02");
   await app.shot("ended");
+  // Away from the button, which shows its ground lit while it is pointed at.
+  await mouse.move(5, 5);
+  await app.page.waitForTimeout(300);
+  const turning = await arrow(app, "Replay tone.opus");
   await app.click("Replay tone.opus", "Button");
   await app.until(async () => (await tone()).time < 1, "the sound to start over", 5_000);
   await app.find("Replay tone.opus", "Button");
@@ -188,6 +222,81 @@ async function sounds({ signed_in }) {
   assert.deepEqual(
     app.errors.filter((error) => !/broken/.test(error)),
     [],
+  );
+  return turning;
+}
+
+/** A player as wide as its name needs, from 24rem, up to the message's width: in a column wide
+ *  enough for each name, then in one too narrow for the longer two, whose names give way to the
+ *  controls beside them. */
+async function widths({ signed_in }) {
+  const app = await signed_in("/", { viewport: { width: 1800, height: 1000 } });
+  await app.click("random", "Link");
+  await app.find("random", "Heading");
+  const names = [
+    "short.opus",
+    "a-tone-heard-at-the-start-of-the-day.opus",
+    "a-recording-whose-name-runs-on-well-past-the-room-a-player-is-given-in-a-message.opus",
+    "another-recording-whose-name-runs-on-further-still-past-the-room-a-player-is-given-in-any-message.opus",
+  ];
+  await post(
+    app,
+    names.map((name) => [name, "audio/ogg", sound("tone.opus")]),
+    "Named at length",
+  );
+  for (const name of names) {
+    await reads(app, `Position in ${name}`, "0:00 of 0:02");
+  }
+  const measured = () =>
+    Promise.all(names.map(async (name) => (await app.find(name, "Group")).bounds.width));
+  const [short, middling, long, longer] = await measured();
+  assert.ok(Math.abs(short - 24 * 16) < 1, `a short name's player is ${short} wide, not 24rem`);
+  assert.ok(
+    short < middling && middling < long && long < longer,
+    `players ${[short, middling, long, longer]} wide do not grow with their names`,
+  );
+  await app.page.setViewportSize({ width: 1100, height: 1000 });
+  await app.until(
+    async () => (await measured())[3] < longer,
+    "the longest name's player to fit the narrower column",
+  );
+  const narrow = await measured();
+  assert.ok(Math.abs(narrow[0] - short) < 1, `${narrow[0]} wide in a narrower column`);
+  assert.ok(
+    Math.abs(narrow[2] - narrow[3]) < 1 && narrow[3] < longer,
+    `the longer two are ${narrow.slice(2)} wide, not the message's width`,
+  );
+  for (const name of names) {
+    const { x, width } = (await app.find(name, "Group")).bounds;
+    for (const [control, role] of [
+      [`Mute ${name}`, "Button"],
+      [`Volume of ${name}`, "Slider"],
+    ]) {
+      const { bounds } = await app.find(control, role);
+      assert.ok(bounds.x + bounds.width <= x + width + 0.5, `${control} lies outside its player`);
+    }
+  }
+  await app.shot("widths");
+}
+
+/** The replay arrow turning clockwise right to left, against the reading direction, as `turning`
+ *  (the arrow left to right) turns counter-clockwise. */
+async function mirrored({ signed_in }, turning) {
+  const app = await signed_in("/", { locale: "ar-XB", viewport: { width: 1100, height: 1000 } });
+  await app.click(said("random"), "Link");
+  // A sound of the newest message, in view.
+  const title = "short.opus";
+  await app.click(said(`Play ${title}`), "Button");
+  await app.find(said(`Replay ${title}`), "Button");
+  await app.page.mouse.move(5, 5);
+  await app.page.waitForTimeout(300);
+  await app.shot("mirrored-ended");
+  const turned = await arrow(app, said(`Replay ${title}`));
+  // The arrow is no mirror of itself, so that turning it shows.
+  assert.ok(unlike(turning, mirror(turning)) >= 16, "the replay arrow reads alike both ways");
+  assert.ok(
+    unlike(turned, mirror(turning)) * 3 < unlike(turned, turning),
+    "right to left, the replay arrow turns as it does left to right",
   );
 }
 
@@ -476,11 +585,13 @@ const fixed_volume = () => {
 };
 
 export default async function playing(scenario) {
-  await sounds(scenario);
+  const turning = await sounds(scenario);
   for (const backend of Object.keys(BACKENDS)) {
     await videos(scenario, backend);
   }
   await unplayable(scenario);
   await routed(scenario);
   await narrow(scenario);
+  await widths(scenario);
+  await mirrored(scenario, turning);
 }
