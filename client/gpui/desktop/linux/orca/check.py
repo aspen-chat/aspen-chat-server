@@ -494,6 +494,30 @@ def opened_from_the_channel(name: str, key: str = "Tab") -> Callable[[Check], No
     return screen
 
 
+def member_picker(check: Check) -> None:
+    """Search's From, a combo box whose list is drawn beside it: Down and Up go through its options,
+    each said as they come to it, and Return chooses the one they came to, giving focus back to the
+    box; twice."""
+    session = check.session
+    open_channel(check, check.world.channel)
+    for _ in range(2):
+        opened(check, "Search messages", check.activate("Search messages"))
+        check.reach("From", role="combo box")
+        came: list[str] = []
+        for key in ("Down", "Down", "Up"):
+            heard = session.press(key)
+            if check.heard(heard) and not heard.moved:
+                check.fault(f"{key} in From's list came to no option (Orca: {heard.text!r})")
+            came.append(heard.stop.path if heard.stop else "")
+        if came[0] != came[2] or came[0] == came[1]:
+            check.fault(f"Down, Down, and Up in From's list came to {came!r}")
+        chosen = session.press("Return")
+        check.heard(chosen)
+        if chosen.stop is None or not chosen.stop.name.startswith("From"):
+            check.fault(f"choosing in From's list gave focus to {chosen.stop}, not to From")
+        check.dismiss()
+
+
 # What `ar-XB` begins each word with: U+202E RIGHT-TO-LEFT OVERRIDE.
 RIGHT_TO_LEFT = "\u202e"
 
@@ -638,6 +662,7 @@ SCREENS: dict[str, Callable[[Check], None]] = {
     "status": menu_from_the_channel("Change your status"),
     "profile": opened_from_the_channel("Edit profile"),
     "search": opened_from_the_channel("Search messages"),
+    "member_picker": member_picker,
     "pins": opened_from_the_channel("Pinned messages"),
     "poll": opened_from_the_channel("Create a new poll"),
     "schedule": opened_from_the_channel("Schedule message"),
