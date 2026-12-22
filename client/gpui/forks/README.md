@@ -1289,6 +1289,9 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
     `locales/ui.yml`, marked. 1.0.0 shows no tooltip for a button named alone, says a differing
     tooltip after the name, so a pointer and a screen reader can be told different things, and
     leaves those buttons unnamed.
+  - A link `Button` (`Button::link`) is in medium weight and underlined only under the pointer, as
+    the web client's link buttons are (`linkButtonClass`); 1.0.0's is in the text's weight and
+    always underlined.
   - `set_title_bar_height` says a window's application draws a title bar of that height across its
     top, and the overlays the kit draws (dialogs, sheets, notifications) start below it, so a dialog
     leaves the title bar undimmed and its window buttons within reach, as a system title bar is

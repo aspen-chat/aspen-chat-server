@@ -914,15 +914,23 @@ impl RenderOnce for Button {
                     .bg(hover_style.bg)
                     .border_color(hover_style.border)
                     .text_color(hover_style.fg);
+                // Aspen fork: see `ButtonVariant::normal`.
+                let this = if hover_style.underline {
+                    this.text_decoration_1()
+                } else {
+                    this
+                };
                 match style.pointed_opacity(self.outline) {
                     Some(opacity) => this.opacity(opacity),
                     None => this,
                 }
             })
             .line_height(relative(1.25))
-            // Aspen fork: what a filled or a large button says is heavier than the text around it.
+            // Aspen fork: what a filled or a large button, or a link, says is heavier than the text
+            // around it.
             .when(
                 (!self.outline && (style.is_primary() || style.is_danger()))
+                    || style.is_link()
                     || matches!(self.size, Size::Large),
                 |this| this.font_medium(),
             )
@@ -1322,7 +1330,9 @@ impl ButtonVariant {
         let bg = self.bg_color(outline, cx);
         let border = self.border_color(outline, cx);
         let fg = self.text_color(outline, cx);
-        let underline = self.underline(cx);
+        // Aspen fork: a link is underlined under the pointer, not at rest, as Aspen's TypeScript
+        // client's link buttons are (`hover:underline`).
+        let underline = false;
         let shadow = self.shadow(outline, cx);
 
         ButtonVariantStyle {
