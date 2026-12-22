@@ -132,4 +132,5 @@ mod welcome;
 pub mod zoom;
 
 pub use aspen_client_core::route::{APP_LINK_MAX_CHARS, app_link};
+pub use media::Media;
 pub use root::Root;

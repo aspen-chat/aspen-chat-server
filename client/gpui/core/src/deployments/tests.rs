@@ -1,7 +1,7 @@
 use super::*;
 use crate::net::{
-    ClientOptions, MemoryDeviceCredentialStore, MemorySessionStore, Request, Response, Session,
-    SessionStore, UnrecordedSession,
+    ClientOptions, DeviceCredentialStore, MemoryDeviceCredentialStore, MemorySessionStore, Request,
+    Response, Session, SessionStore, UnrecordedSession,
 };
 use crate::testing::{Script, ScriptedTransport, Solved, TestRuntime, json, path, problem};
 use futures::executor::LocalPool;
@@ -79,6 +79,9 @@ fn client(base_url: &str, script: &Rc<Script>, runtime: &Rc<TestRuntime>, held: 
     if held {
         sessions.save(&session());
     }
+    // These deployments answer without a device credential; one held earns none first.
+    let devices = MemoryDeviceCredentialStore::default();
+    devices.save("held");
     Client::new(ClientOptions {
         base_url: base_url.into(),
         loopback_plain_text: false,
@@ -86,7 +89,7 @@ fn client(base_url: &str, script: &Rc<Script>, runtime: &Rc<TestRuntime>, held: 
         runtime: Rc::clone(runtime) as Rc<dyn Runtime>,
         sessions: Box::new(sessions),
         unrecorded_session: UnrecordedSession::Adopt,
-        devices: Box::new(MemoryDeviceCredentialStore::default()),
+        devices: Box::new(devices),
         clock: None,
         solver: Rc::new(Solved(None)),
     })
@@ -96,6 +99,17 @@ fn client(base_url: &str, script: &Rc<Script>, runtime: &Rc<TestRuntime>, held: 
 /// `listed` are the deployments the home lists; `abroad` answers each other deployment's
 /// requests, given its domain.
 fn harness(listed: &[&str], abroad: impl Fn(&str, &Request) -> Response + 'static) -> Harness {
+    harness_over(listed, false, Rc::default(), abroad)
+}
+
+/// [`harness`] whose clients abroad hold a session there when `held`, noting each sync made in
+/// `syncs`.
+fn harness_over(
+    listed: &[&str],
+    held: bool,
+    syncs: Rc<RefCell<Vec<(String, FakeSync)>>>,
+    abroad: impl Fn(&str, &Request) -> Response + 'static,
+) -> Harness {
     let runtime = TestRuntime::new(1_800_000_000_000, 0.5);
     let listed: Vec<serde_json::Value> = listed
         .iter()
@@ -122,7 +136,6 @@ fn harness(listed: &[&str], abroad: impl Fn(&str, &Request) -> Response + 'stati
         _ => problem(404, "notFound"),
     });
     let scripts: Rc<RefCell<HashMap<String, Rc<Script>>>> = Rc::default();
-    let syncs: Rc<RefCell<Vec<(String, FakeSync)>>> = Rc::default();
     let stopped = Rc::new(Cell::new(0));
     let pool = LocalPool::new();
     let spawner = pool.spawner();
@@ -138,7 +151,7 @@ fn harness(listed: &[&str], abroad: impl Fn(&str, &Request) -> Response + 'stati
                 scripts
                     .borrow_mut()
                     .insert(domain.to_owned(), Rc::clone(&script));
-                client(&deployment_url(domain), &script, &runtime, false)
+                client(&deployment_url(domain), &script, &runtime, held)
             }
         }),
         sync: Box::new({
@@ -241,6 +254,64 @@ fn a_deployment_sharing_no_protocol_version_is_not_signed_in_to() {
     assert!(h.syncs.borrow().is_empty());
     let joined = h.pool.run_until(h.deployments.join("new.example", None));
     assert!(matches!(joined, Err(Refusal::Incompatible)));
+}
+
+#[test]
+fn a_session_held_there_starts_the_sync_beside_the_protocol_check() {
+    let syncs: Rc<RefCell<Vec<(String, FakeSync)>>> = Rc::default();
+    let started_first = Rc::new(Cell::new(false));
+    let (made, noted) = (Rc::clone(&syncs), Rc::clone(&started_first));
+    let mut h = harness_over(&["b.example"], true, syncs, move |domain, request| {
+        if path(request) == "/api/v1/auth/methods" {
+            noted.set(
+                made.borrow()
+                    .iter()
+                    .any(|(_, sync)| *sync.0.borrow() == ["start"]),
+            );
+        }
+        welcoming(domain, request)
+    });
+    h.start();
+    assert!(started_first.get(), "started before the check answered");
+    assert_eq!(h.status("b.example"), Some(DeploymentStatus::Ready));
+    assert_eq!(h.sent_to("b.example"), ["/api/v1/auth/methods"]);
+    let syncs = h.syncs.borrow();
+    assert_eq!(syncs.len(), 1);
+    assert_eq!(
+        *syncs[0].1.0.borrow(),
+        ["start", "start"],
+        "started once more, which goes on"
+    );
+    assert_eq!(h.stopped.get(), 0);
+}
+
+#[test]
+fn a_sync_started_beside_a_check_that_fails_is_stopped_for_good() {
+    let refused = |_: &str, request: &Request| match path(request).as_str() {
+        "/api/v1/auth/methods" => problem(403, "federationRefused"),
+        _ => problem(404, "notFound"),
+    };
+    let incompatible = |_: &str, request: &Request| match path(request).as_str() {
+        "/api/v1/auth/methods" => methods(4, 2),
+        _ => problem(404, "notFound"),
+    };
+    for (answer, status) in [
+        (
+            Box::new(refused) as Box<dyn Fn(&str, &Request) -> Response>,
+            DeploymentStatus::Failed,
+        ),
+        (Box::new(incompatible), DeploymentStatus::Incompatible),
+    ] {
+        let mut h = harness_over(&["b.example"], true, Rc::default(), answer);
+        h.start();
+        assert_eq!(h.status("b.example"), Some(status));
+        let deployment = h.deployments.get("b.example").unwrap();
+        assert!(deployment.sync.is_none());
+        let syncs = h.syncs.borrow();
+        assert_eq!(syncs.len(), 1);
+        assert_eq!(*syncs[0].1.0.borrow(), ["start", "stop"]);
+        assert_eq!(h.stopped.get(), 1);
+    }
 }
 
 #[test]

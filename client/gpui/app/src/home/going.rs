@@ -64,7 +64,7 @@ enum Found {
     Here(Channel),
     /// The deployment said it is gone or not the caller's to see.
     Gone,
-    /// Asked for, or to be asked for once the sync is live.
+    /// Asked for, or to be asked for once the store holds a bootstrap.
     Coming,
 }
 
@@ -142,6 +142,18 @@ impl Home {
             Destination::Community(_)
             | Destination::Channel { .. }
             | Destination::StarterThread { .. } => {
+                // A channel the view waits for a bootstrap under way to bring is read with it, as a
+                // restart's first screen is, rather than once the store holds it.
+                if let Destination::Channel {
+                    channel,
+                    message: None,
+                    ..
+                }
+                | Destination::StarterThread { channel, .. } = &destination
+                    && self.sync.store().channel(*channel).is_none()
+                {
+                    self.sync.expect_place(*channel);
+                }
                 self.going = Some(destination);
                 self.arrive_if_held(window, cx);
             }
@@ -246,7 +258,7 @@ impl Home {
                     },
                     None => Absent::Dm,
                 };
-                let held = match self.found(channel, live, window, cx) {
+                let held = match self.found(channel, window, cx) {
                     Found::Here(held) => held,
                     Found::Gone => return self.show_missing(absent, window, cx),
                     Found::Coming => return,
@@ -272,7 +284,7 @@ impl Home {
                         Reach::Coming => return,
                     }
                 }
-                let starter = match thread.map(|thread| self.found(thread, live, window, cx)) {
+                let starter = match thread.map(|thread| self.found(thread, window, cx)) {
                     None | Some(Found::Gone) => named_starter,
                     Some(Found::Here(thread)) => thread.starter_message,
                     Some(Found::Coming) => return,
@@ -354,16 +366,12 @@ impl Home {
         Reach::Coming
     }
 
-    /// The channel `id` as the store holds it, asking the deployment for it once the sync is
-    /// live. The answer arrives as a change to the store, which goes on from here; a read that
-    /// fails otherwise says so in place of the channel, since no change will come of it.
-    fn found(
-        &mut self,
-        id: ChannelId,
-        live: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Found {
+    /// The channel `id` as the store holds it, asking the deployment for it once the store holds
+    /// a bootstrap none is reading again, whose install would let go of what the read brings;
+    /// the stream need not be live. The answer arrives as a change to the store, which goes on
+    /// from here; a read that fails otherwise says so in place of the channel, since no change
+    /// will come of it.
+    fn found(&mut self, id: ChannelId, window: &mut Window, cx: &mut Context<Self>) -> Found {
         let store = self.sync.store();
         if let Some(channel) = store.channel(id) {
             return Found::Here(channel.clone());
@@ -372,7 +380,11 @@ impl Home {
             return Found::Gone;
         }
         drop(store);
-        if live
+        let installed = match self.sync.status() {
+            Status::Connecting | Status::Live | Status::Reconnecting => true,
+            Status::Stopped | Status::Bootstrapping | Status::Resyncing | Status::Failed => false,
+        };
+        if installed
             && self
                 .reading
                 .as_ref()

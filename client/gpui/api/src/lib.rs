@@ -66,6 +66,9 @@ pub struct Call<T> {
     pub body: Option<serde_json::Value>,
     /// Reads a success's body, by its status.
     pub decode: fn(u16, &[u8]) -> serde_json::Result<T>,
+    /// The operation declares `Aspen-Device`: sent without a session, it is refused unless it
+    /// presents a device credential, so a client holding none earns one before sending it.
+    pub asks_device: bool,
 }
 
 impl<T> Call<T> {
@@ -86,7 +89,14 @@ impl<T> Call<T> {
             headers,
             body,
             decode,
+            asks_device: false,
         }
+    }
+
+    /// Marks the call as one whose operation declares `Aspen-Device` ([`Call::asks_device`]).
+    pub fn asking_device(mut self) -> Self {
+        self.asks_device = true;
+        self
     }
 
     /// Adds a header beside those the operation declares (`If-None-Match`, a device credential).
@@ -130,6 +140,15 @@ pub fn percent_encode(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// An operation the document says takes `Aspen-Device` asks for the device's credential,
+    /// and one it does not, does not.
+    #[test]
+    fn a_call_asks_for_the_device_where_its_operation_declares_aspen_device() {
+        assert!(crate::operations::auth_methods(&Default::default()).asks_device);
+        assert!(!crate::operations::get_deployment_profile().asks_device);
+        assert!(!crate::operations::get_user(&"@me".to_owned()).asks_device);
+    }
+
     /// A sideload's key is present exactly when the caller asked for it, so a list left out
     /// reads as `None` and an empty one as empty.
     #[test]

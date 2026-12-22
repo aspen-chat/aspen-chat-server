@@ -2,6 +2,9 @@
 //! and decoded off the UI thread, and text files' first lines (`aspen_client_core::media::text`),
 //! each read once however many messages show it and kept within a bound.
 //!
+//! A shell that keeps files on the device ([`Media::install_kept`]) has them read from there once
+//! storage has served them as never changing, in this run and later ones.
+//!
 //! Every address handed here has passed `aspen_client_core::safe_url::media_url`; nothing is
 //! read from wherever a message points. Pictures are read without credentials, as a browser's
 //! `<img>` reads them, through the same `Io` the client's requests go through. A picture on this
@@ -13,6 +16,8 @@ use aspen_client_core::media::text::{Heads, TextHead};
 use aspen_client_core::net::{FileBody, MediaReader, Runtime, backoff};
 use aspen_client_core::sync::PictureSize;
 use aspen_client_io::Io;
+#[cfg(not(target_family = "wasm"))]
+use aspen_client_io::kept_media::KeptMedia;
 use aspen_client_pictures::{MAX_ANIMATION_BYTES, MAX_SIDE};
 use gpui_kit::*;
 use indexmap::IndexMap;
@@ -29,9 +34,10 @@ use std::time::Duration;
 const MAX_PICTURE_BYTES: usize = 64 << 20;
 
 /// The most every kept picture may take together, decoded, before the least recently drawn are
-/// let go (and given back from the GPU's atlas). A picture scrolled back to past it is fetched
-/// again, since nothing is kept on disk. Twice the largest animation, so two on screen at once fit
-/// together rather than each letting the other go as it is drawn.
+/// let go (and given back from the GPU's atlas). A picture scrolled back to past it is read
+/// again: from the files kept on the device where the shell keeps them ([`Media::install_kept`]),
+/// and else from storage. Twice the largest animation, so two on screen at once fit together
+/// rather than each letting the other go as it is drawn.
 const KEPT_BYTES: usize = 2 * MAX_ANIMATION_BYTES;
 
 /// The most pictures, failures included, that are remembered at once.
@@ -237,6 +243,10 @@ pub struct Media {
     /// draws in one window; were there several, a picture asked for by each would be decoded for
     /// the largest, since what is asked is merged.
     drawing: Cell<Drawing>,
+    /// The files kept on the device, which signing out empties ([`Media::forget_kept`]); `None`
+    /// where none are: the drivers, and the web build, whose browser keeps them itself.
+    #[cfg(not(target_family = "wasm"))]
+    kept: Option<KeptMedia>,
 }
 
 impl Global for Media {}
@@ -248,6 +258,34 @@ impl Media {
             return;
         }
         Media::install_reading(io, Rc::new(io.clone()), cx);
+    }
+
+    /// [`Media::install`], keeping the files storage says never change in `dir`, the cache's
+    /// alone, so that a picture seen once is read from the device in this run and the next
+    /// (`aspen_client_io::kept_media`).
+    #[cfg(not(target_family = "wasm"))]
+    pub fn install_kept(io: &Io, dir: std::path::PathBuf, cx: &mut App) {
+        if cx.has_global::<Media>() {
+            return;
+        }
+        let kept = KeptMedia::new(io.clone(), dir);
+        Media::install_reading(io, Rc::new(kept.clone()), cx);
+        cx.global_mut::<Media>().kept = Some(kept);
+    }
+
+    /// Removes every file kept on the device, as an account signs out, so nothing it was shown
+    /// stays there. Every account's go, since a file is kept once for all who read it; the others
+    /// read theirs from storage again. In a browser, whose cache a page cannot empty, nothing.
+    pub fn forget_kept(cx: &App) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(kept) = cx
+            .try_global::<Media>()
+            .and_then(|media| media.kept.clone())
+        {
+            cx.foreground_executor().spawn(kept.forget()).detach();
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = cx;
     }
 
     /// [`Media::install`], its files read from `reader`.
@@ -266,6 +304,8 @@ impl Media {
                 scale: 1.,
                 rem: px(16.),
             }),
+            #[cfg(not(target_family = "wasm"))]
+            kept: None,
         };
         cx.set_global(media);
     }
@@ -439,9 +479,10 @@ impl Media {
 
     /// Reads the picture at `url`, whose reads have failed `failures` times in a row, and decodes
     /// it for what its slot asks once its bytes are here,
-    /// which may be more than was asked when the read began. Nothing of the bytes is kept: a
-    /// picture drawn larger later is read again, which costs a read only when the window, the
-    /// pane, or the zoom grows, against holding every picture's file for as long as it is kept.
+    /// which may be more than was asked when the read began. Nothing of the bytes is held here: a
+    /// picture drawn larger later is read again, from the device where its file is kept there
+    /// ([`Media::install_kept`]), which costs a read only when the window, the pane, or the zoom
+    /// grows, against holding every picture's file in memory for as long as it is kept.
     fn read(&self, url: String, failures: u32, cx: &App) {
         let (reader, pictures, arrivals) = (
             self.reader.clone(),
@@ -887,6 +928,7 @@ mod tests {
             let read = MediaRead {
                 status: 200,
                 content_type: None,
+                cache_control: None,
                 body: self.0.clone(),
                 complete: true,
             };

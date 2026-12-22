@@ -189,6 +189,21 @@ impl RecordStore {
         true
     }
 
+    /// Answers whether a window reaching the latest is held for `channel`, moving it last among
+    /// those trimmed past `KEPT_WINDOWS_MAX`, as the window shown most recently: a view is
+    /// opening it as held.
+    pub fn show_latest_window(&mut self, channel: ChannelId) -> bool {
+        let Some(index) = self.windows.get_index_of(&channel) else {
+            return false;
+        };
+        if !self.windows[index].at_latest {
+            return false;
+        }
+        let last = self.windows.len() - 1;
+        self.windows.move_index(index, last);
+        true
+    }
+
     /// Adds messages older than the window's oldest, as a `before` read returns them. Past
     /// `WINDOW_MAX_MESSAGES`, the newest messages are dropped and the window is no longer at
     /// the latest, unless that would drop `watched`, the newest message its reader can see

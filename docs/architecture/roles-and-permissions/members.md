@@ -41,6 +41,10 @@ again, at a moment spread over ten seconds, when it hears that:
 - a role shown apart moved or was deleted;
 - a role shown apart was given or taken.
 
+The GPUI client reads it again only where it shows the community's members, and otherwise marks the
+sample out of date and reads it once it shows them (`Sync::show_member_sample`), so a change is read
+by the members looking at the list rather than by every connected member.
+
 ## Member search
 
 `GET /communities/{community}/members` with `filter[name]`, `cursor`, or `limit` searches every

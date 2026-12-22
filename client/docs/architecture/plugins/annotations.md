@@ -40,6 +40,10 @@ popover saying which plugin said it, with its detail and link, so nothing depend
 | Kept current by | `userAnnotation` events                                                                 |
 | Drawn by        | `UserAnnotations` on `ProfileCard`                                                      |
 
+The GPUI client reads them as each card opens (`Sync::load_user_annotations`), except where the
+catalogue it holds, read with the revision its read named, has no plugin on: then none can say
+anything.
+
 ## Changed by a plugin
 
 `MessageBody` marks a message whose `alteredBy` names plugins with `AlteredBy`, "(changed by …)",

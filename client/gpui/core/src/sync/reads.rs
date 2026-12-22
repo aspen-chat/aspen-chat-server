@@ -26,6 +26,11 @@ pub const MESSAGE_PAGE_SIZE: i32 = 50;
 pub const HISTORY_PAGE_SIZE: i32 = 50;
 /// How many messages a window around one message holds on each side of it.
 pub const MESSAGE_AROUND_RADIUS: i32 = 25;
+
+/// The most channels a bootstrap reads the windows of for views yet to open
+/// ([`Sync::expect_place`]): the place a restart opens at, and links handed to it as it starts.
+pub const EXPECTED_PLACES_MAX: usize = 4;
+
 /// How long read positions gather before they are reported, so reading down a busy channel
 /// sends one request rather than one per message.
 pub const READ_REPORT: Duration = Duration::from_secs(1);
@@ -274,6 +279,22 @@ impl Sync {
         load
     }
 
+    /// [`Sync::load_latest`] for a view opening `channel`, unless the window held reaches the
+    /// latest and the sync [`shows`](Sync::shows): then the view shows it as held, with no read.
+    /// Such a window has taken in every event since it was read, or holds them back to take in
+    /// once the replay is in, or, while a resync reads everything again, is shown as the views
+    /// open already show theirs until its bootstrap lets it go: every way of missing an event
+    /// lets the windows go, as a bootstrap clears them, a connection's gap that its replay cannot
+    /// fill is read again by one (`resync`), and a sync that stopped or whose bootstrap failed is
+    /// not one that shows.
+    pub fn open_latest(&self, channel: ChannelId) -> WindowLoad {
+        let loading = self.0.state.borrow().latest_loads.contains_key(&channel);
+        if !loading && self.shows() && self.write(|store| store.show_latest_window(channel)) {
+            return futures::future::ready(Ok(())).boxed_local().shared();
+        }
+        self.load_latest(channel)
+    }
+
     /// Extends the loaded window backwards by one page. Nothing without a window or older
     /// messages.
     pub fn load_older(&self, channel: ChannelId, watched: Option<Watched>) -> WindowLoad {
@@ -481,13 +502,35 @@ impl Sync {
         places.push((channel, Rc::downgrade(watched)));
     }
 
+    /// Has the bootstrap under way read the newest of `channel`'s window with the rest, for a view
+    /// that opens it once the store holds it, as a restart's first screen does: its window is
+    /// then held at the latest when the view opens ([`Sync::open_latest`]), rather than read
+    /// after everything else. Nothing once the bootstrap has begun reading its windows, or while
+    /// none is under way, and nothing past `EXPECTED_PLACES_MAX` channels.
+    pub fn expect_place(&self, channel: ChannelId) {
+        if let Some(expected) = &mut self.0.state.borrow_mut().expected_places
+            && expected.len() < EXPECTED_PLACES_MAX
+            && !expected.contains(&channel)
+        {
+            expected.push(channel);
+        }
+    }
+
     /// Reads the windows of the views that keep a place ([`Sync::keep_place`]) afresh, for a
-    /// bootstrap, which lets go of every window. One that cannot be read is left out: its view
-    /// finds its window gone and reads it itself, telling its reader what went wrong.
+    /// bootstrap, which lets go of every window, and the newest of those a view is to open
+    /// ([`Sync::expect_place`]). One that cannot be read is left out: its view finds no window
+    /// and reads it itself, telling its reader what went wrong.
     pub(super) async fn read_places(&self) -> Vec<PlacedRead> {
         let mut places: Vec<(ChannelId, Place, bool)> = Vec::new();
         {
             let store = self.store();
+            let expected = self
+                .0
+                .state
+                .borrow_mut()
+                .expected_places
+                .take()
+                .unwrap_or_default();
             for (channel, watched) in &self.0.state.borrow().places {
                 let Some(watched) = watched.upgrade() else {
                     continue;
@@ -502,6 +545,11 @@ impl Sync {
                         .channel(*channel)
                         .is_some_and(|held| held.ty == ChannelType::Thread);
                     places.push((*channel, place, thread));
+                }
+            }
+            for channel in expected {
+                if places.iter().all(|(read, ..)| *read != channel) {
+                    places.push((channel, Place::Latest, false));
                 }
             }
         }

@@ -100,6 +100,12 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // The files storage serves as never changing, kept beside the install's other data.
+    #[cfg(not(target_os = "ios"))]
+    let kept_media = data_dir
+        .as_ref()
+        .ok()
+        .map(|dir| (io.clone(), dir.join("media")));
     // The reader's font files, beside the install's other data.
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
     let fonts_dir = data_dir.as_ref().ok().map(|dir| dir.join("fonts"));
@@ -163,6 +169,10 @@ fn main() {
         #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
         if let Some(dir) = fonts_dir {
             aspen_gpui::fonts::library::install(dir, cx);
+        }
+        #[cfg(not(target_os = "ios"))]
+        if let Some((io, dir)) = kept_media {
+            aspen_gpui::Media::install_kept(&io, dir, cx);
         }
         #[cfg(not(target_os = "ios"))]
         aspen_gpui::background::install(std::rc::Rc::new(shell), cx);

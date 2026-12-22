@@ -252,9 +252,14 @@ impl SecurityPanel {
         panel.reload(cx);
         let client = panel.client.clone();
         cx.spawn(async move |panel, cx| {
-            // Read for the limits the password form says, and the ways the deployment offers.
-            let _ = client.deployment_profile().await;
-            let methods = client.auth_methods().await;
+            // The ways the deployment offers, beside its profile for the limits the password form
+            // says when they are not held yet.
+            let limits = async {
+                if client.known_limits().is_none() {
+                    let _ = client.deployment_profile().await;
+                }
+            };
+            let (_, methods) = futures::join!(limits, client.auth_methods());
             let _ = panel.update(cx, |panel, cx| {
                 if let Ok(methods) = methods {
                     panel.offered = offered_providers(&methods).to_vec();

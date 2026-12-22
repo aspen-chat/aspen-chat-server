@@ -65,6 +65,9 @@ pub const RESUME_GRACE: Duration = Duration::from_secs(RESUME_GRACE_SECONDS);
 /// How long a sender outside the platform's WebRTC may take to answer an offer of the capture
 /// connection, its capture's start included, before the share is given up.
 pub const OUTSIDE_ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long the ranking of a set of voice servers by their answers to `GET /health` is kept, so
+/// a join offering the same set within it is tried in that order with no pings.
+pub const RANKING_KEPT: Duration = Duration::from_secs(5 * 60);
 
 /// The platform's side of the network, of WebRTC, and of the files transfers read and write.
 pub struct Platform {
@@ -263,6 +266,8 @@ pub(crate) enum Internal {
     Ranked {
         generation: u64,
         candidates: Vec<Candidate>,
+        /// Whether any answered, so the order says something worth keeping.
+        measured: bool,
     },
     Opened {
         generation: u64,
@@ -571,6 +576,15 @@ pub struct Call {
     live: Option<Live>,
     /// The call's files, whose snapshot is `state.files`.
     transfers: Transfers,
+    /// The latest ranking of each set of servers offered, by the set's sorted ids, kept for
+    /// [`RANKING_KEPT`].
+    rankings: HashMap<Vec<Uuid>, Ranking>,
+}
+
+/// Servers as they ranked nearest first, and when.
+struct Ranking {
+    at: Instant,
+    order: Vec<Uuid>,
 }
 
 impl Call {
@@ -607,6 +621,7 @@ impl Call {
             pending_rejoin: None,
             live: None,
             transfers,
+            rankings: HashMap::new(),
         }
     }
 
@@ -1433,6 +1448,12 @@ impl Call {
             self.ranked(reachable).await;
             return;
         }
+        if let Some(order) = self.kept_ranking(&reachable) {
+            let mut kept = reachable;
+            kept.sort_by_key(|candidate| order.iter().position(|id| *id == candidate.id));
+            self.ranked(kept).await;
+            return;
+        }
         let (api, internal, generation) =
             (self.api.clone(), self.internal.clone(), self.generation);
         spawn(async move {
@@ -1451,9 +1472,34 @@ impl Call {
             ranked.sort_by_key(|(latency, _)| (latency.is_none(), *latency));
             let _ = internal.send(Internal::Ranked {
                 generation,
+                measured: ranked.iter().any(|(latency, _)| latency.is_some()),
                 candidates: ranked.into_iter().map(|(_, c)| c).collect(),
             });
         });
+    }
+
+    /// The order `candidates` ranked in within [`RANKING_KEPT`], when they were offered
+    /// together.
+    fn kept_ranking(&mut self, candidates: &[Candidate]) -> Option<Vec<Uuid>> {
+        self.rankings
+            .retain(|_, ranking| ranking.at.elapsed() < RANKING_KEPT);
+        self.rankings
+            .get(&set_of(candidates))
+            .map(|ranking| ranking.order.clone())
+    }
+
+    /// Keeps the order `candidates` ranked in. A ranking none answered is not kept: the next
+    /// join pings them again.
+    fn keep_ranking(&mut self, candidates: &[Candidate], measured: bool) {
+        if measured {
+            self.rankings.insert(
+                set_of(candidates),
+                Ranking {
+                    at: Instant::now(),
+                    order: candidates.iter().map(|candidate| candidate.id).collect(),
+                },
+            );
+        }
     }
 
     async fn ranked(&mut self, candidates: Vec<Candidate>) {
@@ -1814,7 +1860,9 @@ impl Call {
             Internal::Ranked {
                 generation,
                 candidates,
+                measured,
             } => {
+                self.keep_ranking(&candidates, measured);
                 if generation == self.generation {
                     self.ranked(candidates).await;
                 }
@@ -2976,6 +3024,13 @@ fn participant(info: ParticipantInfo) -> Participant {
         speaking: info.speaking,
         sources: info.sources,
     }
+}
+
+/// The ids of `candidates`, sorted, which name the set in whichever order it was offered.
+fn set_of(candidates: &[Candidate]) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> = candidates.iter().map(|candidate| candidate.id).collect();
+    ids.sort_unstable();
+    ids
 }
 
 /// Whether refusing `source` stops the share whole, as `voice.ts`'s `#sendRefused` decides: its

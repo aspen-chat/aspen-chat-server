@@ -30,6 +30,7 @@ pub mod i18n;
 pub mod identity;
 pub mod initials;
 pub mod invite_links;
+pub mod last_place;
 pub mod layout;
 pub mod layout_order;
 pub mod mana;

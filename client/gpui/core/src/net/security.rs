@@ -28,13 +28,6 @@ pub fn offered_providers(methods: &AuthMethods) -> &[OfferedIdentityProvider] {
 }
 
 impl Client {
-    /// How the deployment lets people sign in and register (`GET /auth/methods`): its identity
-    /// providers, whether it takes passkeys, and whether registering takes an invite.
-    pub async fn auth_methods(&self) -> Result<AuthMethods, Error> {
-        self.call(operations::auth_methods(&Default::default()))
-            .await
-    }
-
     /// The caller's security settings (`GET /users/@me/security`).
     pub async fn security_settings(&self) -> Result<SecuritySettings, Error> {
         self.call(operations::get_security(&me())).await

@@ -27,11 +27,36 @@ use aspen_wire::message_enum::{CommunityBan, ReportCategory};
 use aspen_wire::report::ProfileAspect;
 use aspen_wire::{BulkBanId, CommunityId, MessageId, ReportCategoryId, UserId};
 use chrono::{DateTime, Utc};
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 /// Across how long the reads of a community's member sample, asked for by a change to a role
 /// shown apart that every member hears of at once, are spread (`MEMBER_RESAMPLE_SPREAD_MS`).
 pub const MEMBER_RESAMPLE_SPREAD: Duration = Duration::from_secs(10);
+
+/// Keeps a community's member sample current while held; see [`Sync::show_member_sample`].
+#[must_use = "the sample is read again only while this is held"]
+pub struct MemberSampleShown {
+    sync: Weak<super::Inner>,
+    community: CommunityId,
+}
+
+impl Drop for MemberSampleShown {
+    fn drop(&mut self) {
+        if let Some(inner) = self.sync.upgrade() {
+            let mut state = inner.state.borrow_mut();
+            let left = state
+                .member_samples_shown
+                .get(&self.community)
+                .map_or(0, |views| views.saturating_sub(1));
+            if left > 0 {
+                state.member_samples_shown.insert(self.community, left);
+            } else {
+                state.member_samples_shown.remove(&self.community);
+            }
+        }
+    }
+}
 
 impl Sync {
     /// Reads the first page of a community's standing bans into the store, for a holder of Ban
@@ -303,9 +328,53 @@ impl Sync {
         }
     }
 
+    /// Has a view show `community`'s member sample until the guard answered is dropped: while
+    /// any does, a change that may alter who is in it reads it again
+    /// ([`Sync::member_sample_changed`]); while none does, it is marked out of date, and read
+    /// again as the first view shows it.
+    pub fn show_member_sample(&self, community: CommunityId) -> MemberSampleShown {
+        let stale = {
+            let mut state = self.0.state.borrow_mut();
+            *state.member_samples_shown.entry(community).or_insert(0) += 1;
+            state.stale_member_samples.contains(&community)
+        };
+        if stale {
+            let sync = self.clone();
+            self.spawn(async move { sync.read_member_sample_again(community).await });
+        }
+        MemberSampleShown {
+            sync: Rc::downgrade(&self.0),
+            community,
+        }
+    }
+
+    fn member_sample_shown(&self, community: CommunityId) -> bool {
+        self.0
+            .state
+            .borrow()
+            .member_samples_shown
+            .contains_key(&community)
+    }
+
+    /// An event may have changed who is in `community`'s member sample: every member hears of
+    /// it at once, so those showing the sample read it again, spread
+    /// ([`Sync::schedule_member_resample`]), and the rest mark it out of date.
+    pub(super) fn member_sample_changed(&self, community: CommunityId) {
+        if self.member_sample_shown(community) {
+            self.schedule_member_resample(community);
+        } else {
+            self.0
+                .state
+                .borrow_mut()
+                .stale_member_samples
+                .insert(community);
+        }
+    }
+
     /// Reads a community's member sample again soon, at a random moment within
-    /// [`MEMBER_RESAMPLE_SPREAD`], once however many changes ask meanwhile.
-    pub(super) fn schedule_member_resample(&self, community: CommunityId) {
+    /// [`MEMBER_RESAMPLE_SPREAD`], once however many changes ask meanwhile; marked out of date
+    /// instead when no view shows it by then.
+    fn schedule_member_resample(&self, community: CommunityId) {
         let generation = {
             let mut state = self.0.state.borrow_mut();
             if !state.member_resamples.insert(community) {
@@ -323,28 +392,61 @@ impl Sync {
                 .borrow_mut()
                 .member_resamples
                 .remove(&community);
-            if sync.current(generation)
-                && let Err(error) = sync.load_member_sample(community).await
-            {
-                log::warn!(
-                    "reading community {}'s members again failed: {error}",
-                    community.0
-                );
+            if !sync.current(generation) {
+                return;
+            }
+            if sync.member_sample_shown(community) {
+                sync.read_member_sample_again(community).await;
+            } else {
+                sync.0
+                    .state
+                    .borrow_mut()
+                    .stale_member_samples
+                    .insert(community);
             }
         });
     }
 
-    /// Reads a community's member sample again, with each member's roles.
+    async fn read_member_sample_again(&self, community: CommunityId) {
+        if let Err(error) = self.load_member_sample(community).await {
+            log::warn!(
+                "reading community {}'s members again failed: {error}",
+                community.0
+            );
+        }
+    }
+
+    /// Reads a community's member sample again, with each member's roles. It is no longer out of
+    /// date ([`Sync::show_member_sample`]) unless a change told of after the read was sent says
+    /// so again, or the read fails.
     pub async fn load_member_sample(&self, community: CommunityId) -> Result<(), Error> {
         let since = self.0.runtime.now_ms();
-        let mut page = self
+        let generation = {
+            let mut state = self.0.state.borrow_mut();
+            state.stale_member_samples.remove(&community);
+            state.generation
+        };
+        let read = self
             .0
             .client
             .call(ops::list_community_members(
                 &community,
                 &ListCommunityMembersQuery::default(),
             ))
-            .await?;
+            .await;
+        let mut page = match read {
+            Ok(page) => page,
+            Err(error) => {
+                if self.current(generation) {
+                    self.0
+                        .state
+                        .borrow_mut()
+                        .stale_member_samples
+                        .insert(community);
+                }
+                return Err(error);
+            }
+        };
         let memberships = page.included.user_communities.take().unwrap_or_default();
         self.write(|store| {
             store.batch(|store| {
