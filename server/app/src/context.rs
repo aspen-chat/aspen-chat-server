@@ -45,7 +45,10 @@ pub struct GlobalServerContext {
     /// (`app::channel_presence::live`).
     pub channel_online: Arc<crate::channel_presence::live::OnlineFeed>,
     /// Who of each community is online, by the roles they hold, for its channels' counts
-    /// (`app::channel_presence`).
+    /// (`app::channel_presence`). A live count reuses a reading only while this server has
+    /// followed the community's presence hints since the reading was begun
+    /// (`channel_presence::live::Source::KeptSince`); a REST read reuses any, at most
+    /// `app::recent`'s `FRESH_FOR` old.
     pub community_online: Arc<
         crate::recent::Recent<crate::CommunityId, Arc<crate::channel_presence::CommunityOnline>>,
     >,

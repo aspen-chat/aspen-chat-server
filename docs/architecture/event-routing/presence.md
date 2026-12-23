@@ -296,9 +296,10 @@ It costs as much as the number connected.
    A channel it may not view is left out. A channel looked up is not looked up again for five
    seconds (`LOOKED_UP_FOR`).
 2. One router per API server keeps which connections view which communities' channels and which DMs.
-3. A channel a connection begins to view is counted for it at once, from who of its community this
-   server last read online (`CommunityOnline`, as a REST read counts it), and told at once. So the
-   client reads no count over REST.
+3. A channel a connection begins to view is counted for it at once, and told at once, so the client
+   reads no count over REST. It is counted from who of its community this server last read online
+   (`CommunityOnline`, as a REST read counts it) only when that reading was begun while the
+   community was followed (below), and was not due; otherwise from a reading made then.
 4. What moves a count makes its community, or the DM, due:
    - a presence hint: every window with hints, the router finds in one query per 5,000 hinted users
      which communities viewed here they belong to (`community_user (community, "user")`), and a DM
@@ -323,12 +324,30 @@ It costs as much as the number connected.
    is told as it ends, unless it came back to what was told. One that finds the connection's queue
    (four frames) full waits for the next tick, a second later.
 
+#### Which kept reading a count may use
+
+A server follows a community's presence hints only while a connection there views one of its
+channels: from when the first begins to (`Followed::since`) until the last stops. Hints of a
+community nobody views are dropped. So a kept `CommunityOnline` is reused for a live count only
+while the server has followed the community since the reading was begun: every change since then was
+hinted, and a hinted change is counted anew for every viewer. A reading begun before, by a REST read
+or for a viewer since gone, may hold someone online whose presence has since run out, and whose hint
+was dropped; with nothing hinted later, a count from it would stay wrong for as long as the channel
+is viewed. `Recent::get_or_work_since` reuses only a reading begun at or after the time it is given,
+and the router gives the time the community was followed from. Moving between channels of one
+community leaves it followed throughout.
+
+A REST read (`GET /channels/{channel}/presence`) reuses whatever reading is kept, however it was
+made: it is a single answer, not one kept up to date, and is at most ten seconds (`FRESH_FOR`) older
+than the read.
+
 #### Cost
 
 - A community is read at most once a `TOLD_EVERY` on each server where a connection views one of its
   channels and something moved its count: the reading REST counts make anyway, one query for who may
   view, and one for blocks. A channel newly viewed costs those two queries for its viewer alone,
-  from what is held of the community.
+  from what is held of the community when the reading is new enough, and the reading as well when it
+  is not: when this server only now follows the community, or a change waits to be counted there.
 - Finding the communities is one query per window per server for every 5,000 hinted users.
 - Memory is one entry per connection per channel viewed (at most eight) with the count it waits to
   tell, the hinted users held between windows (at most 65,536), and when each community viewed here

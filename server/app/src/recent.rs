@@ -38,7 +38,25 @@ impl<K: Hash + Eq, V: Clone> Recent<K, V> {
         F: FnOnce() -> Fut,
         Fut: Future<Output = crate::Result<V>>,
     {
-        self.cell(key).get_or_try_init(work).await.cloned()
+        self.cell(key, None).get_or_try_init(work).await.cloned()
+    }
+
+    /// As [`get_or_work`](Self::get_or_work), reusing only a value started at or after
+    /// `since`: for a caller that knows a value started earlier may predate a change.
+    pub async fn get_or_work_since<F, Fut>(
+        &self,
+        key: K,
+        since: Instant,
+        work: F,
+    ) -> crate::Result<V>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = crate::Result<V>>,
+    {
+        self.cell(key, Some(since))
+            .get_or_try_init(work)
+            .await
+            .cloned()
     }
 
     /// As [`get_or_work`](Self::get_or_work), for a value that may not exist yet: one `find`
@@ -54,7 +72,7 @@ impl<K: Hash + Eq, V: Clone> Recent<K, V> {
             Absent,
             Failed(crate::Error),
         }
-        let cell = self.cell(key);
+        let cell = self.cell(key, None);
         let found = cell
             .get_or_try_init(|| async {
                 match find().await {
@@ -71,12 +89,17 @@ impl<K: Hash + Eq, V: Clone> Recent<K, V> {
         }
     }
 
-    /// The cell `key`'s value is kept in: one started within `FRESH_FOR`, or else a new one. A
-    /// cell whose work failed is empty, and the next request to find it works again.
-    fn cell(&self, key: K) -> Arc<OnceCell<V>> {
+    /// The cell `key`'s value is kept in: one started within `FRESH_FOR`, and not before
+    /// `since`, or else a new one. A cell whose work failed is empty, and the next request to
+    /// find it works again.
+    fn cell(&self, key: K, since: Option<Instant>) -> Arc<OnceCell<V>> {
         let mut values = self.values.lock().unwrap_or_else(|e| e.into_inner());
         match values.get(&key) {
-            Some((started, cell)) if started.elapsed() < FRESH_FOR => cell.clone(),
+            Some((started, cell))
+                if started.elapsed() < FRESH_FOR && since.is_none_or(|since| *started >= since) =>
+            {
+                cell.clone()
+            }
             _ => {
                 let cell = Arc::new(OnceCell::new());
                 values.put(key, (Instant::now(), cell.clone()));
@@ -125,5 +148,35 @@ mod tests {
             Some("here")
         );
         assert_eq!(looked.load(Ordering::Relaxed), 2);
+    }
+
+    /// A value started before `since` is worked out again, and one started since is reused.
+    #[tokio::test]
+    async fn a_value_older_than_since_is_worked_again() {
+        let recent: Recent<u8, u32> = Recent::default();
+        assert_eq!(recent.get_or_work(1, || async { Ok(2) }).await.unwrap(), 2);
+        std::thread::sleep(Duration::from_millis(1));
+        let since = Instant::now();
+        assert_eq!(
+            recent.get_or_work(1, || async { Ok(3) }).await.unwrap(),
+            2,
+            "reused without a since"
+        );
+        assert_eq!(
+            recent
+                .get_or_work_since(1, since, || async { Ok(1) })
+                .await
+                .unwrap(),
+            1,
+            "started before since"
+        );
+        assert_eq!(
+            recent
+                .get_or_work_since(1, since, || async { Ok(5) })
+                .await
+                .unwrap(),
+            1,
+            "started since"
+        );
     }
 }
