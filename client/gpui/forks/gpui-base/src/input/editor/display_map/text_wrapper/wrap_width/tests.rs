@@ -294,6 +294,7 @@ fn native_width(
             background_color: None,
             underline: None,
             strikethrough: None,
+            spacing: gpui::RunSpacing::default(), // Aspen fork
         }],
         None,
     );

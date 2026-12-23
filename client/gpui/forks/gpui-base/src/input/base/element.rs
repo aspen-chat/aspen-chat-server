@@ -10499,6 +10499,7 @@ mod tests {
             background_color: None,
             underline: None,
             strikethrough: None,
+            spacing: gpui::RunSpacing::default(), // Aspen fork
         };
 
         // use hello this-is-test
@@ -10557,6 +10558,7 @@ mod tests {
                 background_color: None,
                 underline: None,
                 strikethrough: None,
+                spacing: gpui::RunSpacing::default(), // Aspen fork
             })
             .collect();
         let total: usize = lens.iter().sum();
@@ -10676,6 +10678,7 @@ mod tests {
             background_color: None,
             underline: None,
             strikethrough: None,
+            spacing: gpui::RunSpacing::default(), // Aspen fork
         };
 
         let runs = vec![
@@ -10714,6 +10717,7 @@ mod tests {
             background_color: None,
             underline: None,
             strikethrough: None,
+            spacing: gpui::RunSpacing::default(), // Aspen fork
         };
         let runs = |lens: &[usize]| {
             lens.iter()
@@ -10793,6 +10797,7 @@ mod tests {
             background_color: None,
             underline: None,
             strikethrough: None,
+            spacing: gpui::RunSpacing::default(), // Aspen fork
         };
 
         let runs = vec![

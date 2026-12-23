@@ -2210,6 +2210,7 @@ mod tests {
                     background_color: None,
                     underline: None,
                     strikethrough: None,
+                    spacing: gpui::RunSpacing::default(), // Aspen fork
                 }],
                 None,
             )
