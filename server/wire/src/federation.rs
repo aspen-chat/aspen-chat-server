@@ -183,7 +183,12 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// support window, thirty-six months.
 pub const MINIMUM_PROTOCOL_VERSION: u32 = 1;
 /// The capabilities this deployment has beyond the baseline of `PROTOCOL_VERSION`.
-pub const CAPABILITIES: &[&str] = &[];
+pub const CAPABILITIES: &[&str] = &[ASSERTION_ONLY_WHILE_USED];
+
+/// A home asked for an assertion `onlyWhileUsed` (`POST /auth/assertions`) signs one only while
+/// it lists the deployment as one its user uses, and refuses (`deploymentLeft`) once they left
+/// it, so a device signing in there to follow their others cannot list it again.
+pub const ASSERTION_ONLY_WHILE_USED: &str = "assertionOnlyWhileUsed";
 
 /// A deployment's protocol: the range of versions it speaks and its capabilities.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, JsonSchema)]

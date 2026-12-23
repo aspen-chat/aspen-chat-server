@@ -36,8 +36,11 @@ A feature added after a version is released is a capability.
 
 - Bare names are Aspen's.
 - A fork names its own by a domain it controls, reversed.
-- Every feature is the baseline of version 1, and Aspen's own capability list is empty. Aspen is not
-  yet used outside its developers' machines.
+- Every feature but those below is the baseline of version 1: Aspen is not yet used outside its
+  developers' machines. Aspen's own capabilities are `aspen_wire::federation::CAPABILITIES`:
+  - `assertionOnlyWhileUsed`: `POST /auth/assertions` takes `onlyWhileUsed` (see
+    [Signing in abroad](signing-in-abroad.md#the-flow)). The GPUI client checks for it at the home
+    (`protocol::supports`) before sending it.
 - Each plugin a deployment runs is named among its capabilities by the plugin's id
   (`protocol::with_plugins`; see [Plugins](../plugins/index.md)).
 

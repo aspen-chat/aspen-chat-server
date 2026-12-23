@@ -109,8 +109,16 @@ A deployment says which protocol it speaks in its document and in `GET /api/v1/a
 5. **A feature added later is a capability** until the version that makes it baseline, and readers
    check for it as above.
 
-Aspen is not yet in use outside its developers' machines, so every feature so far is the baseline of
-version 1, and the capability list is empty. The rules above bind once it is.
+Aspen is not yet in use outside its developers' machines, so every feature before the capabilities
+below is the baseline of version 1. Aspen's capabilities:
+
+- `assertionOnlyWhileUsed`: a home's `POST /api/v1/auth/assertions` takes `onlyWhileUsed`. With it
+  set, the home signs the assertion only while it lists the deployment as one the user uses
+  (`GET /api/v1/users/@me/foreign-deployments`), refreshing that record and listing nothing anew,
+  and refuses with `deploymentLeft` once the user left it. A client signing in somewhere because the
+  account uses it (following its other devices, starting, or replacing a session that ended) sends
+  it, so a leave made meanwhile is never undone; only the user's own choice to sign in somewhere
+  omits it. A home without the capability ignores the field.
 
 ## Keeping to it
 

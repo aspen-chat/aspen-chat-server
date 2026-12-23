@@ -75,6 +75,7 @@ The server logs to standard error. `ASPEN_LOG` sets how much, as `RUST_LOG` does
 | `federationRefused`           | [Federation](federation.md#federationrefused)                |
 | `assertionInvalid`            | [Federation](federation.md#assertioninvalid)                 |
 | `strongerSignInRequired`      | [Federation](federation.md#strongersigninrequired)           |
+| `deploymentLeft`              | [Federation](federation.md#deploymentleft)                   |
 | `pluginRefused`               | [Plugins](plugins.md#pluginrefused)                          |
 | `pluginUnavailable`           | [Plugins](plugins.md#pluginunavailable)                      |
 | Any other code                | [Codes that need no operator](#codes-that-need-no-operator)  |

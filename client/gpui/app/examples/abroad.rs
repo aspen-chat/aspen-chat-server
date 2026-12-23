@@ -206,7 +206,7 @@ fn post(who: &Client, channel: ChannelId, content: &str) -> MessageId {
 /// the app signs in there; the id they have there.
 fn signed_in_abroad(io: &Io, home: &Client, origin: &str) -> (Client, UserId) {
     let abroad = support::client(io, origin);
-    let issued = block_on(home.issue_assertion(&domain_of(origin))).expect("an assertion");
+    let issued = block_on(home.issue_assertion(&domain_of(origin), false)).expect("an assertion");
     let session = block_on(abroad.sign_in_with_assertion(issued.assertion, None))
         .expect("signing in from home");
     (abroad, session.user_id)

@@ -157,13 +157,91 @@ pub struct Issued {
     pub expires_at: DateTime<Utc>,
 }
 
-/// Signs an assertion for `caller`, who is `user`, to sign in at `audience`, and remembers that
-/// they use it, telling their other devices (`foreignDeploymentsChanged`) the first time.
+/// What signing an assertion records of the deployment it is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recording {
+    /// The user chose to sign in there: it is listed as one they use, the first time told to
+    /// their other devices (`foreignDeploymentsChanged`).
+    Add,
+    /// A device signs in there because the user uses it (following their other devices, at
+    /// start, or for a session that ended): only while it is listed, which a leave ends, so
+    /// nothing signed after the leave lists it again (`onlyWhileUsed`).
+    OnlyWhileUsed,
+}
+
+/// What [`record_use`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recorded {
+    Added,
+    Refreshed,
+}
+
+/// Records that `user` uses `domain`, as `recording` says, in one statement, so a leave
+/// (`forget_foreign_deployment`) runs wholly before or after it. Refused (`DeploymentLeft`) for
+/// [`Recording::OnlyWhileUsed`] when it is not listed.
+async fn record_use(
+    conn: &mut AsyncPgConnection,
+    user: UserId,
+    domain: &Domain,
+    recording: Recording,
+) -> crate::Result<Recorded> {
+    // Signed in there again, they are no longer refused there, so a later refusal tells it
+    // again (`notices::queue_refused`).
+    let used = (
+        user_foreign_deployment::last_used_at.eq(diesel::dsl::now),
+        user_foreign_deployment::refused_at.eq(None::<DateTime<Utc>>),
+    );
+    match recording {
+        Recording::Add => {
+            // A row it made has no deleting transaction (`xmax`) yet; one it updated has.
+            let added: bool = diesel::insert_into(user_foreign_deployment::table)
+                .values((
+                    user_foreign_deployment::user.eq(user),
+                    user_foreign_deployment::domain.eq(domain.as_str()),
+                ))
+                .on_conflict((
+                    user_foreign_deployment::user,
+                    user_foreign_deployment::domain,
+                ))
+                .do_update()
+                .set(used)
+                .returning(diesel::dsl::sql::<diesel::sql_types::Bool>("xmax = 0"))
+                .get_result(conn)
+                .await?;
+            Ok(if added {
+                Recorded::Added
+            } else {
+                Recorded::Refreshed
+            })
+        }
+        Recording::OnlyWhileUsed => {
+            let refreshed = diesel::update(
+                user_foreign_deployment::table
+                    .filter(user_foreign_deployment::user.eq(user))
+                    .filter(user_foreign_deployment::domain.eq(domain.as_str())),
+            )
+            .set(used)
+            .execute(conn)
+            .await?;
+            if refreshed == 0 {
+                return Err(crate::Error::DeploymentLeft(t!(
+                    "federationDeploymentLeft",
+                    domain = domain.as_str()
+                )));
+            }
+            Ok(Recorded::Refreshed)
+        }
+    }
+}
+
+/// Signs an assertion for `caller`, who is `user`, to sign in at `audience`, and records that
+/// they use it as `recording` says.
 pub async fn issue(
     state: &GlobalServerContext,
     caller: &Caller,
     user: &UserPg,
     audience: &Domain,
+    recording: Recording,
 ) -> crate::Result<Issued> {
     let config = &state.config.federation;
     let home = own_domain(config).ok_or(crate::Error::FederationRefused(t!("federationOff")))?;
@@ -222,27 +300,7 @@ pub async fn issue(
     )?;
     conn.transaction(|conn| {
         async move {
-            // A row it made has no deleting transaction (`xmax`) yet; one it updated has.
-            let added: bool = diesel::insert_into(user_foreign_deployment::table)
-                .values((
-                    user_foreign_deployment::user.eq(user.id),
-                    user_foreign_deployment::domain.eq(audience.as_str()),
-                ))
-                .on_conflict((
-                    user_foreign_deployment::user,
-                    user_foreign_deployment::domain,
-                ))
-                .do_update()
-                .set((
-                    user_foreign_deployment::last_used_at.eq(diesel::dsl::now),
-                    // Signed in there again, they are no longer refused there, so a later
-                    // refusal tells it again (`notices::queue_refused`).
-                    user_foreign_deployment::refused_at.eq(None::<DateTime<Utc>>),
-                ))
-                .returning(diesel::dsl::sql::<diesel::sql_types::Bool>("xmax = 0"))
-                .get_result(conn.as_mut())
-                .await?;
-            if added {
+            if record_use(conn.as_mut(), user.id, audience, recording).await? == Recorded::Added {
                 publish_event(
                     state,
                     conn.as_mut(),
@@ -836,4 +894,100 @@ async fn fetch_avatar(
         bytes.extend_from_slice(&chunk);
     }
     Ok((bytes, mime_type))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use diesel_async::SimpleAsyncConnection;
+
+    /// Each listing of `user`'s, as (domain, whether a refusal was told there).
+    async fn listed(conn: &mut AsyncPgConnection, user: Uuid) -> Vec<(String, bool)> {
+        user_foreign_deployment::table
+            .filter(user_foreign_deployment::user.eq(UserId(user)))
+            .select((
+                user_foreign_deployment::domain,
+                user_foreign_deployment::refused_at.is_not_null(),
+            ))
+            .order(user_foreign_deployment::domain)
+            .load(conn)
+            .await
+            .unwrap()
+    }
+
+    /// Runs against the database `DATABASE_URL` names, inside a transaction that is never
+    /// committed; without one it checks nothing.
+    #[tokio::test]
+    async fn only_while_used_refreshes_a_listing_and_never_makes_one() {
+        let Some(url) = crate::database::test_database_url() else {
+            return;
+        };
+        let mut conn = crate::database::connect(&url).await.unwrap();
+        conn.begin_test_transaction().await.unwrap();
+        let person = Uuid::new_v4();
+        conn.batch_execute(&format!(
+            r#"INSERT INTO "user" (id, name, password_hash, created_at, last_seen_at)
+                 VALUES ('{person}', 'while-used-person', '', now(), now());
+               INSERT INTO user_foreign_deployment ("user", domain, refused_at)
+                 VALUES ('{person}', 'refused.while-used.test', now());"#
+        ))
+        .await
+        .unwrap();
+        let (user, left, refused) = (
+            UserId(person),
+            Domain::parse("left.while-used.test").unwrap(),
+            Domain::parse("refused.while-used.test").unwrap(),
+        );
+
+        // One not listed, as one left is: refused, and not listed by asking.
+        let asked = record_use(&mut conn, user, &left, Recording::OnlyWhileUsed).await;
+        assert!(
+            matches!(asked, Err(crate::Error::DeploymentLeft(_))),
+            "{asked:?}"
+        );
+        assert_eq!(
+            listed(&mut conn, person).await,
+            [("refused.while-used.test".to_owned(), true)]
+        );
+
+        // One listed is refreshed, its refusal forgotten as a sign-in there does.
+        assert_eq!(
+            record_use(&mut conn, user, &refused, Recording::OnlyWhileUsed)
+                .await
+                .unwrap(),
+            Recorded::Refreshed
+        );
+        assert_eq!(
+            listed(&mut conn, person).await,
+            [("refused.while-used.test".to_owned(), false)]
+        );
+
+        // The user's own choice lists it, the first time only.
+        assert_eq!(
+            record_use(&mut conn, user, &left, Recording::Add)
+                .await
+                .unwrap(),
+            Recorded::Added
+        );
+        assert_eq!(
+            record_use(&mut conn, user, &left, Recording::Add)
+                .await
+                .unwrap(),
+            Recorded::Refreshed
+        );
+        assert_eq!(
+            listed(&mut conn, person).await,
+            [
+                ("left.while-used.test".to_owned(), false),
+                ("refused.while-used.test".to_owned(), false),
+            ]
+        );
+        // And once listed, asking only while used refreshes it.
+        assert_eq!(
+            record_use(&mut conn, user, &left, Recording::OnlyWhileUsed)
+                .await
+                .unwrap(),
+            Recorded::Refreshed
+        );
+    }
 }

@@ -6,13 +6,22 @@
 
 use crate::net::{Client, Error, Runtime, Spawn, Subscription};
 use crate::protocol;
+use aspen_client_api::ProblemCode;
+use aspen_wire::federation::ASSERTION_ONLY_WHILE_USED;
 use futures::FutureExt;
 use indexmap::IndexMap;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 /// How soon after one a lost session abroad may be replaced again, so a refusal cannot loop.
 pub const REACQUIRE_INTERVAL_MS: i64 = 30_000;
+
+/// How recently the home's ways to sign in may have been read for its protocol to say whether it
+/// supports [`ASSERTION_ONLY_WHILE_USED`]. An answer gone stale either way is harmless: a home
+/// upgraded since is asked without it, as before, and one downgraded since ignores it, so this
+/// only spares a read per deployment signed in to.
+const HOME_PROTOCOL_AGE: Duration = Duration::from_secs(600);
 
 /// The API origin of the deployment named `domain`: its domain is how the home names it, with
 /// `:port` when not 443, and every deployment is reached over HTTPS.
@@ -46,8 +55,20 @@ pub enum Failure {
 pub enum Refusal {
     Incompatible,
     Refused(Error),
-    /// The deployment was left, or every deployment let go of, while signing in there.
+    /// The deployment was left, or every deployment let go of, while signing in there; or the
+    /// home answered that the user no longer uses it (`deploymentLeft`).
     Left,
+}
+
+/// Whether signing in at a deployment begins the user's use of it or carries on one the home
+/// lists, which decides whether the home may list it anew.
+enum Use {
+    /// The user asked to use it from this device ([`Deployments::join`]): the home lists it.
+    Begin { invite_code: Option<String> },
+    /// The home lists it already (at start, following another device, or replacing a lost
+    /// session): the home is asked to assert only while it still does, so a leave made meanwhile,
+    /// on any device, is never undone by listing it again.
+    Continue,
 }
 
 /// What a deployment's sync is to [`Deployments`], which starts it once signed in there and
@@ -212,7 +233,7 @@ impl<S: DeploymentSync> Deployments<S> {
         }
         let opening = listed
             .into_iter()
-            .map(|listed| self.open(listed.domain, None, generation));
+            .map(|listed| self.open(listed.domain, Use::Continue, generation));
         futures::future::join_all(opening).await;
     }
 
@@ -228,8 +249,12 @@ impl<S: DeploymentSync> Deployments<S> {
         {
             return Ok(known);
         }
-        self.open(domain.to_owned(), invite_code, self.0.generation.get())
-            .await
+        self.open(
+            domain.to_owned(),
+            Use::Begin { invite_code },
+            self.0.generation.get(),
+        )
+        .await
     }
 
     /// Stops using `domain`: signs out there and asks the home to forget it, so the user's other
@@ -296,17 +321,16 @@ impl<S: DeploymentSync> Deployments<S> {
     async fn open(
         &self,
         domain: String,
-        invite_code: Option<String>,
+        reason: Use,
         generation: u64,
     ) -> Result<ForeignDeployment<S>, Refusal> {
         let (id, client) = self.connecting(&domain);
         self.publish();
-        self.opening(domain, id, client, invite_code, generation)
-            .await
+        self.opening(domain, id, client, reason, generation).await
     }
 
-    /// Opens `domain` with no invite, its entry made now: a word that it was left, heard before
-    /// the work begins, finds the entry to close.
+    /// Opens `domain`, which the home lists, its entry made now: a word that it was left, heard
+    /// before the work begins, finds the entry to close.
     fn open_later(&self, domain: &str) {
         let (id, client) = self.connecting(domain);
         self.publish();
@@ -314,19 +338,20 @@ impl<S: DeploymentSync> Deployments<S> {
         let (domain, generation) = (domain.to_owned(), self.0.generation.get());
         self.spawn(async move {
             let _ = deployments
-                .opening(domain, id, client, None, generation)
+                .opening(domain, id, client, Use::Continue, generation)
                 .await;
         });
     }
 
     /// Signs in at `domain` with the entry `id`, made by [`Self::connecting`], and starts its
-    /// sync.
+    /// sync. Answered [`Refusal::Left`] when the user stopped using it meanwhile, whose entry is
+    /// gone then, as one left from here or followed is.
     async fn opening(
         &self,
         domain: String,
         id: u64,
         client: Client,
-        invite_code: Option<String>,
+        reason: Use,
         generation: u64,
     ) -> Result<ForeignDeployment<S>, Refusal> {
         // With a session held there, the sync starts beside the read of the ways to sign in,
@@ -338,24 +363,20 @@ impl<S: DeploymentSync> Deployments<S> {
             if !protocol::compatible(&methods.protocol) {
                 return Err(Refusal::Incompatible);
             }
-            // The home records each deployment it asserts the user to: asked once the deployment
-            // was left, from here or from another device, it would be listed again.
-            if !self.is_open(&domain, id) {
-                return Err(Refusal::Left);
-            }
             if client.session().is_none() {
-                self.acquire(&domain, id, &client, invite_code).await?;
+                self.acquire(&domain, id, &client, reason).await?;
             }
             Ok(())
         }
         .await;
         let current = generation == self.0.generation.get();
-        let (start, stopped) = {
+        let (start, stopped, left) = {
             let mut entries = self.0.entries.borrow_mut();
             let Some(entry) = entries.get_mut(&domain).filter(|entry| entry.id == id) else {
                 return Err(Refusal::Left);
             };
-            match &opened {
+            let left = matches!(opened, Err(Refusal::Left));
+            let (start, stopped) = match &opened {
                 Err(Refusal::Incompatible) => {
                     entry.status = DeploymentStatus::Incompatible;
                     (false, early.then(|| entry.sync.take()).flatten())
@@ -371,8 +392,14 @@ impl<S: DeploymentSync> Deployments<S> {
                     entry.status = DeploymentStatus::Ready;
                     (true, None)
                 }
-            }
+            };
+            (start, stopped, left)
         };
+        // The home answered that the user no longer uses it: closed here as following that word
+        // would, with no session there to end.
+        if left {
+            self.close(&domain);
+        }
         if let Some(sync) = stopped {
             sync.stop();
             (self.0.options.sync_stopped)(&sync);
@@ -450,13 +477,32 @@ impl<S: DeploymentSync> Deployments<S> {
         (id, client)
     }
 
+    /// Signs in at `domain` with an assertion from the home, unless the entry `id` is no longer
+    /// open when the assertion would be asked for.
     async fn acquire(
         &self,
         domain: &str,
         id: u64,
         client: &Client,
-        invite_code: Option<String>,
+        reason: Use,
     ) -> Result<(), Refusal> {
+        let home = &self.0.options.home;
+        let only_while_used = match reason {
+            Use::Begin { .. } => false,
+            Use::Continue => {
+                let methods = home
+                    .recent_auth_methods(HOME_PROTOCOL_AGE)
+                    .await
+                    .map_err(Refusal::Refused)?;
+                protocol::supports(&methods.protocol, ASSERTION_ONLY_WHILE_USED)
+            }
+        };
+        // A home without `onlyWhileUsed` lists each deployment it asserts the user to, so asked
+        // once the deployment was left, from here or from another device, it would list it again;
+        // one with it refuses an assertion asked for after the leave it heard.
+        if !self.is_open(domain, id) {
+            return Err(Refusal::Left);
+        }
         let now = self.0.options.runtime.now_ms();
         if let Some(entry) = self
             .0
@@ -467,13 +513,15 @@ impl<S: DeploymentSync> Deployments<S> {
         {
             entry.last_acquired_at = Some(now);
         }
-        let issued = self
-            .0
-            .options
-            .home
-            .issue_assertion(domain)
-            .await
-            .map_err(Refusal::Refused)?;
+        let issued = match home.issue_assertion(domain, only_while_used).await {
+            Ok(issued) => issued,
+            Err(error) if error.is(ProblemCode::DeploymentLeft) => return Err(Refusal::Left),
+            Err(error) => return Err(Refusal::Refused(error)),
+        };
+        let invite_code = match reason {
+            Use::Begin { invite_code } => invite_code,
+            Use::Continue => None,
+        };
         client
             .sign_in_with_assertion(issued.assertion, invite_code)
             .await
