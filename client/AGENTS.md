@@ -666,6 +666,16 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   `--example h264 -- <origin> <directory> <libopenh264 .so.bz2>` drives H.264's question both ways,
   Settings' entry (a download refused, tried again, removed), and the players it feeds, serving the
   copy of Cisco's release it is given from a listener of its own, so it never downloads from Cisco.
+  `--example capture -- <origin> <directory> <aspen-capture> <work>` shares a game's sound beside
+  the app's picture through the capture helper and a PipeWire daemon of the driver's own.
+  `--features automation --example gamecap -- <origin> <directory> <aspen-capture> <clip>` shares
+  the test pattern, a clip the helper (built with `--features libobs`) captures and sends on a
+  connection of its own, and measures at the far side how far its sound is from its picture: once
+  the far side has a sender report of both, which must be within 2 s of the picture's first packet,
+  every beep must be at most 45 ms ahead of its flash and 125 ms behind. libobs needs a display, so the driver starts a `kwin_wayland --virtual` of its
+  own, in a runtime directory and on a D-Bus bus of its own. The clip is grey, with a white flash
+  on the first three frames of each second and a 1 kHz beep of 50 ms at the start of each
+  (`ffmpeg -f lavfi`'s `color` and `geq` for the picture, `aevalsrc` for the sound).
 
 ## Verification before handing work back
 

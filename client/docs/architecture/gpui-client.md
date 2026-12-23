@@ -3263,7 +3263,14 @@ desktop's; In a browser, below, says where the web build differs.
   share then stopped whole, as stopping, the voice server refusing either, or the helper's end stops
   it. `--example capture` drives the second against the real helper and a PipeWire daemon of the
   driver's own, which a player plays a tone into, and requires the far side to receive the picture
-  and hear the tone.
+  and hear the tone. `--example gamecap` drives the first with the test pattern, against the helper
+  built with libobs and a compositor of the driver's own for libobs to draw through: the far side
+  decodes the helper's H.264 and measures when each of the clip's flashes is shown and each of its
+  beeps played. It reads the far side's statistics for when it first had a sender report of both
+  the picture and the sound, without which a receiver cannot place one against the other, requires
+  that within 2 s of the picture's first packet, and from then requires every beep to come at most
+  45 ms before its flash and 125 ms after it (the owner's bounds); the app draws its own screen from the voice server's copy, and stopping,
+  or the helper's dying, ends the share whole.
 
 - **The rest of the platform.** `aspen_client_io::call` gives the engine its HTTP and WebSockets on
   the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),

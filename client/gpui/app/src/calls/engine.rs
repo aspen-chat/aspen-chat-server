@@ -26,7 +26,7 @@ use voice_client::call::{Options, Platform};
 use voice_client::engine::Engine;
 #[cfg(native_media)]
 use voice_client::outside::Outside;
-use voice_client::peer_connection::TrackId;
+use voice_client::peer_connection::{PeerConnectionFactory, TrackId};
 use voice_client::state::{CallObserver, CallState};
 use voice_protocol::signal::MediaSource;
 
@@ -137,13 +137,38 @@ impl CallEngine {
         webrtc: Arc<WebRtc>,
         observer: Arc<dyn CallObserver>,
     ) -> Result<(CallEngine, LocalBoxFuture<'static, ()>), String> {
+        let connections = webrtc.clone();
+        CallEngine::start_through(io, client, webrtc, connections, observer)
+    }
+
+    /// Starts an engine as `start_with` does, making its connections through `connections`
+    /// rather than `webrtc` itself: a driver's wrapper around `webrtc`, which reads what the app
+    /// never shows, such as a receiver's statistics.
+    #[cfg(feature = "automation")]
+    pub fn start_observed(
+        io: &Io,
+        client: &Client,
+        webrtc: Arc<WebRtc>,
+        connections: Arc<dyn PeerConnectionFactory>,
+        observer: Arc<dyn CallObserver>,
+    ) -> Result<(CallEngine, LocalBoxFuture<'static, ()>), String> {
+        CallEngine::start_through(io, client, webrtc, connections, observer)
+    }
+
+    fn start_through(
+        io: &Io,
+        client: &Client,
+        webrtc: Arc<WebRtc>,
+        connections: Arc<dyn PeerConnectionFactory>,
+        observer: Arc<dyn CallObserver>,
+    ) -> Result<(CallEngine, LocalBoxFuture<'static, ()>), String> {
         let network = CallNetwork::new(io)?;
         let (credentials, answering) = CallCredentials::new(client.clone());
         let engine = Engine::start(
             Platform {
                 http: network.clone(),
                 sockets: network,
-                peer_connections: webrtc.clone(),
+                peer_connections: connections,
                 files: CallFiles::new(io),
             },
             Options {
