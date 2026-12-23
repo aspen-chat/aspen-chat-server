@@ -348,3 +348,9 @@ harness = false
 name = "terminate"
 path = "tests/terminate.rs"
 harness = false
+
+# Aspen fork: what a screen reader is told has focus (`tests/focus.rs`), on AppKit's main thread.
+[[test]]
+name = "focus"
+path = "tests/focus.rs"
+harness = false
