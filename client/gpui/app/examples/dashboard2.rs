@@ -138,6 +138,83 @@ fn retype(
     support::drive::input(cx, window, text);
 }
 
+/// The Markdown in the field `label` inside `container`, whose first line is `first`, is drawn a
+/// size down in the code font (`font-mono text-sm`), as the TypeScript client's is: the first
+/// line's ink on the screen is nearer its width shaped at `text-sm` than at the size of the text
+/// around it.
+fn markdown_a_size_down(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    label: &str,
+    container: &str,
+    first: &str,
+) {
+    let (field, scale, rem, small, around) = cx
+        .update_window(window, |_, window, cx| {
+            let field = window
+                .find_all_by_label(label)
+                .into_iter()
+                .find(|element| {
+                    support::drive::within(element, container)
+                        && element
+                            .value()
+                            .is_some_and(|value| value.starts_with(first))
+                })
+                .expect("the Markdown's field")
+                .bounds();
+            let width = |size: Pixels| {
+                let run = TextRun {
+                    len: first.len(),
+                    font: aspen_gpui::fonts::code(cx),
+                    color: black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                f32::from(
+                    window
+                        .text_system()
+                        .shape_line(first.to_owned().into(), size, &[run], None)
+                        .width,
+                )
+            };
+            let rem = window.rem_size();
+            let (small, around) = (width(rems(0.875).to_pixels(rem)), width(rem));
+            (field, window.scale_factor(), f32::from(rem), small, around)
+        })
+        .unwrap();
+    let shot = cx.capture_screenshot(window).unwrap();
+    // Inside the field's edge, which may be its frame's border, and on the window.
+    let device = |at: Pixels| (f32::from(at) * scale) as u32;
+    let edge = (3. * scale) as u32;
+    let (left, right) = (device(field.left()) + edge, device(field.right()) - edge);
+    let (top, bottom) = (
+        device(field.top()) + edge,
+        (device(field.bottom()) - edge).min(shot.height()),
+    );
+    let right = right.min(shot.width());
+    let ground = shot.get_pixel(right - 1, top).0;
+    let inked = |x: u32, y: u32| {
+        let pixel = shot.get_pixel(x, y).0;
+        (0..3).any(|c| pixel[c].abs_diff(ground[c]) > 64)
+    };
+    let line_top = (top..bottom)
+        .find(|&y| (left..right).any(|x| inked(x, y)))
+        .expect("the Markdown drawn");
+    // A rem reaches below the first line's ink and stops short of the next line drawn, which is
+    // past an empty one.
+    let line = line_top..line_top + (scale * rem) as u32;
+    let columns: Vec<u32> = (left..right)
+        .filter(|&x| line.clone().any(|y| inked(x, y)))
+        .collect();
+    let ink = (columns[columns.len() - 1] - columns[0] + 1) as f32 / scale;
+    assert!(
+        (ink - small).abs() < (ink - around).abs(),
+        "{first:?} is drawn {ink}px wide, nearer the {around}px of the text around it than the \
+         {small}px of a size down"
+    );
+}
+
 /// The fleet: its health (the API servers, the voice servers, the database's latency, and NATS's
 /// memory), then a voice server added, set to take no new calls, changed, and removed, checking
 /// what the deployment holds after each.
@@ -690,6 +767,7 @@ fn settings(
     });
     shows(cx, window, &tr::admin::document_published());
     save(cx, window, directory, "settings-document");
+    markdown_a_size_down(cx, window, &policy, "document-privacy-form", "# Privacy");
     match &first_privacy {
         None => {
             press_within(

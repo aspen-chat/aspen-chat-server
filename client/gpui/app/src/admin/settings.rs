@@ -626,9 +626,14 @@ impl Render for Documents {
                             .id(SharedString::from(format!("{id}-form")))
                             .gap_2()
                             .child(field_label(title.clone()))
-                            // Markdown, in the code font, as the TypeScript client's is
-                            // (`font-mono`).
-                            .child(Textarea::new(&editor.body).code_font(cx).aria_label(title))
+                            // Markdown, in the code font a size down, as the TypeScript
+                            // client's is (`font-mono text-sm`).
+                            .child(
+                                Textarea::new(&editor.body)
+                                    .code_font(cx)
+                                    .text_sm()
+                                    .aria_label(title),
+                            )
                             .child(div().text_xs().text_color(cx.tokens().ink_muted).child(
                                 if saved.is_none() {
                                     tr::admin::document_unpublished()

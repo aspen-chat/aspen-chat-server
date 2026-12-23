@@ -176,7 +176,7 @@ the other's files or both run the same vectors.
   fields the TypeScript client sets in `font-mono` are in the code font too: a second factor's code,
   invite codes, the codes mailed to verify an address or reset a password, a device link's typed
   code, an identity provider's issuer, client id, and secret, and the Markdown of the deployment's
-  documents and newsletter.
+  documents and newsletter, which is a size down (`text-sm`) as well.
 
 - **The reader's fonts** ([fonts.md](fonts.md), The user's own fonts), on Linux, FreeBSD, and macOS,
   and in a browser, where GPUI's text system reads faces from memory. Settings' Fonts

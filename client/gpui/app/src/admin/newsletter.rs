@@ -494,10 +494,12 @@ impl Newsletter {
                 v_flex()
                     .gap_1()
                     .child(field_label(tr::email::post_body()))
-                    // Markdown, in the code font, as the TypeScript client's is (`font-mono`).
+                    // Markdown, in the code font a size down, as the TypeScript client's is
+                    // (`font-mono text-sm`).
                     .child(
                         Textarea::new(&editor.body)
                             .code_font(cx)
+                            .text_sm()
                             .aria_label(tr::email::post_body()),
                     )
                     .child(
