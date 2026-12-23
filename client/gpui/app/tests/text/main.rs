@@ -20,8 +20,8 @@ use aspen_client_core::font_library;
 use aspen_gpui::fonts::{self, FontRole};
 use corpus::{Case, Feature};
 use gpui_kit::{
-    Font, FontBytes, FontId, LineLayout, PlatformTextSystem, ShapedLine, TextRun, TextSystem,
-    WindowTextSystem, WrappedLine, black, px,
+    Font, FontBytes, FontId, LineLayout, PlatformTextSystem, RunSpacing, ShapedLine, TextRun,
+    TextSystem, WindowTextSystem, WrappedLine, black, px,
 };
 use icu_properties::CodePointSetData;
 use known::{Check, Where};
@@ -129,6 +129,7 @@ impl Stack {
             background_color: None,
             underline: None,
             strikethrough: None,
+            spacing: RunSpacing::default(),
         }]
     }
 

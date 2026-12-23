@@ -145,6 +145,7 @@ pub(super) fn line_number_digits_width(
                 background_color: None,
                 underline: None,
                 strikethrough: None,
+                spacing: gpui::RunSpacing::default(), // Aspen fork
             }],
             None,
         )
@@ -2194,6 +2195,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 background_color: None,
                 underline: None,
                 strikethrough: None,
+                spacing: gpui::RunSpacing::default(), // Aspen fork
             }],
             None,
         );
@@ -2209,6 +2211,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 background_color: None,
                 underline: None,
                 strikethrough: None,
+                spacing: gpui::RunSpacing::default(), // Aspen fork
             }],
             None,
         );
@@ -2266,6 +2269,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 background_color: None,
                 underline: None,
                 strikethrough: None,
+                spacing: gpui::RunSpacing::default(), // Aspen fork
             };
             Some(
                 window
@@ -2289,6 +2293,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     background_color: None,
                     underline: None,
                     strikethrough: None,
+                    spacing: gpui::RunSpacing::default(), // Aspen fork
                 };
                 // Use space for empty lines so they take up height
                 let shaped_text = if text.is_empty() { " ".into() } else { text };
@@ -4431,6 +4436,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             background_color: None,
             underline: None,
             strikethrough: None,
+            spacing: style.run_spacing(), // Aspen fork
         };
         let marked_run = TextRun {
             len: 0,
@@ -4443,6 +4449,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 wavy: false,
             }),
             strikethrough: None,
+            spacing: style.run_spacing(), // Aspen fork
         };
 
         let ime_marked_range = ime_marked_display_range(
@@ -4586,6 +4593,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                             background_color: None,
                             underline: None,
                             strikethrough: None,
+                            spacing: style.run_spacing(), // Aspen fork
                         }],
                         wrap_width,
                     );

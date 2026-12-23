@@ -35,6 +35,7 @@ fn label_run(
         background_color: None,
         underline: None,
         strikethrough: None,
+        spacing: gpui::RunSpacing::default(), // Aspen fork
     }
 }
 

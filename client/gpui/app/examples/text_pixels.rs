@@ -298,6 +298,7 @@ fn faces_of(
         background_color: None,
         underline: None,
         strikethrough: None,
+        spacing: RunSpacing::default(),
     }];
     let layout = cx.update(|cx| {
         WindowTextSystem::new(cx.text_system().clone()).layout_line(

@@ -8,8 +8,8 @@ use crate::{
     AbsoluteLength, App, Background, BackgroundTag, BorderStyle, Bounds, ContentMask, Corners,
     CornersRefinement, CursorStyle, DefiniteLength, DevicePixels, Edges, EdgesRefinement, Font,
     FontFallbacks, FontFeatures, FontStyle, FontWeight, GridLocation, Hsla, Length, Pixels, Point,
-    PointRefinement, Rgba, SharedString, Size, SizeRefinement, Styled, TextRun, Window, black, point,
-    px, quad, relative, rems, size,
+    PointRefinement, Rgba, RunSpacing, SharedString, Size, SizeRefinement, Styled, TextRun, Window,
+    black, point, px, quad, relative, rems, size,
 };
 use gpui_util::collections::FxHashSet;
 use refineable::Refineable;
@@ -480,6 +480,10 @@ pub struct TextStyle {
 
     /// The number of lines to display before truncating the text
     pub line_clamp: Option<usize>,
+
+    /// Aspen fork: the room after each letter, in ems of the text's size, as CSS's
+    /// `letter-spacing` (`RunSpacing::letter`).
+    pub letter_spacing: f32,
 }
 
 impl Default for TextStyle {
@@ -502,6 +506,7 @@ impl Default for TextStyle {
             text_overflow: None,
             text_align: TextAlign::default(),
             line_clamp: None,
+            letter_spacing: 0.,
         }
     }
 }
@@ -571,6 +576,15 @@ impl TextStyle {
             background_color: self.background_color,
             underline: self.underline,
             strikethrough: self.strikethrough,
+            spacing: self.run_spacing(),
+        }
+    }
+
+    /// Aspen fork: the room a run in this style takes beyond its glyphs.
+    pub fn run_spacing(&self) -> RunSpacing {
+        RunSpacing {
+            letter: self.letter_spacing,
+            ..RunSpacing::default()
         }
     }
 }

@@ -16,6 +16,7 @@
 use crate::avatar::{AvatarSize, avatar};
 use crate::dialogs::Enter;
 use crate::failure::failure_text;
+use crate::fonts::Tracking as _;
 use crate::home::Home;
 use crate::icons::{Icon, Weight};
 use crate::layout::{IconButton as _, touch_only};
@@ -569,6 +570,7 @@ impl ProfileCard {
         let heading = div()
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
+            .tracking_wide()
             .text_color(tokens.ink_faint)
             .child(tr::profile::roles());
         let Some(held) = held else {
@@ -704,6 +706,7 @@ pub(crate) fn badge(id: impl Into<ElementId>, text: String, cx: &App) -> impl In
         .text_color(tokens.ink)
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
+        .tracking_wide()
         .child(text)
         .test_support()
 }
@@ -914,6 +917,7 @@ impl Render for ProfileCard {
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
+                        .tracking_wide()
                         .text_color(tokens.ink_faint)
                         .child(tr::profile::bio()),
                 )

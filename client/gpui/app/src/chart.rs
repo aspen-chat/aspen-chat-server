@@ -456,6 +456,7 @@ fn label(
         background_color: None,
         underline: None,
         strikethrough: None,
+        spacing: RunSpacing::default(),
     };
     let line = window
         .text_system()

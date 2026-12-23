@@ -7,7 +7,8 @@
 //! the selected text's box, and the ink is drawn on it. Before any of it is selected, a link and a
 //! tag amid Arabic are drawn in their colours, and nothing else is, their elements lie where they
 //! do, and the custom emoji between them is drawn there: a line's glyphs lie in the order they are
-//! seen, not in the order of its text. Last, what a hidden spoiler hides ([`concealed`]) is not
+//! seen, not in the order of its text. Inline code takes room for its box at each end, which a drag
+//! over it counts ([`code_room`]). Last, what a hidden spoiler hides ([`concealed`]) is not
 //! seen, however much around it is selected, nor copied, nor named by a tooltip, and a custom emoji
 //! shown again is copied as its name. The deployment must allow registration without an invite. A
 //! development build only, since the address is plain HTTP at this machine.
@@ -77,6 +78,7 @@ fn main() {
     });
 
     colored(&mut cx, window, &directory, right_to_left, &owner_name);
+    code_room(&mut cx, window, &directory, message);
 
     // The message box draws a selection only while its window is the system's active one.
     cx.update_window(window, |_, window, _| window.activate_window())
@@ -300,6 +302,107 @@ fn concealed(
     drag(cx, window, from, to);
     assert_eq!(copy(cx, window), "Line 2 :magenta: ends.");
     println!("{count} spoilers show, copy, and tell nothing of what they hide");
+}
+
+/// Fails unless the inline code of `message`, `inline code` followed by a comma, takes room at
+/// each end for its box, as the TypeScript client's padding and border take it
+/// ([`text_boxes::CODE_EDGES`]): its text stands that far within the box's edges and the comma
+/// after it outside them; and unless a drag from within the room at its start to within the room
+/// at its end selects the code whole, its selection drawn over that room, so carets and selections
+/// count the room with the code.
+fn code_room(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    directory: &std::path::Path,
+    message: MessageId,
+) {
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_move(point(px(4.), px(4.)), None, cx)
+    })
+    .unwrap();
+    settle(cx, window, |_| true);
+    let tokens = cx.update(|cx| cx.global::<Look>().tokens());
+    let (row, scale, room) = cx
+        .update_window(window, |_, window, cx| {
+            let em = MessageText::current(cx)
+                .sized(message_text::BODY)
+                .to_pixels(window.rem_size());
+            let edges = text_boxes::CODE_EDGES;
+            (
+                message_row(window, message).expect("the message").bounds(),
+                window.scale_factor(),
+                em * edges.edge + edges.edge_px,
+            )
+        })
+        .unwrap();
+    let image = cx.capture_screenshot(window).unwrap();
+    let path = directory.join("inline-code.png");
+    image.save(&path).unwrap();
+    println!("saved {}", path.display());
+    let at = |x: u32, y: u32| point(px(x as f32 / scale), px(y as f32 / scale));
+    // The box's ground, within its border.
+    let ground = rgb(tokens.surface_sunken);
+    let (mut left, mut right, mut top, mut bottom) = (u32::MAX, 0, u32::MAX, 0);
+    for (x, y, pixel) in image.enumerate_pixels() {
+        if row.contains(&at(x, y)) && near(pixel, ground) {
+            (left, right) = (left.min(x), right.max(x));
+            (top, bottom) = (top.min(y), bottom.max(y));
+        }
+    }
+    assert!(left < right, "the inline code's box is not drawn");
+    // The ink of the text across the box's height, glyph by glyph: far darker than the box's
+    // ground and border.
+    let ink = |x: u32| {
+        (top..=bottom).any(|y| {
+            let [r, g, b, _] = image.get_pixel(x, y).0;
+            u32::from(r) + u32::from(g) + u32::from(b) < 3 * 110
+        })
+    };
+    let first = (left..=right).find(|&x| ink(x)).expect("the code's text");
+    let last = (left..=right)
+        .rev()
+        .find(|&x| ink(x))
+        .expect("the code's text");
+    let comma = (right + 1..image.width())
+        .find(|&x| ink(x))
+        .expect("the comma after the code");
+    let to_px = |device: u32| px(device as f32 / scale);
+    let (before, after) = (to_px(first - left), to_px(right - last));
+    println!("inline code: {before:?} and {after:?} of room within its box, {room:?} wanted");
+    // The box's ground starts within the border, and a glyph's ink within its advance.
+    let border = px(1.);
+    for (side, measured) in [("start", before), ("end", after)] {
+        assert!(
+            measured >= (room - border) * 0.9,
+            "the code's text stands {measured:?} within its box at its {side}, not {room:?}"
+        );
+    }
+    assert!(
+        to_px(comma) > to_px(right) + border,
+        "the comma after the code touches its box"
+    );
+
+    // From within the room at the code's start to within the room at its end.
+    let middle = to_px((top + bottom) / 2);
+    let (from, to) = (
+        point(to_px(left) + px(1.), middle),
+        point(to_px(right) - px(1.), middle),
+    );
+    drag(cx, window, from, to);
+    settle(cx, window, |_| true);
+    let image = cx.capture_screenshot(window).unwrap();
+    let path = directory.join("inline-code-selected.png");
+    image.save(&path).unwrap();
+    println!("saved {}", path.display());
+    assert_eq!(copy(cx, window), "inline code", "what the drag selects");
+    let picked = selection(tokens);
+    for (side, x) in [("start", left + 1), ("end", right - 1)] {
+        let y = (top + bottom) / 2;
+        assert!(
+            near(image.get_pixel(x, y), rgb(picked.ground)),
+            "the selection is not drawn over the room at the code's {side}"
+        );
+    }
 }
 
 /// Selects from `from` to `to`, leaving the pointer off the message, whose look changes under it.

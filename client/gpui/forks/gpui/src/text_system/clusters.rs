@@ -12,9 +12,12 @@
 //! The widths are exact where the text system gives each glyph's [`GlyphMetrics`] (cosmic-text's,
 //! on Linux, Android, and the web); elsewhere they are measured between the clusters' leftmost
 //! glyphs, which a mark reaching back past its base's start throws off by the reach.
+//!
+//! The room a run takes beyond its glyphs ([`crate::RunSpacing`]) is added to its clusters'
+//! widths ([`Clusters::space`]), so everything answered from the clusters counts it.
 
 use crate::{FontId, GlyphId, GlyphMetrics, LineLayout, Pixels, Point, ShapedGlyph, ShapedGlyphs};
-use crate::{ShapedRun, WrapBoundary, point, px};
+use crate::{ShapedRun, Spaced, WrapBoundary, point, px};
 use icu_properties::CodePointMapData;
 use icu_properties::props::BidiClass as IcuBidiClass;
 use icu_segmenter::GraphemeClusterSegmenter;
@@ -201,6 +204,44 @@ impl Clusters {
             graphemes,
             paragraph_level,
             len,
+        }
+    }
+
+    /// Adds `spaced`'s room to the clusters each range covers: the letter spacing after each, the
+    /// room before the range to the side of its first cluster where the range starts, and the
+    /// room after to the side of its last where it ends, its glyphs moved past whatever room is
+    /// at their left. A cluster of several graphemes shares its room among them, as it shares its
+    /// width.
+    pub fn space(&mut self, spaced: &[Spaced]) {
+        for each in spaced {
+            let first = self
+                .clusters
+                .partition_point(|cluster| cluster.range.end <= each.range.start);
+            let end = self
+                .clusters
+                .partition_point(|cluster| cluster.range.start < each.range.end);
+            if first >= end {
+                continue;
+            }
+            for cluster in &mut self.clusters[first..end] {
+                cluster.width += each.letter;
+            }
+            // A left-to-right range starts at its first cluster's left, a right-to-left one ends
+            // at its last cluster's left.
+            let starts_left = !self.clusters[first].level.is_rtl();
+            let ends_left = self.clusters[end - 1].level.is_rtl();
+            for (ix, room, at_left) in [
+                (first, each.before, starts_left),
+                (end - 1, each.after, ends_left),
+            ] {
+                let cluster = &mut self.clusters[ix];
+                cluster.width += room;
+                if at_left {
+                    for glyph in &mut cluster.glyphs {
+                        glyph.offset.x += room;
+                    }
+                }
+            }
         }
     }
 
@@ -624,5 +665,127 @@ fn kind(classes: &[BidiClass], text: &str) -> Kind {
         Kind::Whitespace
     } else {
         Kind::Other
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `text` as a text system that gives each glyph's metrics lays it out: a glyph to a
+    /// character, each 10px wide, in the order of the text.
+    fn laid_out(text: &str) -> LineLayout {
+        let (glyphs, metrics): (Vec<_>, Vec<_>) = text
+            .char_indices()
+            .enumerate()
+            .map(|(n, (index, _))| {
+                let pen = px(10. * n as f32);
+                (
+                    ShapedGlyph {
+                        id: GlyphId(n as u32),
+                        position: point(pen, px(0.)),
+                        index,
+                        is_emoji: false,
+                    },
+                    GlyphMetrics {
+                        pen_x: pen,
+                        advance: px(10.),
+                    },
+                )
+            })
+            .unzip();
+        LineLayout {
+            font_size: px(10.),
+            width: px(10. * glyphs.len() as f32),
+            ascent: px(8.),
+            descent: px(2.),
+            runs: vec![ShapedRun {
+                font_id: FontId(0),
+                glyphs: ShapedGlyphs::from_vec_with_metrics(glyphs, metrics),
+            }],
+            len: text.len(),
+        }
+    }
+
+    fn carets(clusters: &Clusters, row: &Row) -> Vec<Pixels> {
+        (0..=clusters.len)
+            .filter(|index| clusters.graphemes.contains(index))
+            .map(|index| clusters.caret_x(row, index))
+            .collect()
+    }
+
+    fn glyphs_x(clusters: &Clusters, row: &Row) -> Vec<Pixels> {
+        let mut x: Vec<_> = clusters.row_glyphs(row).map(|(.., at)| at.x).collect();
+        x.sort_by(|a, b| a.0.total_cmp(&b.0));
+        x
+    }
+
+    #[test]
+    fn test_aspen_spacing_is_room_that_carets_and_selections_count() {
+        let text = "abcd";
+        let mut clusters = Clusters::new(text, &laid_out(text), None);
+        clusters.space(&[Spaced {
+            range: 1..3,
+            letter: px(1.),
+            before: px(3.),
+            after: px(5.),
+        }]);
+        let row = clusters.row();
+        // b takes its letter spacing and the room before the range, c its letter spacing and
+        // the room after it.
+        let xs = |x: &[f32]| x.iter().copied().map(px).collect::<Vec<_>>();
+        assert_eq!(carets(&clusters, &row), xs(&[0., 10., 24., 40., 50.]));
+        assert_eq!(row.width, px(50.));
+        assert_eq!(glyphs_x(&clusters, &row), xs(&[0., 13., 24., 40.]));
+        assert_eq!(
+            clusters.selected_spans(&row, 1..3).as_slice(),
+            [px(10.)..px(40.)]
+        );
+        assert_eq!(clusters.closest_index(&row, px(39.)), 3);
+
+        // Laid out again from its own layout, as a wrapped line's rows are, the room stays.
+        let (layout, _) = clusters.lay_out(&[row.clone()], &laid_out(text));
+        assert_eq!(layout.width, px(50.));
+        let again = Clusters::new(text, &layout, None);
+        let again_row = again.row();
+        assert_eq!(carets(&again, &again_row), carets(&clusters, &row));
+        assert_eq!(glyphs_x(&again, &again_row), glyphs_x(&clusters, &row));
+    }
+
+    #[test]
+    fn test_aspen_spacing_of_right_to_left_text_starts_at_its_right() {
+        let text = "אבג";
+        let mut clusters = Clusters::new(text, &laid_out(text), None);
+        clusters.space(&[Spaced {
+            range: 0..text.len(),
+            letter: Pixels::ZERO,
+            before: px(3.),
+            after: px(5.),
+        }]);
+        let row = clusters.row();
+        // ג, the last, is drawn leftmost, the room after the range at its left; א, the first,
+        // rightmost, the room before the range at its right.
+        assert_eq!(row.width, px(38.));
+        assert_eq!(glyphs_x(&clusters, &row), [px(5.), px(15.), px(25.)]);
+        assert_eq!(clusters.caret_x(&row, 0), px(38.));
+        assert_eq!(clusters.caret_x(&row, text.len()), Pixels::ZERO);
+    }
+
+    #[test]
+    fn test_aspen_spacing_wraps_with_the_room() {
+        let text = "ab cd";
+        let mut clusters = Clusters::new(text, &laid_out(text), None);
+        // Without it the whole line is 50px wide.
+        clusters.space(&[Spaced {
+            range: 0..text.len(),
+            letter: px(2.),
+            before: Pixels::ZERO,
+            after: Pixels::ZERO,
+        }]);
+        let rows = clusters.wrap(px(55.), None, [3]);
+        assert_eq!(
+            rows.iter().map(|row| row.range.clone()).collect::<Vec<_>>(),
+            [0..3, 3..5]
+        );
     }
 }

@@ -9,6 +9,7 @@ use super::Conversation;
 use crate::attachments::{self, MediaDrawing, MessageMenu, OnMedia};
 use crate::avatar::{AvatarSize, avatar};
 use crate::blocking::hidden_message;
+use crate::fonts::Tracking as _;
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing};
 use crate::markdown::{self, Drawing};
@@ -303,5 +304,6 @@ fn badge_mark(text: String, cx: &App) -> Div {
         .text_size(px(10.))
         .line_height(relative(1.))
         .font_weight(FontWeight::SEMIBOLD)
+        .tracking_wide()
         .child(text.to_uppercase())
 }

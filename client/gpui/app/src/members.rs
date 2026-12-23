@@ -3,6 +3,7 @@
 //! large window, as a pane (`home`), and below that in a drawer over it.
 
 use crate::avatar::{AvatarSize, avatar};
+use crate::fonts::Tracking as _;
 use crate::icons::Icon;
 use crate::manage::colors::name_color;
 use crate::profile_card::{self, Place};
@@ -101,6 +102,7 @@ impl Render for MemberList {
                         .pb_1()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
+                        .tracking_wide()
                         .text_color(tokens.ink_faint)
                         .child(heading.to_uppercase())
                         .test_support(),

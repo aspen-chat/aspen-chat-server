@@ -6,7 +6,7 @@
 
 use crate::dialogs::{self, Enter};
 use crate::failure::failure_text;
-use crate::fonts::CodeFont;
+use crate::fonts::{CodeFont, Tracking as _};
 use crate::icons::Icon;
 use crate::layout::BesideLarge as _;
 use crate::manage::{failed, field_label, hint, labelled};
@@ -828,6 +828,7 @@ impl Render for CodeShown {
                                     .code_font(cx)
                                     .text_2xl()
                                     .font_weight(FontWeight::SEMIBOLD)
+                                    .tracking_widest()
                                     .test_support(),
                             )
                     }))
@@ -953,6 +954,7 @@ impl Render for Typing {
                 tr::device_link::type_field().into(),
                 Input::new(&self.input)
                     .code_font(cx)
+                    .tracking_widest()
                     .aria_label(tr::device_link::type_field()),
             ))
             .children(failed("device-link-type-error", self.error.clone(), cx))

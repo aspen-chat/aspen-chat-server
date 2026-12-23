@@ -13,7 +13,7 @@ pub mod reauth;
 
 use crate::dialogs::{Enter, InLargeDialog as _, LargeDialog as _, PlanesDialog as _, plane};
 use crate::failure::failure_text;
-use crate::fonts::CodeFont;
+use crate::fonts::{CodeFont, Tracking as _};
 use crate::handoff::{self, Passkeys};
 use crate::icons::Icon;
 use crate::layout::BesideLarge as _;
@@ -1472,6 +1472,26 @@ pub(crate) fn code_field(
         id,
         label,
         Input::new(input).code_font(cx),
+        hint_text,
+        error,
+        cx,
+    )
+}
+
+/// A [`code_field`] a one-time code is typed in, its characters spaced apart, as the TypeScript
+/// client's are (`font-mono tracking-widest`).
+pub(crate) fn one_time_code_field(
+    id: &'static str,
+    label: String,
+    input: &Entity<InputState>,
+    hint_text: Option<String>,
+    error: Option<String>,
+    cx: &App,
+) -> Div {
+    hinted(
+        id,
+        label,
+        Input::new(input).code_font(cx).tracking_widest(),
         hint_text,
         error,
         cx,

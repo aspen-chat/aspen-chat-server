@@ -1,5 +1,5 @@
 use crate::failure::failure_text;
-use crate::fonts::CodeFont as _;
+use crate::fonts::{CodeFont as _, Tracking as _};
 use crate::handoff::{self, Passkeys};
 use crate::icons::Icon;
 use crate::manage::field_label;
@@ -471,8 +471,18 @@ impl SignIn {
             .child(title("two-factor-heading", tr::two_factor::heading()))
             .when(typed, |step| {
                 step.child(div().child(prompt))
-                    // A code, in the code font, as the TypeScript client's is (`font-mono`).
-                    .child(field(label, Input::new(&self.code).code_font(cx)))
+                    // A code, in the code font, as the TypeScript client's is (`font-mono`), an
+                    // authenticator's spaced apart (`tracking-widest`).
+                    .child(field(
+                        label,
+                        Input::new(&self.code).code_font(cx).when(
+                            match method {
+                                TypedSecondFactor::Totp | TypedSecondFactor::Unrecognized => true,
+                                TypedSecondFactor::RecoveryCode => false,
+                            },
+                            |input| input.tracking_widest(),
+                        ),
+                    ))
             })
             .children(self.error_line(cx))
             .when(typed, |step| {

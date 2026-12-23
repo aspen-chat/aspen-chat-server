@@ -937,6 +937,7 @@ impl WindowTextSystem {
         wrap_width: Option<Pixels>,
         line_clamp: Option<usize>,
     ) -> Result<SmallVec<[WrappedLine; 1]>> {
+        let styled = runs; // Aspen fork: what spaces each line.
         let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
         let mut font_runs = self.font_runs_buffer.take();
 
@@ -1001,6 +1002,7 @@ impl WindowTextSystem {
                 &line_text,
                 font_size,
                 &font_runs,
+                &spaced(styled, font_size, line_start..line_end),
                 wrap_width,
                 max_wrap_lines.map(|max| max.saturating_sub(wrapped_lines)),
             );
@@ -1077,9 +1079,10 @@ impl WindowTextSystem {
         SharedString: From<Text>,
     {
         let font_runs = self.font_runs(runs);
-        let layout = self
-            .line_layout_cache
-            .layout_line(text, font_size, &font_runs, force_width);
+        let spaced = spaced(runs, font_size, 0..text.as_ref().len());
+        let layout =
+            self.line_layout_cache
+                .layout_line(text, font_size, &font_runs, &spaced, force_width);
         self.font_runs_buffer.set(font_runs);
         layout
     }
@@ -1132,6 +1135,7 @@ impl WindowTextSystem {
                     len: buffer.len(),
                     font_id,
                 }],
+                &[],
                 None,
             )
             .width
@@ -1300,6 +1304,67 @@ pub struct TextRun {
     pub underline: Option<UnderlineStyle>,
     /// The strikethrough style (if any)
     pub strikethrough: Option<StrikethroughStyle>,
+    /// Aspen fork: the room the run takes beyond its glyphs.
+    pub spacing: RunSpacing,
+}
+
+/// Aspen fork: room a run of text takes beyond its glyphs' advances, as CSS's `letter-spacing`
+/// and an inline box's padding and border take it. Each is in ems of the line's font size, and
+/// the edges' in pixels besides. The room is part of the cluster it is added to, so a caret, a hit
+/// test, a selection, and a wrap count it with that cluster. It is added where the text system
+/// gives each glyph's metrics (`clusters.rs`), and not elsewhere.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RunSpacing {
+    /// After each of the run's grapheme clusters, as `letter-spacing` in `em`.
+    pub letter: f32,
+    /// At the run's start and at its end, as an inline box's padding at each.
+    pub edge: f32,
+    /// At the run's start and at its end besides, in pixels, as an inline box's border at each.
+    pub edge_px: Pixels,
+}
+
+impl PartialEq for RunSpacing {
+    fn eq(&self, other: &Self) -> bool {
+        self.letter.to_bits() == other.letter.to_bits()
+            && self.edge.to_bits() == other.edge.to_bits()
+            && self.edge_px == other.edge_px
+    }
+}
+
+impl Eq for RunSpacing {}
+
+/// Aspen fork: the room `runs` take within `line`, bytes of the text they style, each from the
+/// line's start, in pixels of `font_size`. A run's edges fall on the lines it starts and ends in.
+fn spaced(runs: &[TextRun], font_size: Pixels, line: Range<usize>) -> Vec<Spaced> {
+    let mut spaced = Vec::new();
+    let mut start = 0;
+    for run in runs {
+        let end = start + run.len;
+        if run.spacing != RunSpacing::default()
+            && run.len > 0
+            && start < line.end
+            && end > line.start
+        {
+            let RunSpacing {
+                letter,
+                edge,
+                edge_px,
+            } = run.spacing;
+            let edge = font_size * edge + edge_px;
+            spaced.push(Spaced {
+                range: start.max(line.start) - line.start..end.min(line.end) - line.start,
+                letter: font_size * letter,
+                before: if start >= line.start {
+                    edge
+                } else {
+                    Pixels::ZERO
+                },
+                after: if end <= line.end { edge } else { Pixels::ZERO },
+            });
+        }
+        start = end;
+    }
+    spaced
 }
 
 #[cfg(all(target_os = "macos", test))]
@@ -1664,6 +1729,49 @@ pub(crate) mod font_resolution_tests {
             1000 + overflow_font.0 as u32
         );
         assert_eq!(platform.font_metrics_calls.load(Ordering::SeqCst), 3);
+    }
+}
+
+#[cfg(test)]
+mod spacing_tests {
+    use super::*;
+
+    #[test]
+    fn test_aspen_a_run_s_edges_fall_on_the_lines_it_starts_and_ends_in() {
+        let run = |len, spacing| TextRun {
+            len,
+            spacing,
+            ..TextRun::default()
+        };
+        let spacing = RunSpacing {
+            letter: 0.25,
+            edge: 0.5,
+            edge_px: px(1.),
+        };
+        // `ab\ncd`, spaced from `b` to `c`.
+        let runs = [
+            run(1, RunSpacing::default()),
+            run(3, spacing),
+            run(1, RunSpacing::default()),
+        ];
+        assert_eq!(
+            spaced(&runs, px(10.), 0..2),
+            [Spaced {
+                range: 1..2,
+                letter: px(2.5),
+                before: px(6.),
+                after: Pixels::ZERO,
+            }]
+        );
+        assert_eq!(
+            spaced(&runs, px(10.), 3..5),
+            [Spaced {
+                range: 0..1,
+                letter: px(2.5),
+                before: Pixels::ZERO,
+                after: px(6.),
+            }]
+        );
     }
 }
 

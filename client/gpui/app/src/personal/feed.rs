@@ -9,6 +9,7 @@
 use super::{Latest, Personal, Scope, hidden, tab_name};
 use crate::composer::Composer;
 use crate::failure::{failure_text, say_failure};
+use crate::fonts::Tracking as _;
 use crate::heard::joined;
 use crate::icons::Icon;
 use crate::layout::accent_words;
@@ -1209,6 +1210,7 @@ impl Personal {
                             .rounded_sm()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
+                            .tracking_wide()
                             .text_color(tokens.ink_muted)
                             .cursor_pointer()
                             .hover(|toggle| toggle.text_color(tokens.ink))

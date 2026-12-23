@@ -176,7 +176,12 @@ the other's files or both run the same vectors.
   fields the TypeScript client sets in `font-mono` are in the code font too: a second factor's code,
   invite codes, the codes mailed to verify an address or reset a password, a device link's typed
   code, an identity provider's issuer, client id, and secret, and the Markdown of the deployment's
-  documents and newsletter, which is a size down (`text-sm`) as well.
+  documents and newsletter, which is a size down (`text-sm`) as well. Letters are spaced where the
+  TypeScript client's Tailwind spaces them (`fonts::Tracking`, over the gpui fork's
+  `Styled::letter_spacing`): `tracking-widest` in the one-time codes typed and shown (an
+  authenticator's code, the code mailed to reset a password, a device link's code), and
+  `tracking-wide` in its small labels and headings (the member list's and the channel list's
+  headings, the activity filters' toggle, a profile card's headings, and the Bot and System badges).
 
 - **The reader's fonts** ([fonts.md](fonts.md), The user's own fonts), on Linux, FreeBSD, and macOS,
   and in a browser, where GPUI's text system reads faces from memory. Settings' Fonts
@@ -626,6 +631,10 @@ it (see `message-rendering/markdown.md`):
   browser centres a `th`, other cells start where their text reads from, and a cell's text sits in
   the middle of its row's height. A table is a table to assistive technology, its rows rows and its
   cells column headers and cells.
+- **Inline code** takes room at each end for its box, as `.message-body code`'s padding and border
+  take it (`text_boxes::CODE_EDGES`, the gpui fork's `RunSpacing`), so the words beside it stand
+  clear of the box, and a caret, a press, and a selection count the room with the code. The
+  `selection` driver holds it.
 - **A code block's lines never wrap**: one longer than the block scrolls it sideways, as the `pre`'s
   `overflow-x: auto` does, by a touch pad's sideways swipe, a wheel turned with Shift, and, while it
   scrolls, from the keyboard: it is then a tab stop the arrow keys, Home, and End scroll

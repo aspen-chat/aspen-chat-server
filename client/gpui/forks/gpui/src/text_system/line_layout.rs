@@ -1057,6 +1057,7 @@ impl LineLayoutCache {
         text: Text,
         font_size: Pixels,
         runs: &[FontRun],
+        spaced: &[Spaced], // Aspen fork
         wrap_width: Option<Pixels>,
         max_lines: Option<usize>,
     ) -> Arc<WrappedLineLayout>
@@ -1069,6 +1070,7 @@ impl LineLayoutCache {
             text: text.as_ref(),
             font_size,
             runs,
+            spaced,
             wrap_width,
             max_lines,
             force_width: None,
@@ -1092,7 +1094,8 @@ impl LineLayoutCache {
         } else {
             drop(state);
             let text = SharedString::from(text);
-            let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
+            let unwrapped_layout =
+                self.layout_line::<&SharedString>(&text, font_size, runs, spaced, None);
             // Aspen fork: where the text system gave each glyph's metrics, the text is wrapped in
             // reading order and each row reordered on its own (`clusters.rs`).
             let layout = if unwrapped_layout.has_metrics() {
@@ -1134,6 +1137,7 @@ impl LineLayoutCache {
                 text,
                 font_size,
                 runs: SmallVec::from(runs),
+                spaced: spaced.to_vec(),
                 wrap_width,
                 max_lines,
                 force_width: None,
@@ -1155,6 +1159,7 @@ impl LineLayoutCache {
         text: Text,
         font_size: Pixels,
         runs: &[FontRun],
+        spaced: &[Spaced], // Aspen fork
         force_width: Option<Pixels>,
     ) -> Arc<LineLayout>
     where
@@ -1166,6 +1171,7 @@ impl LineLayoutCache {
             text: text.as_ref(),
             font_size,
             runs,
+            spaced,
             wrap_width: None,
             max_lines: None,
             force_width,
@@ -1196,8 +1202,9 @@ impl LineLayoutCache {
                 apply_force_width_to_layout(&mut layout, force_width);
             } else if layout.has_metrics() {
                 // Aspen fork: the line's clusters placed in the order UAX #9 gives, not the order
-                // the text system's own bidi algorithm chose.
-                let clusters = Clusters::new(&text, &layout, None);
+                // the text system's own bidi algorithm chose, with the room its runs take.
+                let mut clusters = Clusters::new(&text, &layout, None);
+                clusters.space(spaced);
                 layout = clusters.lay_out(&[clusters.row()], &layout).0;
             }
 
@@ -1205,6 +1212,7 @@ impl LineLayoutCache {
                 text,
                 font_size,
                 runs: SmallVec::from(runs),
+                spaced: spaced.to_vec(),
                 wrap_width: None,
                 max_lines: None,
                 force_width,
@@ -1272,6 +1280,18 @@ pub struct FontRun {
     pub font_id: FontId,
 }
 
+/// Aspen fork: the room a [`crate::RunSpacing`] gives `range`, bytes of a line, in pixels.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Spaced {
+    pub range: Range<usize>,
+    /// After each cluster.
+    pub letter: Pixels,
+    /// Before the first cluster.
+    pub before: Pixels,
+    /// After the last cluster.
+    pub after: Pixels,
+}
+
 trait AsCacheKeyRef {
     fn as_cache_key_ref(&self) -> CacheKeyRef<'_>;
 }
@@ -1281,6 +1301,7 @@ struct CacheKey {
     text: SharedString,
     font_size: Pixels,
     runs: SmallVec<[FontRun; 1]>,
+    spaced: Vec<Spaced>, // Aspen fork
     wrap_width: Option<Pixels>,
     max_lines: Option<usize>,
     force_width: Option<Pixels>,
@@ -1291,6 +1312,7 @@ struct CacheKeyRef<'a> {
     text: &'a str,
     font_size: Pixels,
     runs: &'a [FontRun],
+    spaced: &'a [Spaced], // Aspen fork
     wrap_width: Option<Pixels>,
     max_lines: Option<usize>,
     force_width: Option<Pixels>,
@@ -1316,6 +1338,7 @@ impl AsCacheKeyRef for CacheKey {
             text: &self.text,
             font_size: self.font_size,
             runs: self.runs.as_slice(),
+            spaced: &self.spaced,
             wrap_width: self.wrap_width,
             max_lines: self.max_lines,
             force_width: self.force_width,
@@ -1645,11 +1668,11 @@ mod tests {
         }];
 
         let cold_cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
-        let cold = cold_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
+        let cold = cold_cache.layout_wrapped_line("ab", px(0.), &runs, &[], Some(px(0.)), None);
 
         let warm_cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
-        warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(-px(0.)), None);
-        let warm = warm_cache.layout_wrapped_line("ab", px(0.), &runs, Some(px(0.)), None);
+        warm_cache.layout_wrapped_line("ab", px(0.), &runs, &[], Some(-px(0.)), None);
+        let warm = warm_cache.layout_wrapped_line("ab", px(0.), &runs, &[], Some(px(0.)), None);
 
         assert_eq!(warm.wrap_boundaries, cold.wrap_boundaries);
     }
@@ -1663,10 +1686,10 @@ mod tests {
         }];
         let cache = LineLayoutCache::new(Arc::new(NoopTextSystem::new()), Arc::default());
 
-        let unclamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), None);
+        let unclamped = cache.layout_wrapped_line(text, px(14.), &runs, &[], Some(px(50.)), None);
         assert!(unclamped.wrap_boundaries.len() > 1);
 
-        let clamped = cache.layout_wrapped_line(text, px(14.), &runs, Some(px(50.)), Some(1));
+        let clamped = cache.layout_wrapped_line(text, px(14.), &runs, &[], Some(px(50.)), Some(1));
         assert!(clamped.wrap_boundaries.is_empty());
     }
 }

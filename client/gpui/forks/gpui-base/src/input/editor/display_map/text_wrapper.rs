@@ -927,6 +927,7 @@ impl TextWrapper {
                     background_color: None,
                     underline: None,
                     strikethrough: None,
+                    spacing: gpui::RunSpacing::default(), // Aspen fork
                 }],
                 None,
             )
@@ -945,6 +946,7 @@ impl TextWrapper {
                         background_color: None,
                         underline: None,
                         strikethrough: None,
+                        spacing: gpui::RunSpacing::default(), // Aspen fork
                     });
                 }
             };

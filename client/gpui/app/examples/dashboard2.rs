@@ -170,6 +170,7 @@ fn markdown_a_size_down(
                     background_color: None,
                     underline: None,
                     strikethrough: None,
+                    spacing: RunSpacing::default(),
                 };
                 f32::from(
                     window

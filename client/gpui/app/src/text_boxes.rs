@@ -3,6 +3,7 @@
 //! A run's own background is square and as tall as its row; these are rounded, no taller than
 //! what they hold, and may have a border, drawn in each row the text wraps over.
 
+use crate::message_text;
 use crate::theme::Tokens;
 use gpui_kit::*;
 use std::ops::Range;
@@ -14,6 +15,16 @@ const RADIUS: Pixels = px(4.);
 /// in the text's size.
 pub const CHIP_REACH: f32 = 0.125;
 
+/// The room inline code takes at each end, which its box ([`TextBox::code`]) is drawn over:
+/// `.message-body code`'s `0.3em` padding of its text, which is [`message_text::CODE`] to the
+/// line's [`message_text::BODY`], and its `1px` border. Its text is drawn at the line's size, which
+/// a run cannot change.
+pub const CODE_EDGES: RunSpacing = RunSpacing {
+    letter: 0.,
+    edge: 0.3 * message_text::CODE.0 / message_text::BODY.0,
+    edge_px: px(1.),
+};
+
 /// What is drawn behind `range`, bytes of the text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextBox {
@@ -21,8 +32,8 @@ pub struct TextBox {
     ground: Hsla,
     border: Option<Hsla>,
     /// How far it reaches past the text on either side, and how tall it is, both in the text's
-    /// size. The text takes no more room for it, so it reaches less than the space beside it is
-    /// wide.
+    /// size. Where the text takes no more room for it, it reaches less than the space beside it is
+    /// wide; inline code takes the room its box is drawn over ([`CODE_EDGES`]).
     reach: f32,
     height: f32,
 }
@@ -33,7 +44,7 @@ impl TextBox {
             range,
             ground: tokens.surface_sunken.into(),
             border: Some(tokens.line.into()),
-            reach: 0.15,
+            reach: 0.,
             height: 1.4,
         }
     }

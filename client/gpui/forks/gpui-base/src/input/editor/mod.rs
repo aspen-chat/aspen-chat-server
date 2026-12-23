@@ -86,6 +86,7 @@ impl EditorLineNumberRenderer for () {
             background_color: None,
             underline: None,
             strikethrough: None,
+            spacing: gpui::RunSpacing::default(), // Aspen fork
         };
         window.text_system().shape_line(
             label,

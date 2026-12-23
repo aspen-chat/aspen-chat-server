@@ -526,6 +526,13 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Aspen fork: sets the room after each letter of this element's text, in ems of its size,
+    /// as CSS's `letter-spacing`.
+    fn letter_spacing(mut self, em: f32) -> Self {
+        self.text_style().letter_spacing = Some(em);
+        self
+    }
+
     /// Sets the font weight of this element
     ///
     /// This value cascades to its child elements.

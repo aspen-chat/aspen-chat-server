@@ -118,6 +118,16 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
   - The spaces a left-to-right row breaks at hang past the row's width (`Clusters::row_of`), as a
     browser's do. 0.3.0 counts them, so in a centred or right-aligned paragraph every row but the
     last stands off its line by a space.
+  - A run of text takes room beyond its glyphs where its `TextRun::spacing` (`RunSpacing`) says:
+    after each of its grapheme clusters, as CSS's `letter-spacing` (`TextStyle::letter_spacing`,
+    which `Styled::letter_spacing` sets and `TextStyle::run_spacing` gives a run), and at its two
+    ends, as an inline box's padding and border (the client's inline code). The room is added to the
+    clusters' widths (`Clusters::space`), so wrapping, carets, hit tests, and selections count it
+    with the cluster it is added to; a run's ends fall on the lines it starts and ends in, at the
+    logical start and end of right-to-left text, and the layout cache tells lines apart by their
+    spacing. Where the text system gives no glyph metrics (Windows), no room is added. Upstream has
+    no spacing: text takes its glyphs' advances alone. `clusters::tests` and `spacing_tests` hold
+    it.
   - What is drawn over the window (`deferred`: a dialog, a menu, a popover) is painted in the text
     style it was laid out in (`Window::paint_deferred_draws`). 0.3.0 lays it out in the style of the
     element that deferred it but paints it in none, and text is aligned as it is painted, so in a
@@ -807,7 +817,11 @@ rm Cargo.lock
   - the arrow keys follow the paragraph's direction (`arrows_mirrored`) in either layout direction,
     as Chromium moves a caret in a line whose direction is `auto`. Upstream mirrors them only when
     the app's layout direction is right to left, so in a left-to-right app Right moves backwards
-    through a right-to-left paragraph's drawing.
+    through a right-to-left paragraph's drawing;
+  - a field's text takes the room its style's letter spacing gives it (`TextStyle::run_spacing`,
+    from the `gpui` fork). The runs it shapes for other things (line numbers, invisibles,
+    completions, a code editor's measurements and wrapping) take none (`RunSpacing::default()`), so
+    a field that wraps is measured unspaced.
 
   And in the input's spelling (`src/input/base/spelling.rs`), which upstream checks only in an input
   given a checker, at once:
@@ -1294,6 +1308,8 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
     trigger too (`DropdownMenuPopover::beside`).
   - `TabBar::wraps` has a bar's tabs go on in another row where one has no room for them, as the
     activity tabs do on a phone; 1.0.0's scroll, which hides the last with nothing to say so.
+  - The two runs it shapes itself, a diff's line numbers' widths and an input gutter's labels, take
+    no room beyond their glyphs (`RunSpacing::default()`, from the `gpui` fork).
   - An icon-only `Button`'s name and its tooltip are one text: a name given alone
     (`accessibility_label`) is shown as its tooltip too, and a tooltip differing from the name fails
     a debug assertion; a hint goes in `accessibility_description`, which is new. A tooltip that

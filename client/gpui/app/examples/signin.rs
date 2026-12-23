@@ -7,7 +7,8 @@
 //!   authenticator is set up and its recovery codes dismissed, then the verification screen until
 //!   the mailed code is typed.
 //! - Sign-in and security, and a sign-in code typed on this signed-in device for another, and
-//!   this device's code typed on another, each confirmed here.
+//!   this device's code typed on another, each confirmed here, the code shown spaced apart as the
+//!   TypeScript client's is (`tracking-widest`).
 //! - Signing in with the password and an authenticator code; resetting the password by email,
 //!   which ends every sign-in and removes the recent authenticator, then signing in with it.
 //! - A signed-out device's code, approved from another device, signing it in.
@@ -266,6 +267,7 @@ fn main() {
     });
     linger(&mut cx, first, Duration::from_millis(500));
     save(&mut cx, first, &directory, "device-link-offer");
+    spaced_apart(&mut cx, first, &user_code);
     let tablet = support::client(&io, &origin);
     let typed = normalize_user_code(&user_code).expect("the code shown reads as a code");
     let taken = block_on(tablet.enter_device_link_code(&typed, "Driver tablet"))
@@ -573,6 +575,43 @@ fn click_button(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &st
     cx.update_window(window, |_, window, cx| {
         let button = find_with_role(window, label, Role::Button);
         click(window, &button, cx);
+    })
+    .unwrap();
+}
+
+/// Fails unless the device link's code shown, `code`, takes the room `tracking-widest` gives it: a
+/// tenth of its size after each character, in the code font at `text-2xl`, semibold.
+fn spaced_apart(cx: &mut HeadlessAppContext, window: AnyWindowHandle, code: &str) {
+    cx.update_window(window, |_, window, cx| {
+        let shown = by_id(window, "device-link-user-code")
+            .expect("the code shown")
+            .bounds()
+            .size
+            .width;
+        let size = rems(1.5).to_pixels(window.rem_size());
+        let mut font = aspen_gpui::fonts::code(cx);
+        font.weight = FontWeight::SEMIBOLD;
+        let width = |letter: f32| {
+            let run = TextRun {
+                len: code.len(),
+                font: font.clone(),
+                spacing: RunSpacing {
+                    letter,
+                    ..RunSpacing::default()
+                },
+                ..TextRun::default()
+            };
+            window
+                .text_system()
+                .shape_line(code.to_owned().into(), size, &[run], None)
+                .width
+        };
+        let (spaced, unspaced) = (width(0.1), width(0.));
+        println!("the code shown: {shown:?} wide, {spaced:?} spaced, {unspaced:?} unspaced");
+        assert!(
+            (shown - spaced).abs() < px(1.),
+            "the code shown is {shown:?} wide, not {spaced:?} as spaced ({unspaced:?} unspaced)"
+        );
     })
     .unwrap();
 }

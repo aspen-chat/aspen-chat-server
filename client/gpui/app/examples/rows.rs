@@ -1462,6 +1462,7 @@ fn check_weights(
                 background_color: None,
                 underline: None,
                 strikethrough: None,
+                spacing: RunSpacing::default(),
             };
             window
                 .text_system()

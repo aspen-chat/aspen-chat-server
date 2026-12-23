@@ -16,6 +16,7 @@ use super::rows::{RowKey, Rows, drag_handle, row_key};
 use super::{CarriedRow as _, Home, with_menu};
 use crate::copy_id::{self, IdThing};
 use crate::failure::say_failure;
+use crate::fonts::Tracking as _;
 use crate::icons::{Icon, Weight};
 use crate::joining::bootstrapped;
 use crate::layout::IconButton as _;
@@ -769,6 +770,7 @@ impl Home {
                     .cursor_pointer()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .tracking_wide()
                     .text_color(tokens.ink_faint)
                     .test_support()
                     .track_focus(&focus)

@@ -309,6 +309,22 @@ pub trait CodeFont: Styled + Sized {
 
 impl<E: Styled> CodeFont for E {}
 
+/// Spaces an element's letters apart as the TypeScript client's Tailwind classes do, by the share
+/// of the text's size each letter takes after it (the gpui fork's `Styled::letter_spacing`).
+pub trait Tracking: Styled + Sized {
+    /// `tracking-wide`: small capitals' labels and headings.
+    fn tracking_wide(self) -> Self {
+        self.letter_spacing(0.025)
+    }
+
+    /// `tracking-widest`: a code read or typed a character at a time.
+    fn tracking_widest(self) -> Self {
+        self.letter_spacing(0.1)
+    }
+}
+
+impl<E: Styled> Tracking for E {}
+
 /// The font of `role`'s text where `chosen` (an alias) is chosen, for a reader of `locale`, as
 /// the TypeScript client's `--font-sans` and `--font-mono` stacks list them: the chosen family,
 /// then Aspen's own face, so a chosen family never changes which face draws what it lacks; for

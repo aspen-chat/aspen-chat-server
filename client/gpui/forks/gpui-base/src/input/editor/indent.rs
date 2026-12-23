@@ -101,6 +101,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 background_color: None,
                 strikethrough: None,
                 underline: None,
+                spacing: gpui::RunSpacing::default(), // Aspen fork
             }],
             None,
         );

@@ -17,7 +17,7 @@ use crate::person_menu;
 use crate::profile_card::Place;
 use crate::selectable::SelectableLine;
 use crate::sideways::Sideways;
-use crate::text_boxes::{BoxedText, TextBox};
+use crate::text_boxes::{self, BoxedText, TextBox};
 use crate::theme::ActiveTokens as _;
 use crate::tip::Tip as _;
 use aspen_client_core::i18n::{self, holds_right_to_left, reads_right_to_left, tr};
@@ -1670,6 +1670,11 @@ impl Drawer<'_, '_> {
                 thickness: px(1.),
                 color: Some(color),
             }),
+            spacing: if code {
+                text_boxes::CODE_EDGES
+            } else {
+                RunSpacing::default()
+            },
         }
     }
 }
