@@ -1,5 +1,7 @@
 // A dialog that holds enough to fill a phone's screen fills it, edge to edge but for what the
-// system draws over the edges, and a small one keeps its margins.
+// system draws over the edges, and a small one keeps its margins. Whether a screen is a phone's is
+// its pointer's to say, whatever its size: a wide page with only a finger fills, and a narrow one
+// with a mouse keeps the margins.
 
 import assert from "node:assert/strict";
 import { Finger, PHONE } from "../touch.mjs";
@@ -18,12 +20,42 @@ async function ground(app) {
   return { title, corners };
 }
 
+/** Whether the open dialog reaches the page's start edge: the ground beside its X, inside it, is
+ *  the colour at the edge level with the X. */
+async function reaches_the_edge(app) {
+  const close = await app.find("Close", "Button");
+  const { width, height } = app.page.viewportSize();
+  const y = close.middle.y / height;
+  const [edge, inside] = await app.colours({ x: 0, y: 0, width, height }, [
+    [1 / width, y],
+    [(close.bounds.x - 4) / width, y],
+  ]);
+  return String(edge) === String(inside);
+}
+
 async function put_away(app, dialog) {
   await app.page.keyboard.press("Escape");
   await app.gone(dialog, "Dialog");
 }
 
 export default async function filling({ signed_in }) {
+  for (const [what, context, fills] of [
+    [
+      "a wide page with only a finger",
+      { viewport: { width: 1280, height: 800 }, hasTouch: true, isMobile: true },
+      true,
+    ],
+    ["a narrow page with a mouse", { viewport: PHONE.viewport }, false],
+  ]) {
+    const page = await signed_in("/", context);
+    await page.press("Settings", "Button");
+    await page.find("Settings", "Dialog");
+    await page.shot(what.replaceAll(" ", "-"));
+    assert.equal(await reaches_the_edge(page), fills, `Settings on ${what}`);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  }
+
   const app = await signed_in("/", PHONE);
   const finger = await Finger.on(app);
 
