@@ -1703,6 +1703,18 @@ which `client/AGENTS.md` describes).
   responder later changes: the window is made key before the adapter is made, and upstream's adapter
   goes on thinking the view unfocused.
 
+  It reports the system's Text size (System Settings > Accessibility > Display > Text size) through
+  the `gpui` fork's `Platform::text_scale_factor` and `on_text_scale_factor_change` (`text_size`),
+  where upstream reports none. macOS documents no way for an AppKit app to read it, so the platform
+  reads what the setting writes: `com.apple.universalaccess`'s `FontSizeCategory`, whose `global`
+  names one of 15 notches. Each notch's factor is the body size Apple's own apps give it, measured
+  (9 to 42 pt), over the default notch's 13 pt; the default, an absent value, and a name no notch
+  has are 1. The value is read through an `NSUserDefaults` suite of the domain, which a launch
+  argument (`-FontSizeCategory '{global = AX2;}'`) overrides, and followed by key-value observing
+  the suite, which hears System Settings' writes. Moving the slider writes more than once a notch,
+  so a change is read again 100 ms after it is first heard (`SETTLE`) and reported only when the
+  factor differs. A headless platform reports 1, as Linux's does.
+
   Its pasteboard's tests hold a copied picture too: written as `public.png`, which other apps paste,
   and read back whole (`a_copied_picture_reads_back`).
 
@@ -1723,8 +1735,15 @@ way and asks it to quit the app from that loop, as the Dock's Quit arrives: the 
 and keeps running, stays, is asked again, and quits by answering. `tests/focus.rs` opens a window
 with a field focused, makes the app active so the window is key, and asks `NSApplication` what has
 focus, as the system's accessibility server does for a screen reader, until it answers with the
-field. `runtime_shaders` compiles the Metal shaders at run time, for a Mac without Xcode's Metal
-Toolchain. CI runs all three in `gpui-macos`:
+field. `tests/text_size.rs` follows a domain of the test's own
+(`com.aspen-chat.gpui-platform-macos.text-size-test`) that the test binary, started again, writes,
+as System Settings writes `com.apple.universalaccess`: each change is reported, a notch written
+again is not, a burst of five writes 10 ms apart, each heard as it is made, is reported once, at its
+last, and a removed value is the default; the domain's plist is deleted before and after. It then
+starts itself with the setting as a launch argument and checks the platform reports it. The Mac's
+own settings are never written, and the launch argument stands in front of the Mac's setting.
+`runtime_shaders` compiles the Metal shaders at run time, for a Mac without Xcode's Metal Toolchain.
+CI runs all four in `gpui-macos`:
 
 ```sh
 cd client/gpui/forks/gpui_platform_macos

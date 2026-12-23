@@ -354,3 +354,10 @@ harness = false
 name = "focus"
 path = "tests/focus.rs"
 harness = false
+
+# Aspen fork: the system's Text size, followed live and given at launch (`tests/text_size.rs`), on
+# AppKit's main thread.
+[[test]]
+name = "text_size"
+path = "tests/text_size.rs"
+harness = false

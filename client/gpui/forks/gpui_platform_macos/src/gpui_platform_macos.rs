@@ -11,6 +11,8 @@ mod keyboard;
 mod pasteboard;
 mod quick_look;
 mod system_notifications;
+/// Aspen fork: the system's Text size, which the platform reports and follows.
+pub mod text_size;
 
 #[cfg(feature = "screen-capture")]
 mod screen_capture;

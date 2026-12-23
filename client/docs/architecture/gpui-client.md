@@ -866,8 +866,11 @@ and holds the view by the row at its top and an offset into it. It does what the
   and KDE Plasma writes through `kde-gtk-config`; under X11 desktops fold it into `Xft.dpi`, which
   GPUI draws the whole window at, so the factor stays 1. In a browser it is the text size its reader
   chose, read from the page's root font size (the `gpui_platform_web` fork's `RootFont`), which the
-  page sets nothing of. macOS and Windows report none. Controls of a fixed height in pixels
-  (gpui-kit's buttons and fields) do not grow with it, so at large factors their labels are cut.
+  page sets nothing of. On macOS it is Accessibility's Text size, read from what the setting writes
+  (`com.apple.universalaccess`'s `FontSizeCategory`, the `gpui_platform_macos` fork's `text_size`),
+  each notch's factor being the body size Apple's own apps give it over the default's 13 pt (9 to 42
+  pt), followed live. Windows reports none. Controls of a fixed height in pixels (gpui-kit's buttons
+  and fields) do not grow with it, so at large factors their labels are cut.
 
 What differs from the TypeScript client:
 
