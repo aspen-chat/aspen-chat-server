@@ -29,7 +29,8 @@
 //! - **A command's deployments**: an account that uses no other deployment, in a window of its
 //!   own, has a command that takes one open in its message box; signing in at the other
 //!   deployment from another device offers it there, and leaving it from another device takes it
-//!   away, the box untouched between.
+//!   away for good, from the home's list too, while the app was signing in there itself, the box
+//!   untouched between.
 //! - **Routes**: an app link to the other deployment's channel, or to its DM, under
 //!   `/at/{domain}`, opens it there.
 //!
@@ -504,8 +505,28 @@ fn command_deployments(
         "the deployment left, no longer offered",
         |window| offered(window).is_empty() && form(window),
     );
+    // The app, following the other device's sign-in there, may be signing in there itself as it
+    // is left; that takes it a second or two. Once done, the deployment is left still, at home and
+    // in the form.
+    linger(cx, window, LEFT_FOR_GOOD);
+    let listed = block_on(elsewhere.call(operations::list_foreign_deployments()))
+        .expect("listing the other deployments")
+        .data;
+    assert!(
+        listed.is_empty(),
+        "the home lists the deployment left again"
+    );
+    assert_eq!(
+        offers(cx),
+        Vec::<String>::new(),
+        "the deployment left is offered again"
+    );
     save(cx, window, directory, "command-deployment-lost");
 }
+
+/// Longer than the app takes to sign in at another deployment, in a debug build on a busy
+/// machine.
+const LEFT_FOR_GOOD: Duration = Duration::from_secs(5);
 
 /// What the user chooses to show is set on both deployments.
 fn status(

@@ -255,11 +255,7 @@ impl<S: DeploymentSync> Deployments<S> {
             .map(|entry| entry.status);
         if used {
             if matches!(status, None | Some(DeploymentStatus::Failed)) {
-                let deployments = self.clone();
-                let (domain, generation) = (domain.to_owned(), self.0.generation.get());
-                self.spawn(async move {
-                    let _ = deployments.open(domain, None, generation).await;
-                });
+                self.open_later(domain);
             }
             return;
         }
@@ -305,6 +301,34 @@ impl<S: DeploymentSync> Deployments<S> {
     ) -> Result<ForeignDeployment<S>, Refusal> {
         let (id, client) = self.connecting(&domain);
         self.publish();
+        self.opening(domain, id, client, invite_code, generation)
+            .await
+    }
+
+    /// Opens `domain` with no invite, its entry made now: a word that it was left, heard before
+    /// the work begins, finds the entry to close.
+    fn open_later(&self, domain: &str) {
+        let (id, client) = self.connecting(domain);
+        self.publish();
+        let deployments = self.clone();
+        let (domain, generation) = (domain.to_owned(), self.0.generation.get());
+        self.spawn(async move {
+            let _ = deployments
+                .opening(domain, id, client, None, generation)
+                .await;
+        });
+    }
+
+    /// Signs in at `domain` with the entry `id`, made by [`Self::connecting`], and starts its
+    /// sync.
+    async fn opening(
+        &self,
+        domain: String,
+        id: u64,
+        client: Client,
+        invite_code: Option<String>,
+        generation: u64,
+    ) -> Result<ForeignDeployment<S>, Refusal> {
         // With a session held there, the sync starts beside the read of the ways to sign in,
         // which its bootstrap shares and which keeps it from installing anything from a
         // deployment sharing no protocol version (`Sync::read_bootstrap`).
@@ -313,6 +337,11 @@ impl<S: DeploymentSync> Deployments<S> {
             let methods = client.auth_methods().await.map_err(Refusal::Refused)?;
             if !protocol::compatible(&methods.protocol) {
                 return Err(Refusal::Incompatible);
+            }
+            // The home records each deployment it asserts the user to: asked once the deployment
+            // was left, from here or from another device, it would be listed again.
+            if !self.is_open(&domain, id) {
+                return Err(Refusal::Left);
             }
             if client.session().is_none() {
                 self.acquire(&domain, id, &client, invite_code).await?;
@@ -374,6 +403,15 @@ impl<S: DeploymentSync> Deployments<S> {
         };
         sync.start();
         true
+    }
+
+    /// Whether the entry `id` is `domain`'s still, not being left.
+    fn is_open(&self, domain: &str, id: u64) -> bool {
+        self.0
+            .entries
+            .borrow()
+            .get(domain)
+            .is_some_and(|entry| entry.id == id && !entry.leaving)
     }
 
     /// The entry for `domain`, made now or marked connecting again, and its client.
@@ -470,11 +508,7 @@ impl<S: DeploymentSync> Deployments<S> {
             (self.0.options.sync_stopped)(&sync);
         }
         if again {
-            let deployments = self.clone();
-            let (domain, generation) = (domain.to_owned(), self.0.generation.get());
-            self.spawn(async move {
-                let _ = deployments.open(domain, None, generation).await;
-            });
+            self.open_later(domain);
         } else {
             self.publish();
         }

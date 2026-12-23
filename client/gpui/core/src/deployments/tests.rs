@@ -419,6 +419,53 @@ fn following_the_home_signs_in_or_out_and_leaves_alone_what_is_in_use() {
     assert_eq!(h.deployments.list().len(), 1);
 }
 
+/// Whether the home was asked to assert the user to any deployment.
+fn asserted(h: &Harness) -> bool {
+    h.home
+        .paths()
+        .iter()
+        .any(|sent| sent == "/api/v1/auth/assertions")
+}
+
+#[test]
+fn a_deployment_left_before_following_it_begins_is_not_signed_in_to() {
+    let mut h = harness(&[], welcoming);
+    h.start();
+    // Both words are heard before the work of the first begins, as in one batch of events.
+    h.deployments.follow("b.example", true);
+    assert_eq!(h.status("b.example"), Some(DeploymentStatus::Connecting));
+    h.deployments.follow("b.example", false);
+    h.pool.run_until_stalled();
+    assert!(h.deployments.list().is_empty());
+    // An assertion would list it at home again.
+    assert!(!asserted(&h));
+}
+
+#[test]
+fn a_deployment_left_while_following_it_is_under_way_is_not_signed_in_to() {
+    // The word that it was left comes while the ways to sign in there are asked for.
+    let leaving: Rc<RefCell<Option<Deployments<FakeSync>>>> = Rc::default();
+    let mut h = harness(&[], {
+        let leaving = Rc::clone(&leaving);
+        move |domain, request| {
+            if path(request) == "/api/v1/auth/methods"
+                && let Some(deployments) = leaving.borrow_mut().take()
+            {
+                deployments.follow(domain, false);
+            }
+            welcoming(domain, request)
+        }
+    });
+    h.start();
+    *leaving.borrow_mut() = Some(h.deployments.clone());
+    h.deployments.follow("b.example", true);
+    h.pool.run_until_stalled();
+    assert!(h.deployments.list().is_empty());
+    assert_eq!(h.sent_to("b.example"), ["/api/v1/auth/methods"]);
+    // An assertion would list it at home again.
+    assert!(!asserted(&h));
+}
+
 #[test]
 fn leaving_signs_out_there_and_asks_the_home_to_forget_it() {
     let mut h = harness(&["b.example", "c.example"], welcoming);
