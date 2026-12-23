@@ -133,8 +133,14 @@ impl WgpuAtlas {
     /// about to be drawn.
     #[cfg(target_family = "wasm")]
     pub fn fill_live_images(&self, scene: &gpui::Scene) {
-        let queue = Arc::clone(&self.state.lock().backend.queue);
-        self.live.lock().fill(&queue, scene);
+        let (device, queue) = {
+            let state = self.state.lock();
+            (
+                Arc::clone(&state.backend.device),
+                Arc::clone(&state.backend.queue),
+            )
+        };
+        self.live.lock().fill(&device, &queue, scene);
     }
 
     /// Aspen fork: notes that the frame the live images were brought up to date for is submitted.

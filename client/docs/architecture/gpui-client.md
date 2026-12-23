@@ -3490,11 +3490,13 @@ A picture made full screen makes the whole page full screen, and the browser's o
 Escape, leaves both.
 
 A page that cannot draw every frame drops them from the picture. Frames of several videos that come
-between two of the window's are presented together, and no frame is presented for a video while the
-GPU still draws the last, so a key press waits for one frame at most, not for a queue of them. The
-page's own part is small: about 0.5 ms for each frame of a 1080p share, and 1 ms for nine cameras.
-With no GPU, where one frame of a full HD window takes some 60 ms of every processor core, a share
-is drawn at about 15 frames a second and a key press is still heard within a millisecond.
+between two of the window's are presented together, and no video's frame is given to the GPU while
+it still draws the last: no frame is presented for a video alone, and one the window draws meanwhile
+for anything else keeps the picture it has. So a key press waits for one frame at most, not for a
+queue of them, nor for a copy of a video's frame ahead of it. The page's own part is small: about
+0.5 ms for each frame of a 1080p share, and 1 ms for nine cameras. With no GPU, where one frame of a
+full HD window takes some 60 ms of every processor core, a share is drawn at about 15 frames a
+second and a key press is still heard within a millisecond.
 
 A person's camera and voice are in step, and a shared screen and its sound: the browser holds the
 two tracks of one stream to each other, and the app adds about as little to either. A frame the
