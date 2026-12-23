@@ -41,6 +41,7 @@ use aspen_client_io::Io;
 use aspen_wire::channel::ChannelType;
 use aspen_wire::deployment::DeploymentPermission;
 use aspen_wire::{ChannelId, CommunityId, IconId, RoleId, UserId};
+use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogEntrance;
 use gpui_kit::component::menu::PopupMenuItem;
@@ -567,12 +568,7 @@ impl ProfileCard {
         if self.member == Some(false) {
             return None;
         }
-        let heading = div()
-            .text_xs()
-            .font_weight(FontWeight::SEMIBOLD)
-            .tracking_wide()
-            .text_color(tokens.ink_faint)
-            .child(tr::profile::roles());
+        let heading = section_heading("card-roles-heading", tr::profile::roles(), cx);
         let Some(held) = held else {
             // Read once the membership's read answers; until then, what is held stands in.
             return Some(
@@ -692,7 +688,30 @@ impl ProfileCard {
     }
 }
 
-/// A small badge beside a name: Bot, or System.
+/// A heading of one of the card's sections (Bio, Roles), small and in capitals
+/// (`uppercase`); a level under the person's name, which heads the card.
+fn section_heading(id: &'static str, text: String, cx: &App) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Heading)
+        .aria_level(4)
+        .aria_label(text.clone())
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .tracking_wide()
+        .text_color(cx.tokens().ink_faint)
+        .child(capitals(&text))
+        .test_support()
+}
+
+/// `text` in capitals (`uppercase`), as it is drawn.
+fn capitals(text: &str) -> impl IntoElement + use<> {
+    let shown = SharedString::from(text.to_uppercase());
+    shown.clone().test_text(shown)
+}
+
+/// The mark beside a bot's or the system account's name, wherever it is named (`BotBadge`,
+/// `SystemBadge`): its name is read as written, and shown in capitals (`uppercase`).
 pub(crate) fn badge(id: impl Into<ElementId>, text: String, cx: &App) -> impl IntoElement {
     let tokens = cx.tokens();
     div()
@@ -700,14 +719,17 @@ pub(crate) fn badge(id: impl Into<ElementId>, text: String, cx: &App) -> impl In
         .role(Role::Label)
         .aria_label(text.clone())
         .flex_none()
+        .self_center()
         .px_1()
+        .py(px(1.))
         .rounded_sm()
         .bg(tokens.accent_soft)
-        .text_color(tokens.ink)
-        .text_xs()
+        .text_color(tokens.accent_strong)
+        .text_size(px(10.))
+        .line_height(relative(1.))
         .font_weight(FontWeight::SEMIBOLD)
         .tracking_wide()
-        .child(text)
+        .child(capitals(&text))
         .test_support()
 }
 
@@ -913,14 +935,7 @@ impl Render for ProfileCard {
                 .p_2()
                 .rounded_md()
                 .bg(tokens.surface_sunken)
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .tracking_wide()
-                        .text_color(tokens.ink_faint)
-                        .child(tr::profile::bio()),
-                )
+                .child(section_heading("card-bio-heading", tr::profile::bio(), cx))
                 .child(div().text_sm().child(bio))
         });
         let roles = self.roles(&name, cx);

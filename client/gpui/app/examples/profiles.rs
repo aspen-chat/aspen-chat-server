@@ -31,7 +31,7 @@ use aspen_client_core::preferences::{
 use aspen_client_core::presence::{DURATIONS, duration_name, status_name};
 use aspen_client_io::Io;
 use aspen_gpui::settings::Section;
-use aspen_gpui::theme::{ContrastChoice, Look, Palette, SchemeChoice};
+use aspen_gpui::theme::{ActiveTokens as _, ContrastChoice, Look, Palette, SchemeChoice};
 use aspen_wire::message_enum::User;
 use aspen_wire::notification_setting::NotificationLevel;
 use aspen_wire::user::{PresenceOverride, UserOnlineStatus};
@@ -463,6 +463,7 @@ fn card_from_a_message(
     })
     .unwrap();
     card_of(cx, window, NICKNAME);
+    capitals(cx, window, "card-roles-heading", &tr::profile::roles());
     save(cx, window, directory, "card-message");
     // The picture is as wide as the card less its dots, which stand beside it, the names
     // beneath it.
@@ -745,6 +746,7 @@ fn system_card(
     });
     card_of(cx, window, &name);
     wait_for(cx, window, &tr::system::badge());
+    badged(cx, window, "card-system");
     for withheld in [
         tr::profile::message(),
         tr::blocking::block(),
@@ -765,6 +767,76 @@ fn system_card(
     save(cx, window, directory, "card-system");
     press(cx, window, "escape");
     settle(cx, window, "the card closed", |window| !card_open(window));
+}
+
+/// Checks that the element `id` names reads `words`, and draws them in capitals, as the
+/// TypeScript client's `uppercase` shows them.
+fn capitals(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: &str, words: &str) {
+    settle(cx, window, id, |window| {
+        window
+            .elements()
+            .iter()
+            .any(|element| within(element, id) && element.label() == Some(words))
+    });
+    cx.update_window(window, |_, window, _| {
+        let drawn: Vec<String> = gpui_kit::base::test_support::texts(window)
+            .iter()
+            .filter(|text| {
+                text.path().iter().any(|on| match on {
+                    ElementId::Name(name) => name.as_ref() == id,
+                    _ => false,
+                })
+            })
+            .map(|text| text.text().to_owned())
+            .collect();
+        assert_eq!(drawn, [words.to_uppercase()], "{id} draws {drawn:?}");
+    })
+    .unwrap();
+}
+
+/// Checks the Bot or System badge `id` names, as the TypeScript client's `BotBadge` draws it: in
+/// capitals, 10 pixels high on lines as high (`text-[10px] leading-none`) within a pixel above and
+/// below, in the strong accent on the soft one.
+fn badged(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: &str) {
+    let (badge, words, scale, strong, ink) = cx
+        .update_window(window, |_, window, cx| {
+            let badge = window.find(id.to_owned());
+            let words = badge.label().expect("the badge's name").to_owned();
+            let tokens = cx.tokens();
+            (
+                badge.bounds(),
+                words,
+                window.scale_factor(),
+                tokens.accent_strong,
+                tokens.ink,
+            )
+        })
+        .unwrap();
+    capitals(cx, window, id, &words);
+    assert!(
+        (badge.size.height - px(12.)).abs() <= px(0.5),
+        "the badge is {:?} high, not a 10px line and a pixel above and below",
+        badge.size.height
+    );
+    let shot = cx.capture_screenshot(window).unwrap();
+    let channels = |color: Rgba| [color.r, color.g, color.b].map(|c| c * 255.);
+    let distance = |pixel: &image::Rgba<u8>, to: [f32; 3]| {
+        (0..3)
+            .map(|c| (f32::from(pixel.0[c]) - to[c]).abs())
+            .fold(0., f32::max)
+    };
+    let (strong, ink) = (channels(strong), channels(ink));
+    let device = |at: Pixels| (f32::from(at) * scale) as u32;
+    let nearest = (device(badge.left())..device(badge.right()))
+        .flat_map(|x| (device(badge.top())..device(badge.bottom())).map(move |y| (x, y)))
+        .map(|(x, y)| shot.get_pixel(x, y))
+        .min_by(|a, b| distance(a, strong).total_cmp(&distance(b, strong)))
+        .expect("the badge is on the window");
+    assert!(
+        distance(nearest, strong) <= 24. && distance(nearest, strong) < distance(nearest, ink),
+        "the badge's letters are drawn {:?}, not the strong accent {strong:?}",
+        nearest.0
+    );
 }
 
 /// Back to the seeded community's general channel.

@@ -163,7 +163,11 @@ export default async function auditing({ name, operator, open, signed_in }) {
   await audit(app, "person-menu");
   await escape(app, "Copy username", "MenuItem");
   await on_someone();
-  await app.find(/^Profile of /);
+  const card = await app.find(/^Profile of /);
+  // Its sections' headings are a level under the person's name, which heads it.
+  const named = await app.find(card.name.replace(/^Profile of /, ""), "Heading");
+  const roles = await app.find("Roles", "Heading");
+  assert.deepEqual([named.aria.level, roles.aria.level], [3, 4], "the card's heading levels");
   await audit(app, "profile-card");
   await escape(app, /^Profile of /);
 

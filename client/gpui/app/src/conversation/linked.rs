@@ -9,7 +9,6 @@ use super::Conversation;
 use crate::attachments::{self, MediaDrawing, MessageMenu, OnMedia};
 use crate::avatar::{AvatarSize, avatar};
 use crate::blocking::hidden_message;
-use crate::fonts::Tracking as _;
 use crate::icons::Icon;
 use crate::link_cards::{self, CardDrawing};
 use crate::markdown::{self, Drawing};
@@ -139,7 +138,7 @@ impl Conversation {
                     )
                     .child(name),
             )
-            .children(badge.map(|badge| badge_mark(badge, cx)))
+            .children(badge.map(|badge| crate::profile_card::badge("linked-badge", badge, cx)))
             .child(jump);
         if store.silenced(linked.author) {
             return frame(inner().child(head).child(hidden_message(cx)), cx).into_any_element();
@@ -291,19 +290,4 @@ fn skeleton(link: MessageId, cx: &App) -> AnyElement {
     .aria_label(tr::reports::embed_loading())
     .aria_busy(true)
     .into_any_element()
-}
-
-/// The mark beside a bot's or the system account's name (`BotBadge`, `SystemBadge`).
-fn badge_mark(text: String, cx: &App) -> Div {
-    let tokens = cx.tokens();
-    div()
-        .px_1()
-        .rounded_sm()
-        .bg(tokens.accent_soft)
-        .text_color(tokens.accent_strong)
-        .text_size(px(10.))
-        .line_height(relative(1.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .tracking_wide()
-        .child(text.to_uppercase())
 }
