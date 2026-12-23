@@ -639,6 +639,16 @@ servers; the rules above that name React, Tailwind, or a browser API are the Typ
   says so and checks nothing, which `ASPEN_SHELL_REQUIRED` makes a failure. A change to
   `desktop/src/`, to `aspen_gpui::background` or `sounds`, or to the `gpui_platform_linux` fork runs
   it.
+- **A Linux touchscreen.** `python3 gpui/desktop/linux/touch/check.py <origin> <directory>` (from
+  `client/`) runs the same release app in the same sandbox, on a desktop whose only pointing device
+  is a touchscreen KWin's emulated input server gives, once on Wayland and once on X11 through
+  Xwayland, and fails where a finger's behaviour is missing: the app touch-only; a tap opening and
+  closing Settings; a long press opening a message's actions; a drag scrolling the messages and
+  selecting nothing; and a drag moving the window by its title bar and widening it from its edge.
+  `<directory>/transcript.txt` says what each screen did. The deployment is as the Orca check's. It
+  needs KWin 6 with Xwayland, `libei`, bubblewrap, at-spi2-core, and Python's `dbus` and `gi`;
+  without one it says so and checks nothing, which `ASPEN_TOUCH_REQUIRED` makes a failure. A change
+  to touch in the `gpui`, `gpui_platform_linux`, or gpui-component forks runs it.
 - **Calls.** Calls need the WebRTC library `scripts/webrtc_build.py build --platform linux` builds
   into `target/webrtc/linux-x64/` at the repository root (about a minute and a half once the Android
   checkout is there); without it `aspen_client_webrtc` builds without calls, and its loopback test

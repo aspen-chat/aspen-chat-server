@@ -19,6 +19,8 @@ from sandbox import RUN, RUNTIME, WAYLAND_DISPLAY
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib  # noqa: E402
 
+# Where X servers' sockets are, the sandbox's own.
+X11_SOCKETS = Path("/tmp/.X11-unix")
 # How long a program the check starts is given to end once asked to.
 ENDS_WITHIN = 5.0
 
@@ -29,8 +31,9 @@ def path_of(node: Atspi.Accessible) -> str:
 
 
 class Desktop:
-    def __init__(self, app: Path, client: str):
-        """Starts the compositor and its keyboard, which KWin knows as `client`, for `app`."""
+    def __init__(self, app: Path, client: str, xwayland: bool = False):
+        """Starts the compositor and its keyboard, which KWin knows as `client`, for `app`; with
+        `xwayland`, its X server too, for an app started in `x11_environment`."""
         if Path.cwd() != RUN or os.path.exists("/run/user"):
             raise RuntimeError("a desktop runs in the sandbox alone")
         self.app = app
@@ -38,18 +41,33 @@ class Desktop:
         self.children: dict[str, subprocess.Popen] = {}
         self.focus: Atspi.Accessible | None = None
         (RUN / "log").mkdir(exist_ok=True)
+        if xwayland:
+            # Where KWin makes its X sockets, which it listens on only where it finds this.
+            X11_SOCKETS.mkdir(mode=0o1777, exist_ok=True)
+            X11_SOCKETS.chmod(0o1777)
         # A line at a time, so a run cut short leaves what it did.
         self.transcript = open(RUN / "transcript.txt", "w", buffering=1)  # noqa: SIM115
         self.start(
             "kwin",
             *("kwin_wayland", "--virtual", "--no-lockscreen", "--no-global-shortcuts"),
             *("--socket", WAYLAND_DISPLAY, "--width", "1280", "--height", "900"),
+            *(("--xwayland",) if xwayland else ()),
         )
         self.until("the compositor's socket", (RUNTIME / WAYLAND_DISPLAY).exists)
         self.bus = dbus.SessionBus()
         manager = "org.freedesktop.a11y.Manager"
         self.until("the compositor on the bus", lambda: self.bus.name_has_owner(manager))
         self.keyboard = Keyboard(self.bus, client)
+
+    def x11_environment(self) -> dict[str, str]:
+        """What an app is started with to take the compositor's Xwayland: its display, and no
+        Wayland display, which GPUI would take first. KWin listens for X clients from its start,
+        in the sandbox's own `/tmp`, on the first display free in the network's abstract sockets
+        too, which the sandbox shares, and on the next for its own first connection."""
+        numbers = sorted(int(socket.name[1:]) for socket in X11_SOCKETS.glob("X*"))
+        if not numbers:
+            raise RuntimeError("KWin made no X socket; it was started without Xwayland")
+        return {"DISPLAY": f":{numbers[0]}", "WAYLAND_DISPLAY": ""}
 
     def follow_focus(self) -> None:
         """Starts reading the app's tree, and hearing where focus goes in it."""
@@ -187,9 +205,19 @@ class Desktop:
         def wanted(node: Atspi.Accessible) -> bool:
             return node.get_role_name() == role and (node.get_name() or "").startswith(name)
 
+        return self.first(wanted)
+
+    def first(self, wanted: Callable[[Atspi.Accessible], bool]) -> Atspi.Accessible | None:
+        """The app's deepest node that is `wanted`, if it has one."""
         with contextlib.suppress(GLib.Error):
             return next(self._walk(wanted), None)
         return None
+
+    def every(self, wanted: Callable[[Atspi.Accessible], bool]) -> list[Atspi.Accessible]:
+        """The app's nodes that are `wanted`, the deepest first."""
+        with contextlib.suppress(GLib.Error):
+            return list(self._walk(wanted))
+        return []
 
     def finds(self, name: str, role: str) -> bool:
         """Whether the app has a `role` whose name begins with `name`."""

@@ -1,12 +1,11 @@
-use gpui_util::collections::FxHashMap;
 use std::rc::Rc;
 
 use gpui::{
     Capslock, ClipboardEntry, ClipboardItem, ClipboardString, DispatchEventResult, GestureTuning,
     Image, ImageFormat, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
     MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection,
-    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchEvent, TouchId,
-    TouchPhase, point, px,
+    Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchEvent, TouchPhase,
+    point, px,
 };
 use wasm_bindgen::prelude::*;
 
@@ -91,30 +90,6 @@ pub(crate) struct ClickState {
     last_position: Point<Pixels>,
     last_time: f64,
     current_count: usize,
-}
-
-#[derive(Default)]
-pub(crate) struct TouchIds {
-    next: u64,
-    active: FxHashMap<i32, TouchId>,
-}
-
-impl TouchIds {
-    fn start(&mut self, pointer_id: i32) -> Option<TouchId> {
-        let next = self.next.checked_add(1)?;
-        let touch_id = TouchId(self.next);
-        self.next = next;
-        self.active.insert(pointer_id, touch_id);
-        Some(touch_id)
-    }
-
-    fn active(&self, pointer_id: i32) -> Option<TouchId> {
-        self.active.get(&pointer_id).copied()
-    }
-
-    fn end(&mut self, pointer_id: i32) -> Option<TouchId> {
-        self.active.remove(&pointer_id)
-    }
 }
 
 impl Default for ClickState {
@@ -1628,22 +1603,6 @@ fn mouse_position_in_element(event: &web_sys::MouseEvent) -> Point<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn browser_pointer_id_reuse_gets_a_new_touch_id() {
-        let mut touch_ids = TouchIds::default();
-        let first = touch_ids.start(7).expect("first touch id");
-        let concurrent = touch_ids.start(8).expect("concurrent touch id");
-
-        assert_ne!(first, concurrent);
-        assert_eq!(touch_ids.active(7), Some(first));
-        assert_eq!(touch_ids.end(7), Some(first));
-        assert_eq!(touch_ids.active(7), None);
-
-        let reused = touch_ids.start(7).expect("reused pointer touch id");
-        assert_ne!(reused, first);
-        assert_ne!(reused, concurrent);
-    }
 
     #[test]
     fn shift_is_dropped_only_from_symbol_keys() {

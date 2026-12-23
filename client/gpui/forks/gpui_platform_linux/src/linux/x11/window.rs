@@ -32,7 +32,7 @@ use std::{
     cell::RefCell, ffi::c_void, fmt::Display, num::NonZeroU32, ptr::NonNull, rc::Rc, sync::Arc,
 };
 
-use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
+use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES, XinputFeatures};
 
 x11rb::atom_manager! {
     pub XcbAtoms: AtomsCookie {
@@ -295,6 +295,9 @@ pub struct X11WindowState {
     pub handle: AnyWindowHandle,
     last_insets: [u32; 4],
     accesskit_adapter: Option<accesskit_unix::Adapter>,
+    /// Aspen fork: where on the root window the latest press on this window was, if a finger
+    /// made it rather than a button. A move or resize it asks for follows the finger from there.
+    touch_press: Option<(i32, i32)>,
 }
 
 impl X11WindowState {
@@ -479,7 +482,7 @@ impl X11WindowState {
         scale_factor: f32,
         appearance: WindowAppearance,
         parent_window: Option<X11WindowStatePtr>,
-        supports_xinput_gestures: bool,
+        xinput_features: XinputFeatures,
         is_bgr: bool,
     ) -> anyhow::Result<Self> {
         // Native popups are not implemented on X11 yet. Rejecting lets callers fall back to
@@ -729,7 +732,12 @@ impl X11WindowState {
                 | xinput::XIEventMask::BUTTON_RELEASE
                 | xinput::XIEventMask::ENTER
                 | xinput::XIEventMask::LEAVE;
-            if supports_xinput_gestures {
+            if xinput_features.touch {
+                xi_event_mask |= xinput::XIEventMask::TOUCH_BEGIN
+                    | xinput::XIEventMask::TOUCH_UPDATE
+                    | xinput::XIEventMask::TOUCH_END;
+            }
+            if xinput_features.gestures {
                 // x11rb 0.13 doesn't define XIEventMask constants for gesture
                 // events, so we construct them from the event opcodes (each
                 // XInput event type N maps to mask bit N).
@@ -865,6 +873,7 @@ impl X11WindowState {
                 last_insets: [0, 0, 0, 0],
                 edge_constraints: None,
                 accesskit_adapter: None,
+                touch_press: None,
                 counter_id: sync_request_counter,
                 last_sync_counter: None,
             })
@@ -942,7 +951,7 @@ impl X11Window {
         scale_factor: f32,
         appearance: WindowAppearance,
         parent_window: Option<X11WindowStatePtr>,
-        supports_xinput_gestures: bool,
+        xinput_features: XinputFeatures,
         is_bgr: bool,
     ) -> anyhow::Result<Self> {
         let ptr = X11WindowStatePtr {
@@ -961,7 +970,7 @@ impl X11Window {
                 scale_factor,
                 appearance,
                 parent_window,
-                supports_xinput_gestures,
+                xinput_features,
                 is_bgr,
             )?)),
             callbacks: Rc::new(RefCell::new(Callbacks::default())),
@@ -1026,17 +1035,25 @@ impl X11Window {
             self.0.xcb.ungrab_pointer(x11rb::CURRENT_TIME),
         )?;
 
-        let pointer = get_reply(
-            || "X11 QueryPointer before move/resize of window failed.",
-            self.0.xcb.query_pointer(self.0.x_window),
-        )?;
+        // Aspen fork: a move a finger began starts where the finger is, which the pointer need
+        // not be.
+        let (root_x, root_y) = match state.touch_press {
+            Some(root) => root,
+            None => {
+                let pointer = get_reply(
+                    || "X11 QueryPointer before move/resize of window failed.",
+                    self.0.xcb.query_pointer(self.0.x_window),
+                )?;
+                (pointer.root_x.into(), pointer.root_y.into())
+            }
+        };
         let message = ClientMessageEvent::new(
             32,
             self.0.x_window,
             state.atoms._NET_WM_MOVERESIZE,
             [
-                pointer.root_x as u32,
-                pointer.root_y as u32,
+                root_x as u32,
+                root_y as u32,
                 flag,
                 0, // Left mouse button
                 0,
@@ -1271,6 +1288,12 @@ impl X11WindowStatePtr {
             let mut state = self.state.borrow_mut();
             state.input_handler = Some(input_handler);
         }
+    }
+
+    /// Aspen fork: records whether the latest press on this window was a finger's, at a root
+    /// position, or a button's.
+    pub(crate) fn set_touch_press(&self, root: Option<(i32, i32)>) {
+        self.state.borrow_mut().touch_press = root;
     }
 
     pub fn handle_ime_unmark(&self) {
@@ -1925,11 +1948,13 @@ impl PlatformWindow for X11Window {
     fn start_window_move(&self) {
         const MOVERESIZE_MOVE: u32 = 8;
         self.send_moveresize(MOVERESIZE_MOVE).log_err();
+        self.0.state.borrow().client.cancel_touches();
     }
 
     fn start_window_resize(&self, edge: ResizeEdge) {
         self.send_moveresize(resize_edge_to_moveresize(edge))
             .log_err();
+        self.0.state.borrow().client.cancel_touches();
     }
 
     fn window_decorations(&self) -> gpui::Decorations {

@@ -1,38 +1,11 @@
-"""Keys for the session's own compositor. They go to the emulated input server KWin hands out over
-the session's own bus, so what is typed can reach no other compositor. `libei`, which speaks to it,
-has no Python binding, so its functions are called as they are."""
+"""Keys for the session's own compositor, from a keyboard only it hears (`emulated.py`)."""
 
 from __future__ import annotations
 
-import ctypes
-import select
 import time
-from ctypes import c_bool, c_char_p, c_int, c_uint32, c_uint64, c_void_p
 
 import dbus
-
-# `libei.h`'s names.
-CAPABILITY_KEYBOARD = 1 << 2
-EVENT_DISCONNECT, EVENT_SEAT_ADDED, EVENT_DEVICE_RESUMED = 2, 3, 8
-
-FUNCTIONS = {
-    "ei_new_sender": (c_void_p, [c_void_p]),
-    "ei_configure_name": (None, [c_void_p, c_char_p]),
-    "ei_setup_backend_fd": (c_int, [c_void_p, c_int]),
-    "ei_get_fd": (c_int, [c_void_p]),
-    "ei_dispatch": (None, [c_void_p]),
-    "ei_get_event": (c_void_p, [c_void_p]),
-    "ei_event_get_type": (c_int, [c_void_p]),
-    "ei_event_get_seat": (c_void_p, [c_void_p]),
-    "ei_event_get_device": (c_void_p, [c_void_p]),
-    "ei_event_unref": (c_void_p, [c_void_p]),
-    "ei_device_ref": (c_void_p, [c_void_p]),
-    "ei_device_has_capability": (c_bool, [c_void_p, c_int]),
-    "ei_device_start_emulating": (None, [c_void_p, c_uint32]),
-    "ei_device_keyboard_key": (None, [c_void_p, c_uint32, c_bool]),
-    "ei_device_frame": (None, [c_void_p, c_uint64]),
-    "ei_now": (c_uint64, [c_void_p]),
-}
+from emulated import CAPABILITY_KEYBOARD, Emulated
 
 # Linux's key codes (`input-event-codes.h`), on the US layout the session's compositor starts with.
 CODES = {
@@ -62,53 +35,16 @@ SHIFTED = dict(zip('!@#$%^&*()_+{}:"~|<>?', "1234567890-=[];'`\\,./", strict=Tru
 KEY_SECONDS = 0.012
 
 
-class Keyboard:
+class Keyboard(Emulated):
     def __init__(self, bus: dbus.Bus, client: str):
         """A keyboard for the client KWin knows as `client`."""
-        self.ei = ctypes.CDLL("libei.so.1")
-        for name, (result, arguments) in FUNCTIONS.items():
-            function = getattr(self.ei, name)
-            function.restype, function.argtypes = result, arguments
-        server = dbus.Interface(
-            bus.get_object("org.freedesktop.a11y.Manager", "/org/kde/KWin/EIS/RemoteDesktop"),
-            "org.kde.KWin.EIS.RemoteDesktop",
-        )
-        # 1 asks for a keyboard and nothing else. KWin takes the keyboard away with the cookie.
-        descriptor, self.cookie = server.connectToEIS(dbus.Int32(1))
-        self.context = self.ei.ei_new_sender(None)
-        self.ei.ei_configure_name(self.context, client.encode())
-        if self.ei.ei_setup_backend_fd(self.context, descriptor.take()) != 0:
-            raise RuntimeError("KWin's emulated input server refused the connection")
-        self.device = None
-        end = time.monotonic() + 10
-        while self.device is None:
-            if time.monotonic() > end:
-                raise RuntimeError("KWin gave no keyboard")
-            select.select([self.ei.ei_get_fd(self.context)], [], [], 0.5)
-            self._read()
-        time.sleep(0.2)
-
-    def _read(self) -> None:
-        self.ei.ei_dispatch(self.context)
-        while event := self.ei.ei_get_event(self.context):
-            kind = self.ei.ei_event_get_type(event)
-            if kind == EVENT_SEAT_ADDED:
-                seat = c_void_p(self.ei.ei_event_get_seat(event))
-                self.ei.ei_seat_bind_capabilities(seat, c_int(CAPABILITY_KEYBOARD), None)
-            elif kind == EVENT_DEVICE_RESUMED:
-                device = self.ei.ei_event_get_device(event)
-                if self.ei.ei_device_has_capability(device, CAPABILITY_KEYBOARD):
-                    self.device = self.ei.ei_device_ref(device)
-                    self.ei.ei_device_start_emulating(self.device, 1)
-            elif kind == EVENT_DISCONNECT:
-                raise RuntimeError("KWin closed the keyboard")
-            self.ei.ei_event_unref(event)
+        super().__init__(bus, client, 1, CAPABILITY_KEYBOARD, "keyboard")
 
     def _key(self, code: int, down: bool) -> None:
         self.ei.ei_device_keyboard_key(self.device, code, down)
-        self.ei.ei_device_frame(self.device, self.ei.ei_now(self.context))
+        self.frame()
         time.sleep(KEY_SECONDS)
-        self._read()
+        self.read()
 
     def press(self, chord: str) -> None:
         """Presses `chord`: a key by its name, after the modifiers held with it, as `Shift+Tab`."""

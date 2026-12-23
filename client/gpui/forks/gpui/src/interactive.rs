@@ -108,6 +108,54 @@ pub enum TouchPhase {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TouchId(pub u64);
 
+/// Aspen fork: gives each touch a [`TouchId`] of its own on a platform that names touches by an
+/// id it hands out again once a touch ends (Android's and the browser's pointer ids, a Wayland
+/// touch point's id, an X11 touch id). A platform window keeps one for as long as it lives, so no
+/// [`TouchId`] it reports is ever reused.
+#[derive(Debug)]
+pub struct TouchIds<K> {
+    next: u64,
+    active: gpui_util::collections::FxHashMap<K, TouchId>,
+}
+
+impl<K> Default for TouchIds<K> {
+    fn default() -> Self {
+        Self {
+            next: 0,
+            active: Default::default(),
+        }
+    }
+}
+
+impl<K: Copy + Eq + std::hash::Hash> TouchIds<K> {
+    /// Starts a touch the platform names `key`, returning its new id, or `None` once every id
+    /// has been given out (after 2^64 touches), when the touch is dropped rather than given an
+    /// id already used. A `key` still active, whose end the platform never reported, is
+    /// forgotten in favour of the new touch.
+    pub fn start(&mut self, key: K) -> Option<TouchId> {
+        let next = self.next.checked_add(1)?;
+        let id = TouchId(self.next);
+        self.next = next;
+        self.active.insert(key, id);
+        Some(id)
+    }
+
+    /// The id of the touch in flight that the platform names `key`.
+    pub fn active(&self, key: K) -> Option<TouchId> {
+        self.active.get(&key).copied()
+    }
+
+    /// Ends the touch in flight that the platform names `key`, returning its id.
+    pub fn end(&mut self, key: K) -> Option<TouchId> {
+        self.active.remove(&key)
+    }
+
+    /// Ends every touch in flight, returning their ids, as when the platform cancels them all.
+    pub fn end_all(&mut self) -> impl Iterator<Item = TouchId> + '_ {
+        self.active.drain().map(|(_, id)| id)
+    }
+}
+
 /// A raw touch event from the platform.
 ///
 ///

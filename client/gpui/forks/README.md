@@ -228,6 +228,10 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     `HeadlessAppContext::set_pointers` says otherwise, telling the app of the change as a device
     plugged in or taken away would. 0.3.0 says nothing of the pointers attached, so the client could
     only tell a phone by the platform it was built for.
+  - `TouchIds` gives each touch a `TouchId` of its own, which `TouchId` asks a platform never to
+    reuse, on a platform that names touches by ids it hands out again once a touch ends:
+    `gpui_platform_android`, `gpui_platform_linux`, and `gpui_platform_web` below each keep one.
+    0.3.0 has no such map, so each platform would keep its own.
   - The test platform's window answers `get_title` with the title last set, so a driver reads the
     window's title (`Window::window_title`) as it reads a platform window's. 0.3.0 answers an empty
     title.
@@ -1042,6 +1046,9 @@ rm Cargo.lock
     change an `InputManager.InputDeviceListener` hears of, a touchscreen counting as coarse and a
     mouse or touchpad as fine, and hands them to the native side, which wakes the event loop to tell
     the app. Upstream says nothing of them.
+  - Its touches (`src/touch.rs`) take their ids from the `gpui` fork's `TouchIds`, keyed by
+    Android's pointer id, and a cancel ends every touch in flight, the ones it does not name too.
+    Upstream numbers them itself and forgets a touch a cancel leaves out.
   - Its windows give GPUI's accessibility tree to Android (`src/a11y.rs`) through
     `accesskit_android`'s `InjectingAdapter` on the activity's surface view; upstream keeps the
     platform traits' defaults, which give it to nothing.
@@ -1354,6 +1361,11 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
     (`window_border::dialog_paddings`, from `Window::insets`' `ime`), dimming what can be seen and
     no more, as the web client's modals do, and the dialog keeps the safe area's depth above the
     keyboard too (`window_border::dialog_covered`). 1.0.0 lays its overlays over the whole window.
+  - A finger dragged along the `TitleBar` moves the window, and one dragged from a client-decorated
+    window's frame (`window_border`) resizes it, its band reaching across the whole shadow outside
+    the frame, as the pointer pressed there does; a tap still reaches the bar's controls, and a tap
+    on the frame resizes nothing, its press coming as the finger lifts. 1.0.0 moves and resizes the
+    window by the pointer alone.
   - A tooltip's margin is one constant (`tooltip::ROOM`) that `Root` gives its tooltip overlay as
     the room a press passes through (gpui-base's `TooltipOverlay::content_room`, above), so a press
     on a tooltip's bubble is the tooltip's and one beside it is what lies beneath.
@@ -1534,8 +1546,9 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
   press over text, keeps menus open, keeps a selection through a menu, shows a dialog beside what
   opened it or as a sheet a finger pulls down, shows its notifications within a region the app
   draws, stops a skeleton's pulse where the system reduces motion, slides a sheet its whole size in
-  and out, and moves its popups in from the side they open on and fades them out as they close, and
-  goes on when a dialog, a sheet, or a notification fails to draw, as above.
+  and out, moves its popups in from the side they open on and fades them out as they close, goes on
+  when a dialog, a sheet, or a notification fails to draw, and moves and resizes a window by a
+  finger, as above.
 
 ### Running its tests
 
@@ -1585,13 +1598,29 @@ ASPEN_GPUI_KIT_DIR=<gpui-kit> client/gpui/forks/kit-tests.sh
   XTest device every server has, which its `XTEST Device` property marks (`attached_pointers`).
   Upstream says nothing of them.
 
+  A touchscreen's touches reach the app as GPUI's raw `TouchEvent`s, from which the `gpui` fork's
+  recognizer makes its taps, scrolls, and long presses (`linux/touch.rs`, keyed through the `gpui`
+  fork's `TouchIds`): on Wayland from the seat's `wl_touch`, taken while the seat has a touchscreen,
+  each frame's events delivered together; on X11 from XInput 2.2's touch events, which each window
+  selects where the server has them, so the server sends it no pointer events emulated from a
+  finger. A touch is heard to its end by the window it began in, in that window's coordinates, and a
+  touch put down ends a composition as a button's press does. A move or resize a window asks for
+  follows the finger that pressed, where a finger pressed last: on Wayland by the serial of the
+  latest press of a button or a finger (`SerialTracker::pointing_press`), on X11 from where the
+  finger is (`_NET_WM_MOVERESIZE`), not where the pointer is. The compositor or window manager takes
+  that finger, and may never end it to the client, so the window cancels its touches in flight as it
+  asks. A popup's grab names the latest press of a key, a button, or a finger, and a finger's press
+  serves a selection and an activation token as a button's does. Upstream has no touch on Linux: a
+  Wayland touchscreen does nothing, and X11 sends only the pointer events it emulates from one
+  finger.
+
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, `harfrust`, and `accesskit_atspi_common` forks, so it builds on what the client
   builds, all marked.
 
 - **Upstream's own fix:** none. Drop this fork when a GPUI release can hide a window and show it
-  again on Linux, called from `aspen_gpui::background`, gives a Wayland window its icon, and says
-  which pointers are attached.
+  again on Linux, called from `aspen_gpui::background`, gives a Wayland window its icon, says which
+  pointers are attached, and takes a touchscreen's touches, moving a window by a finger.
 
 ### Running its tests
 
@@ -1654,6 +1683,8 @@ device left out. The client's `touch_only` driver follows a change through the t
   - Text copied where the Clipboard API is missing or refuses is copied with the browser's copy
     command (`clipboard.rs`). 0.3.0 calls a method of `undefined` on a page that is not secure,
     which aborts the app, and drops a refusal.
+  - A finger's pointer events reach the app as GPUI's raw `TouchEvent`s, each touch's id from the
+    `gpui` fork's `TouchIds`, keyed by the browser's pointer id, which a browser hands out again.
   - On a Mac, where Safari and Chrome give a mouse wheel's notches in pixels, they are told apart
     from a trackpad's travel (`wheel.rs`) and sent as `ScrollSource::Notches`. 0.3.0 sends both as
     the same precise scrolling.

@@ -5,15 +5,13 @@
 //! it reuses for later touches, while GPUI wants an id that is never reused; the tracker maps
 //! one to the other.
 
-use std::collections::HashMap;
-
 use android_activity::input::{MotionAction, MotionEvent};
-use gpui::{Pixels, Point, TouchEvent, TouchId, TouchPhase, px};
+use gpui::{Pixels, Point, TouchEvent, TouchId, TouchIds, TouchPhase, px};
 
 #[derive(Default)]
 pub(crate) struct TouchTracker {
-    active: HashMap<i32, TouchId>,
-    next_id: u64,
+    /// Keyed by Android's pointer id.
+    ids: TouchIds<i32>,
 }
 
 impl TouchTracker {
@@ -26,18 +24,17 @@ impl TouchTracker {
         match event.action() {
             MotionAction::Down | MotionAction::PointerDown => {
                 let pointer = event.pointer_at_index(event.pointer_index());
-                let id = TouchId(self.next_id);
-                self.next_id += 1;
-                self.active.insert(pointer.pointer_id(), id);
-                events.push(touch(
-                    id,
-                    TouchPhase::Started,
-                    position(pointer.x(), pointer.y()),
-                ));
+                if let Some(id) = self.ids.start(pointer.pointer_id()) {
+                    events.push(touch(
+                        id,
+                        TouchPhase::Started,
+                        position(pointer.x(), pointer.y()),
+                    ));
+                }
             }
             MotionAction::Move => {
                 for pointer in event.pointers() {
-                    if let Some(&id) = self.active.get(&pointer.pointer_id()) {
+                    if let Some(id) = self.ids.active(pointer.pointer_id()) {
                         events.push(touch(
                             id,
                             TouchPhase::Moved,
@@ -48,7 +45,7 @@ impl TouchTracker {
             }
             MotionAction::Up | MotionAction::PointerUp => {
                 let pointer = event.pointer_at_index(event.pointer_index());
-                if let Some(id) = self.active.remove(&pointer.pointer_id()) {
+                if let Some(id) = self.ids.end(pointer.pointer_id()) {
                     events.push(touch(
                         id,
                         TouchPhase::Ended,
@@ -58,7 +55,7 @@ impl TouchTracker {
             }
             MotionAction::Cancel => {
                 for pointer in event.pointers() {
-                    if let Some(id) = self.active.remove(&pointer.pointer_id()) {
+                    if let Some(id) = self.ids.end(pointer.pointer_id()) {
                         events.push(touch(
                             id,
                             TouchPhase::Cancelled,
@@ -66,7 +63,14 @@ impl TouchTracker {
                         ));
                     }
                 }
-                self.active.clear();
+                // A touch Android left out of the cancel is cancelled too, so none is left open.
+                let first = event.pointer_at_index(0);
+                let at = position(first.x(), first.y());
+                events.extend(
+                    self.ids
+                        .end_all()
+                        .map(|id| touch(id, TouchPhase::Cancelled, at)),
+                );
             }
             // Hover, wheel and button actions come from mice and styluses, which the glue's
             // default filter (touchscreen sources only) does not deliver anyway.
@@ -77,9 +81,9 @@ impl TouchTracker {
 
     /// Cancels every touch in flight, when the window goes away mid-gesture.
     pub(crate) fn cancel_all(&mut self, last_position: Point<Pixels>) -> Vec<TouchEvent> {
-        self.active
-            .drain()
-            .map(|(_, id)| touch(id, TouchPhase::Cancelled, last_position))
+        self.ids
+            .end_all()
+            .map(|id| touch(id, TouchPhase::Cancelled, last_position))
             .collect()
     }
 }

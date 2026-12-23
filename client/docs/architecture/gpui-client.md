@@ -945,6 +945,13 @@ seconds, since GPUI's Windows platform tells of no change; and a fine pointer al
 `touch_only` driver has the headless platform say a finger alone in a wide window and a mouse in a
 narrow one, and plugs the mouse in and takes it away while Settings is open.
 
+A Linux touchscreen's fingers reach the recognizer as Android's and a browser's do, on Wayland from
+the seat's `wl_touch` and on X11 from XInput 2.2's touch events (the `gpui_platform_linux` fork),
+and a finger moves and resizes a window the app decorates as the pointer does: dragged along the
+title bar, or out from the frame, its band reaching across the shadow the window draws beside it
+(the gpui-component fork's `TitleBar` and `window_border`). A tap still reaches the bar's buttons. A
+finger cannot yet drag a file out of the app or into it.
+
 - **What a touch becomes** is decided once, by GPUI's recognizer in the gpui fork: a tap, a long
   press, or, past 8 pixels, a scroll along the axis it moved most on, which keeps that axis until
   the finger lifts and then coasts. The scroll begins where those 8 pixels ended, so what is dragged
@@ -989,6 +996,19 @@ own input (`web/drive/touch.mjs`): back through 600 messages, each step moving t
 finger's own and the top of what is loaded never coming into view; stopping a throw; a picture
 coming under a finger that holds the list still; the drawer each way; and the pictures swiped,
 thrown, pinched, panned, and tapped; right to left too.
+
+`desktop/linux/touch/check.py` runs the release app on a Linux desktop of its own whose only
+pointing device is a touchscreen, in the sandbox the shell check runs in (`desktop/linux/nested/`):
+KWin with Xwayland, a keyboard, and a touchscreen from KWin's emulated input server
+(`nested/touchscreen.py`), which only that KWin hears. It finds what to touch through AT-SPI and
+where the window is through KWin's scripts, and runs its screens twice, on Wayland and on X11, each
+failing where a behaviour is missing: signed in by keys, the app is touch-only, its messages
+described as pressed and held for their actions; a tap opens Settings, filling the window, and a tap
+closes it; a finger held on a message opens its actions' sheet; a finger dragged down the messages
+scrolls back through them, following the finger, and selects no text; and a finger dragged along the
+title bar moves the window with it, and one dragged out from its right edge widens it. Where
+something it needs is missing it says what and checks nothing, which `ASPEN_TOUCH_REQUIRED` makes a
+failure.
 
 ## What a message shows besides its text
 

@@ -10,9 +10,9 @@ use gpui::Subscription;
 use gpui::{
     AnyElement, App, Background, ClickEvent, Context, Corners, Decorations, DefiniteLength, Hsla,
     InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Render, RenderOnce, Rgba,
-    Role, StatefulInteractiveElement as _, StyleRefinement, Styled, TitlebarOptions, Window,
-    WindowButton, WindowButtonLayout, WindowControlArea, WindowOptions, div, linear_color_stop,
-    linear_gradient, prelude::FluentBuilder as _, px, rems,
+    Role, ScrollSource, StatefulInteractiveElement as _, StyleRefinement, Styled, TitlebarOptions,
+    TouchPhase, Window, WindowButton, WindowButtonLayout, WindowControlArea, WindowOptions, div,
+    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_base::TestSupportExt as _;
 use rust_i18n::t;
@@ -531,6 +531,22 @@ impl RenderOnce for TitleBar {
                 })
                 // After `on_double_click`, which is implemented for `Stateful` only.
                 .test_support()
+                // Aspen fork: a finger dragged along the bar moves the window, as the pointer
+                // pressed on it does, while a tap still reaches the bar's controls.
+                .when(!is_web, |this| {
+                    this.on_scroll(|event, window, cx| {
+                        if event.source != ScrollSource::Touch
+                            || event.touch_phase != TouchPhase::Started
+                        {
+                            return;
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        gpui_base::TextSelection::end(window, cx);
+                        cx.stop_active_drag(window);
+                        window.start_window_move();
+                    })
+                })
                 .on_mouse_down_out(window.listener_for(&state, |state, _, _, _| {
                     state.should_move = false;
                 }))

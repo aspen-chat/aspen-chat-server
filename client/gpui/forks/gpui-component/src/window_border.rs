@@ -3,7 +3,8 @@
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, Corners, CursorStyle, Decorations, Edges, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement, Pixels, Point, RenderOnce,
-    ResizeEdge, Size, Styled as _, Tiling, Window, div, point, prelude::FluentBuilder as _, px,
+    ResizeEdge, ScrollSource, Size, Styled as _, Tiling, TouchPhase, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::ActiveTheme;
@@ -308,28 +309,35 @@ impl RenderOnce for WindowBorder {
             .when(!tiling.left, |div| div.pl(visual_shadow))
             .when(!tiling.right, |div| div.pr(visual_shadow))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                let Decorations::Client { tiling } = window.window_decorations() else {
-                    return;
-                };
-                if !window.is_resizable() {
-                    return;
-                }
-                if tiling.top && tiling.bottom && tiling.left && tiling.right {
+                // Aspen fork: a tap's press comes as the finger lifts, too late to resize by;
+                // a finger resizes by dragging (below).
+                if window.last_input_was_touch() {
                     return;
                 }
-                let size = window.window_bounds().get_bounds().size;
                 let pos = window.mouse_position();
-                let insets = client_frame_insets(platform_inset, &tiling);
-
-                match resize_edge(pos, size, insets, &tiling, resize_hit_size) {
-                    Some(edge) => {
-                        gpui_base::TextSelection::end(window, cx);
-                        cx.stop_active_drag(window);
-                        cx.stop_propagation();
-                        window.start_window_resize(edge);
-                    }
-                    None => {}
+                let hit_size = HitSize {
+                    inside: resize_hit_size,
+                    outside: resize_hit_size,
                 };
+                if let Some(edge) = edge_at(pos, platform_inset, hit_size, window) {
+                    begin_resize(edge, window, cx);
+                }
+            })
+            // Aspen fork: a finger dragged from the frame resizes the window, as the pointer
+            // pressed on it does. Outside the frame its band reaches across the whole shadow,
+            // a fingertip being wider than the pointer's band.
+            .on_scroll(move |event, window, cx| {
+                if event.source != ScrollSource::Touch || event.touch_phase != TouchPhase::Started {
+                    return;
+                }
+                let hit_size = HitSize {
+                    inside: resize_hit_size,
+                    outside: platform_inset.max(resize_hit_size),
+                };
+                if let Some(edge) = edge_at(event.position, platform_inset, hit_size, window) {
+                    window.prevent_default();
+                    begin_resize(edge, window, cx);
+                }
             })
             .size_full()
             .when(!tiling.is_tiled(), |parent| {
@@ -731,7 +739,49 @@ fn resize_hit_zones(
     zones
 }
 
-/// Hit-test resize edges on a narrow band around the visible inner frame, not the full shadow padding.
+/// Aspen fork: how far from a window's visible frame a press resizes it, within the frame and
+/// outside it.
+struct HitSize {
+    inside: Pixels,
+    outside: Pixels,
+}
+
+/// Aspen fork: the edge of a client-decorated window that a press at `pos` resizes, if the
+/// window can be resized there.
+fn edge_at(
+    pos: Point<Pixels>,
+    platform_inset: Pixels,
+    hit_size: HitSize,
+    window: &Window,
+) -> Option<ResizeEdge> {
+    let Decorations::Client { tiling } = window.window_decorations() else {
+        return None;
+    };
+    if !window.is_resizable() || (tiling.top && tiling.bottom && tiling.left && tiling.right) {
+        return None;
+    }
+    let size = window.window_bounds().get_bounds().size;
+    let insets = client_frame_insets(platform_inset, &tiling);
+    let outside = pos.x < insets.left
+        || pos.y < insets.top
+        || pos.x > size.width - insets.right
+        || pos.y > size.height - insets.bottom;
+    let hit_size = if outside {
+        hit_size.outside
+    } else {
+        hit_size.inside
+    };
+    resize_edge(pos, size, insets, &tiling, hit_size)
+}
+
+fn begin_resize(edge: ResizeEdge, window: &mut Window, cx: &mut App) {
+    gpui_base::TextSelection::end(window, cx);
+    cx.stop_active_drag(window);
+    cx.stop_propagation();
+    window.start_window_resize(edge);
+}
+
+/// Hit-test resize edges on a band `hit_size` either side of the visible inner frame.
 fn resize_edge(
     pos: Point<Pixels>,
     size: Size<Pixels>,

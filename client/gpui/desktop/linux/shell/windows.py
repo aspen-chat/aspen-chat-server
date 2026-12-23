@@ -29,6 +29,24 @@ class Window:
     minimized: bool
 
 
+@dataclass
+class Rect:
+    x: float
+    y: float
+    width: float
+    height: float
+
+
+@dataclass
+class Placed:
+    """Where a window is on the compositor's output."""
+
+    # What is drawn as the window, without a shadow it draws itself.
+    frame: Rect
+    # Its whole surface, the shadow among it, from whose corner its own coordinates run.
+    buffer: Rect
+
+
 class Windows:
     def __init__(self, desktop: Desktop, answers: Answers, app_id: str):
         self.desktop, self.answers, self.app_id = desktop, answers, app_id
@@ -67,6 +85,32 @@ class Windows:
             minimized: window.minimized,
         }))"""
         return [Window(**window) for window in self._ask(listed)]
+
+    def placed(self) -> Placed:
+        """Where the app's one window is; fails on none or more."""
+        rect = "(r) => ({x: r.x, y: r.y, width: r.width, height: r.height})"
+        listed = self._ask(
+            f"""ours().map((window) => ({{
+                frame: ({rect})(window.frameGeometry),
+                buffer: ({rect})(window.bufferGeometry),
+            }}))"""
+        )
+        if len(listed) != 1:
+            raise LookupError(f"the app has {len(listed)} windows, not one")
+        return Placed(Rect(**listed[0]["frame"]), Rect(**listed[0]["buffer"]))
+
+    def place(self, frame: Rect) -> None:
+        """Moves and sizes the app's windows to `frame`, as a person dragging them would."""
+        self._ask(
+            f"""(() => {{
+                ours().forEach((window) => {{
+                    window.frameGeometry = {{
+                        x: {frame.x}, y: {frame.y}, width: {frame.width}, height: {frame.height},
+                    }};
+                }});
+                return true;
+            }})()"""
+        )
 
     def close(self) -> int:
         """Asks each of the app's windows to close, as its title bar's close button does, and

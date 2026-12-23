@@ -38,7 +38,7 @@ use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop,
     protocol::{
         wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
-        wl_shm_pool, wl_surface,
+        wl_shm_pool, wl_surface, wl_touch,
     },
 };
 use wayland_protocols::ext::background_effect::v1::client::{
@@ -93,9 +93,10 @@ use super::{
 
 use crate::linux::{
     DOUBLE_CLICK_INTERVAL, LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES,
-    capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state, is_within_click_distance,
-    keystroke_from_xkb, keystroke_underlying_dead_key, modifiers_from_xkb, new_xkb_context,
-    open_uri_internal, read_fd_with_timeout, reveal_path_internal,
+    Touches, capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state,
+    is_within_click_distance, keystroke_from_xkb, keystroke_underlying_dead_key,
+    modifiers_from_xkb, new_xkb_context, open_uri_internal, read_fd_with_timeout,
+    reveal_path_internal,
     wayland::{
         clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
         cursor::Cursor,
@@ -111,8 +112,8 @@ use gpui::{
     KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point, Pointers,
-    ScrollDelta, ScrollEvent, ScrollSource, SharedString, Size, TouchPhase, WindowButtonLayout,
-    WindowKind, WindowParams, point, px, size,
+    ScrollDelta, ScrollEvent, ScrollSource, SharedString, Size, TouchEvent, TouchPhase,
+    WindowButtonLayout, WindowKind, WindowParams, point, px, size,
 };
 use gpui_renderer_wgpu::{CompositorGpuHint, GpuContext};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
@@ -374,6 +375,14 @@ pub(crate) struct WaylandClientState {
     pinch_gesture: Option<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1>,
     pinch_scale: f32,
     wl_keyboard: Option<wl_keyboard::WlKeyboard>,
+    /// Aspen fork: the seat's touchscreen, while it has one.
+    wl_touch: Option<wl_touch::WlTouch>,
+    /// Aspen fork: the touches in flight, keyed by `wl_touch`'s id and heard by the surface they
+    /// began on.
+    touches: Touches<i32, ObjectId>,
+    /// Aspen fork: the touch events since the last `wl_touch.frame`, which delivers them
+    /// together.
+    touch_frame: Vec<(ObjectId, TouchEvent)>,
     cursor_shape_device: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
     data_device: Option<wl_data_device::WlDataDevice>,
     primary_selection: Option<zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1>,
@@ -666,8 +675,37 @@ impl WaylandClientStatePtr {
         }
     }
 
-    pub fn get_serial(&self, kind: SerialKind) -> Serial {
-        self.0.upgrade().unwrap().borrow().serial_tracker.get(kind)
+    /// Aspen fork: cancels every touch in flight, which the compositor takes for a move or
+    /// resize a window asked for and need not end to this client. The windows hear it once the
+    /// event at hand, which asked for the move, has been handled.
+    pub fn cancel_touches(&self) {
+        let client = self.get_client();
+        let mut state = client.borrow_mut();
+        let mut cancelled = std::mem::take(&mut state.touch_frame);
+        cancelled.extend(state.touches.cancel_all());
+        if cancelled.is_empty() {
+            return;
+        }
+        let executor = state.globals.executor.clone();
+        drop(state);
+        let this = self.0.clone();
+        executor
+            .spawn(async move {
+                if let Some(client) = this.upgrade() {
+                    deliver_touches(client.borrow_mut(), cancelled);
+                }
+            })
+            .detach();
+    }
+
+    /// Aspen fork: [`SerialTracker::pointing_press`].
+    pub fn pointing_press(&self) -> Serial {
+        self.0
+            .upgrade()
+            .unwrap()
+            .borrow()
+            .serial_tracker
+            .pointing_press()
     }
 
     pub fn activation_context(&self) -> Option<ActivationContext> {
@@ -716,6 +754,29 @@ impl WaylandClientStatePtr {
             window,
         });
         true
+    }
+
+    /// A press of a button or a finger ends the composition in progress: an input method's is
+    /// cancelled and a compose sequence's text committed as it stands.
+    fn end_composition_on_press(&self) {
+        let client = self.get_client();
+        let mut state = client.borrow_mut();
+        let Some(window) = state.keyboard_focused_window.clone() else {
+            return;
+        };
+        if state.composing && state.text_input.is_some() {
+            drop(state);
+            // text_input_v3 don't have something like a reset function
+            self.disable_ime();
+            self.enable_ime();
+            window.handle_ime(ImeInput::UnmarkText);
+        } else if let (Some(text), Some(compose)) =
+            (state.pre_edit_text.take(), state.compose_state.as_mut())
+        {
+            compose.reset();
+            drop(state);
+            window.handle_ime(ImeInput::InsertText(text));
+        }
     }
 
     pub fn enable_ime(&self) {
@@ -910,6 +971,9 @@ impl Drop for WaylandConnection {
         if let Some(wl_pointer) = &state.wl_pointer {
             wl_pointer.release();
         }
+        if let Some(wl_touch) = &state.wl_touch {
+            wl_touch.release();
+        }
         if let Some(cursor_shape_device) = &state.cursor_shape_device {
             cursor_shape_device.destroy();
         }
@@ -1078,6 +1142,9 @@ impl WaylandConnection {
             wl_seat: seat,
             wl_pointer: None,
             wl_keyboard: None,
+            wl_touch: None,
+            touches: Touches::default(),
+            touch_frame: Vec::new(),
             pinch_gesture: None,
             pinch_scale: 1.0,
             cursor_shape_device: None,
@@ -1333,15 +1400,13 @@ impl WaylandConnection {
                     .cloned()
                     .ok_or_else(|| anyhow::anyhow!("popup parent window not found"))?;
                 // A popup grab must reference a press event or the compositor declines it and
-                // immediately dismisses the popup, so use the most recent press serial, or no
-                // grab before any press.
+                // immediately dismisses the popup, so use the most recent press of a key, a
+                // button or a finger, or no grab before any press.
                 let popup_grab = options.grab.then(|| {
-                    let serial = state
+                    state
                         .serial_tracker
-                        .get(SerialKind::MousePress)
-                        .as_raw()
-                        .max(state.serial_tracker.get(SerialKind::KeyPress).as_raw());
-                    (serial != 0).then(|| (serial, state.wl_seat.clone()))
+                        .latest_press()
+                        .map(|serial| (serial.as_raw(), state.wl_seat.clone()))
                 });
                 (Some(parent), popup_grab.flatten())
             }
@@ -1647,6 +1712,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                     }
                     if let Some(wl_keyboard) = state.wl_keyboard.take() {
                         wl_keyboard.release();
+                    }
+                    if let Some(wl_touch) = state.wl_touch.take() {
+                        wl_touch.release();
                     }
                     state.wl_seat.release();
                     state.wl_seat = registry.bind::<wl_seat::WlSeat, _, _>(name, version, qh, ());
@@ -2038,10 +2106,27 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
 
                 state.wl_pointer = Some(pointer);
             }
+            // Aspen fork: the touchscreen is taken while the seat has one and given back when it
+            // goes, cancelling whatever touches it had in flight.
+            let mut cancelled = Vec::new();
+            match (
+                capabilities.contains(wl_seat::Capability::Touch),
+                state.wl_touch.is_some(),
+            ) {
+                (true, false) => state.wl_touch = Some(seat.get_touch(qh, ())),
+                (false, true) => {
+                    if let Some(wl_touch) = state.wl_touch.take() {
+                        wl_touch.release();
+                    }
+                    cancelled = std::mem::take(&mut state.touch_frame);
+                    cancelled.extend(state.touches.cancel_all());
+                }
+                (true, true) | (false, false) => {}
+            }
             // Aspen fork: the seat's pointer is any pointing device but a touchscreen, its touch
             // a touchscreen.
             let common = state.common.clone();
-            drop(state);
+            deliver_touches(state, cancelled);
             LinuxCommon::set_pointers(
                 &common,
                 Pointers {
@@ -2426,6 +2511,84 @@ fn linux_button_to_gpui(button: u32) -> Option<MouseButton> {
     })
 }
 
+/// Aspen fork: a touchscreen's touches, delivered to the windows they began on at each frame.
+impl Dispatch<wl_touch::WlTouch, ()> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        _: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let client = this.get_client();
+        let mut state = client.borrow_mut();
+        match event {
+            wl_touch::Event::Down {
+                serial,
+                surface,
+                id,
+                x,
+                y,
+                ..
+            } => {
+                state.serial_tracker.update_with_focused_surface(
+                    SerialKind::TouchDown,
+                    serial,
+                    Some(surface.clone()),
+                );
+                let events =
+                    state
+                        .touches
+                        .down(id, surface.id(), point(px(x as f32), px(y as f32)));
+                state.touch_frame.extend(events);
+                drop(state);
+                this.end_composition_on_press();
+            }
+            wl_touch::Event::Motion { id, x, y, .. } => {
+                let moved = state.touches.motion(id, point(px(x as f32), px(y as f32)));
+                state.touch_frame.extend(moved);
+            }
+            wl_touch::Event::Up { id, .. } => {
+                let ended = state.touches.up(id, None);
+                state.touch_frame.extend(ended);
+            }
+            wl_touch::Event::Frame => {
+                let frame = std::mem::take(&mut state.touch_frame);
+                deliver_touches(state, frame);
+            }
+            // The compositor took the touches for a gesture of its own, or for a move or resize
+            // the window asked for: what they began is undone, and no frame follows.
+            wl_touch::Event::Cancel => {
+                let mut frame = std::mem::take(&mut state.touch_frame);
+                frame.extend(state.touches.cancel_all());
+                deliver_touches(state, frame);
+            }
+            // GPUI takes a touch for a point: its contact's shape and orientation say nothing it
+            // uses.
+            wl_touch::Event::Shape { .. } | wl_touch::Event::Orientation { .. } => {}
+            // wayland-client's events are non-exhaustive, but the seat is bound at no later
+            // version (`wl_seat_version`) than those above.
+            _ => {}
+        }
+    }
+}
+
+/// Hands each touch event to the window whose surface it began on, unless that window has
+/// closed since.
+fn deliver_touches(mut state: RefMut<WaylandClientState>, frame: Vec<(ObjectId, TouchEvent)>) {
+    let deliveries: Vec<_> = frame
+        .into_iter()
+        .filter_map(|(surface, event)| {
+            get_window(&mut state, &surface).map(|window| (window, event))
+        })
+        .collect();
+    drop(state);
+    for (window, event) in deliveries {
+        window.handle_input(PlatformInput::Touch(event));
+    }
+}
+
 impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
     fn event(
         this: &mut Self,
@@ -2577,23 +2740,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
                 match button_state {
                     wl_pointer::ButtonState::Pressed => {
-                        if let Some(window) = state.keyboard_focused_window.clone() {
-                            if state.composing && state.text_input.is_some() {
-                                drop(state);
-                                // text_input_v3 don't have something like a reset function
-                                this.disable_ime();
-                                this.enable_ime();
-                                window.handle_ime(ImeInput::UnmarkText);
-                                state = client.borrow_mut();
-                            } else if let (Some(text), Some(compose)) =
-                                (state.pre_edit_text.take(), state.compose_state.as_mut())
-                            {
-                                compose.reset();
-                                drop(state);
-                                window.handle_ime(ImeInput::InsertText(text));
-                                state = client.borrow_mut();
-                            }
-                        }
+                        drop(state);
+                        this.end_composition_on_press();
+                        state = client.borrow_mut();
                         let click_elapsed = state.click.last_click.elapsed();
 
                         if click_elapsed < DOUBLE_CLICK_INTERVAL

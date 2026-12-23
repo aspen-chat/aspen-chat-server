@@ -1,9 +1,7 @@
 use crate::wheel::Wheel;
 use crate::accessibility::Accessibility;
 use crate::display::WebDisplay;
-use crate::events::{
-    ClickState, EventListenerHandle, TouchIds, WebEventListeners, is_mac_platform,
-};
+use crate::events::{ClickState, EventListenerHandle, WebEventListeners, is_mac_platform};
 use crate::ime_mirror::ImeMirror;
 use crate::native_views::NativeViews;
 use crate::platform::WebWindowLifecycle;
@@ -73,7 +71,8 @@ pub(crate) struct WebWindowInner {
     pub(crate) click_state: RefCell<ClickState>,
     // Aspen fork: the mouse wheel of a Mac.
     pub(crate) wheel: RefCell<Wheel>,
-    pub(crate) touch_ids: RefCell<TouchIds>,
+    /// Keyed by the browser's pointer id.
+    pub(crate) touch_ids: RefCell<gpui::TouchIds<i32>>,
     /// Aspen fork: how long the touch or the scroll being dispatched waited to be heard
     /// (`PlatformWindow::input_delay`).
     pub(crate) input_delay: Cell<Duration>,
@@ -237,7 +236,7 @@ impl WebWindow {
             callbacks: RefCell::new(WebWindowCallbacks::default()),
             click_state: RefCell::new(ClickState::default()),
             wheel: RefCell::default(),
-            touch_ids: RefCell::new(TouchIds::default()),
+            touch_ids: RefCell::default(),
             input_delay: Cell::new(Duration::ZERO),
             pressed_button: Cell::new(None),
             last_physical_size: Cell::new((0, 0)),

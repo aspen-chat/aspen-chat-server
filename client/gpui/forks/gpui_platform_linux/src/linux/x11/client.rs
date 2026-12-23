@@ -58,14 +58,16 @@ use crate::linux::{
     reveal_path_internal,
     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
 };
-use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info};
+use crate::linux::{
+    LinuxCommon, LinuxKeyboardLayout, Touches, X11Window, modifiers_from_xinput_info,
+};
 
 use gpui::{
     AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, FileDropEvent, FrameRequestSource,
     Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, Pixels, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point,
-    RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout, WindowParams,
-    WindowVisibility, point, px,
+    RequestFrameOptions, ScrollDelta, Size, TouchEvent, TouchPhase, WindowButtonLayout,
+    WindowParams, WindowVisibility, point, px,
 };
 use gpui_renderer_wgpu::{CompositorGpuHint, GpuContext};
 
@@ -80,6 +82,26 @@ pub(crate) const XINPUT_ALL_DEVICES: xinput::DeviceId = 0;
 pub(crate) const XINPUT_ALL_DEVICE_GROUPS: xinput::DeviceId = 1;
 
 const GPUI_X11_SCALE_FACTOR_ENV: &str = "GPUI_X11_SCALE_FACTOR";
+
+/// What the X server's XInput offers beyond 2.0, as `XIQueryVersion` answered: a window must not
+/// select events the server lacks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct XinputFeatures {
+    /// Aspen fork: touch events, from XInput 2.2.
+    pub(crate) touch: bool,
+    /// Pinch gesture events, from XInput 2.4.
+    pub(crate) gestures: bool,
+}
+
+impl XinputFeatures {
+    fn of(major: u16, minor: u16) -> Self {
+        let at_least = |wanted: u16| major > 2 || (major == 2 && minor >= wanted);
+        Self {
+            touch: at_least(2),
+            gestures: at_least(4),
+        }
+    }
+}
 
 pub(crate) struct WindowRef {
     window: X11WindowStatePtr,
@@ -235,7 +257,10 @@ pub struct X11ClientState {
 
     pointer_device_states: BTreeMap<xinput::DeviceId, PointerDeviceState>,
 
-    pub(crate) supports_xinput_gestures: bool,
+    pub(crate) xinput_features: XinputFeatures,
+    /// Aspen fork: the touches in flight, keyed by XInput's touch id and heard by the window
+    /// they began in.
+    touches: Touches<u32, xproto::Window>,
 
     pub(crate) common: Rc<RefCell<LinuxCommon>>,
     pub(crate) clipboard: Clipboard,
@@ -249,6 +274,25 @@ pub struct X11ClientStatePtr(pub Weak<RefCell<X11ClientState>>);
 impl X11ClientStatePtr {
     pub fn get_client(&self) -> Option<X11Client> {
         self.0.upgrade().map(X11Client)
+    }
+
+    /// Aspen fork: cancels every touch in flight, which the window manager takes for a move or
+    /// resize a window asked for and may never end to this client. The windows hear it once the
+    /// event at hand, which asked for the move, has been handled.
+    pub(crate) fn cancel_touches(&self) {
+        let Some(client) = self.get_client() else {
+            return;
+        };
+        let mut state = client.0.borrow_mut();
+        let cancelled = state.touches.cancel_all();
+        if cancelled.is_empty() {
+            return;
+        }
+        let executor = state.common.borrow().foreground_executor.clone();
+        drop(state);
+        executor
+            .spawn(async move { client.deliver_touches(cancelled) })
+            .detach();
     }
 
     pub fn drop_window(&self, x_window: u32) {
@@ -400,13 +444,12 @@ impl X11Connection {
             xinput_version.major_version >= 2,
             "XInput version >= 2 required."
         );
-        let supports_xinput_gestures = xinput_version.major_version > 2
-            || (xinput_version.major_version == 2 && xinput_version.minor_version >= 4);
+        let xinput_features =
+            XinputFeatures::of(xinput_version.major_version, xinput_version.minor_version);
         log::info!(
-            "XInput version: {}.{}, gesture support: {}",
+            "XInput version: {}.{}, {xinput_features:?}",
             xinput_version.major_version,
             xinput_version.minor_version,
-            supports_xinput_gestures,
         );
 
         let pointer_device_states =
@@ -556,7 +599,8 @@ impl X11Connection {
 
                 pointer_device_states,
 
-                supports_xinput_gestures,
+                xinput_features,
+                touches: Touches::default(),
 
                 clipboard,
                 clipboard_item: None,
@@ -867,6 +911,32 @@ impl X11Client {
             .ok();
         let mut state = self.0.borrow_mut();
         state.restore_xim(ximc, xim_handler);
+    }
+
+    /// A press of a button or a finger ends the composition in progress: an input method's is
+    /// cancelled and a compose sequence's text committed as it stands.
+    fn end_composition_on_press(&self, window: &X11WindowStatePtr) {
+        let mut state = self.0.borrow_mut();
+        if state.composing && state.ximc.is_some() {
+            drop(state);
+            self.reset_ime();
+            window.handle_ime_unmark();
+        } else if let Some(text) = state.pre_edit_text.take() {
+            if let Some(compose_state) = state.compose_state.as_mut() {
+                compose_state.reset();
+            }
+            drop(state);
+            window.handle_ime_commit(text);
+        }
+    }
+
+    /// Aspen fork: hands touch events to the windows they began in, unless one has closed since.
+    fn deliver_touches(&self, events: impl IntoIterator<Item = (xproto::Window, TouchEvent)>) {
+        for (x_window, event) in events {
+            if let Some(window) = self.get_window(x_window) {
+                window.handle_input(PlatformInput::Touch(event));
+            }
+        }
     }
 
     pub fn reset_ime(&self) {
@@ -1253,19 +1323,10 @@ impl X11Client {
                     px(event.event_y as f32 / u16::MAX as f32 / state.scale_factor),
                 );
 
-                if state.composing && state.ximc.is_some() {
-                    drop(state);
-                    self.reset_ime();
-                    window.handle_ime_unmark();
-                    state = self.0.borrow_mut();
-                } else if let Some(text) = state.pre_edit_text.take() {
-                    if let Some(compose_state) = state.compose_state.as_mut() {
-                        compose_state.reset();
-                    }
-                    drop(state);
-                    window.handle_ime_commit(text);
-                    state = self.0.borrow_mut();
-                }
+                drop(state);
+                self.end_composition_on_press(&window);
+                window.set_touch_press(None);
+                state = self.0.borrow_mut();
                 match button_or_scroll_from_event_detail(event.detail) {
                     Some(ButtonOrScroll::Button(button)) => {
                         let click_elapsed = state.last_click.elapsed();
@@ -1464,6 +1525,33 @@ impl X11Client {
                 if let Some(pointer) = state.pointer_device_states.get_mut(&event.sourceid) {
                     reset_pointer_device_scroll_positions(pointer);
                 }
+            }
+            // Aspen fork: a touchscreen's touches. A window that selects them is sent no pointer
+            // events emulated from them, and each is delivered to the window it began in, in
+            // that window's coordinates, to its end.
+            Event::XinputTouchBegin(event) => {
+                let window = self.get_window(event.event)?;
+                let mut state = self.0.borrow_mut();
+                let position = fp1616_position(event.event_x, event.event_y, state.scale_factor);
+                let events = state.touches.down(event.detail, event.event, position);
+                drop(state);
+                window.set_touch_press(Some((event.root_x >> 16, event.root_y >> 16)));
+                self.end_composition_on_press(&window);
+                self.deliver_touches(events);
+            }
+            Event::XinputTouchUpdate(event) => {
+                let mut state = self.0.borrow_mut();
+                let position = fp1616_position(event.event_x, event.event_y, state.scale_factor);
+                let moved = state.touches.motion(event.detail, position);
+                drop(state);
+                self.deliver_touches(moved);
+            }
+            Event::XinputTouchEnd(event) => {
+                let mut state = self.0.borrow_mut();
+                let position = fp1616_position(event.event_x, event.event_y, state.scale_factor);
+                let ended = state.touches.up(event.detail, Some(position));
+                drop(state);
+                self.deliver_touches(ended);
             }
             Event::XinputGesturePinchBegin(event) => {
                 let window = self.get_window(event.event)?;
@@ -1726,7 +1814,7 @@ impl X11Client {
         let scale_factor = state.scale_factor;
         let appearance = state.common.borrow().appearance;
         let compositor_gpu = state.compositor_gpu.take();
-        let supports_xinput_gestures = state.supports_xinput_gestures;
+        let xinput_features = state.xinput_features;
         let is_bgr = state
             .resource_database
             .get_string("Xft.rgba", "Xft.Rgba")
@@ -1746,7 +1834,7 @@ impl X11Client {
             scale_factor,
             appearance,
             parent_window,
-            supports_xinput_gestures,
+            xinput_features,
             is_bgr,
         )?;
         check_reply(
@@ -2264,6 +2352,14 @@ fn handle_visibility_changed(mut state: RefMut<'_, X11ClientState>, x_window: xp
     let window = window_ref.window.clone();
     drop(state);
     window.set_visibility(visibility);
+}
+
+/// Aspen fork: a position XInput gives in 16.16 fixed point, in the window's logical pixels.
+fn fp1616_position(x: xinput::Fp1616, y: xinput::Fp1616, scale_factor: f32) -> Point<Pixels> {
+    point(
+        px(x as f32 / 65536. / scale_factor),
+        px(y as f32 / 65536. / scale_factor),
+    )
 }
 
 fn fp3232_to_f32(value: xinput::Fp3232) -> f32 {
