@@ -22,7 +22,7 @@ use crate::bottom_sheet;
 use crate::custom_emoji::Glyph;
 use crate::fonts;
 use crate::icons::Icon;
-use crate::layout::touch_only;
+use crate::layout::{FINGER_BUTTON, touch_only};
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::emoji::data::{self, Category, Names, SkinTone, picker_finds};
 use aspen_client_core::emoji::frequent::{self, Frequent};
@@ -561,12 +561,15 @@ impl EmojiPicker {
     }
 
     /// The skin tone control: the chosen tone's swatch, which opens the six to choose from, each
-    /// named as the hand in it is.
+    /// named as the hand in it is. Under a finger each is a finger button 8px from the next, so
+    /// the six answer a finger without their touch areas overlapping; the swatch stays 15px, as
+    /// `emoji-picker-react` draws it.
     fn tones(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let edge = cx.tokens().ink_muted;
         let chosen = Self::tone(cx);
         let choosing = self.choosing_tone;
+        let finger = touch_only();
         let hand = data::all()
             .iter()
             .find(|emoji| emoji.glyph == "✋")
@@ -578,7 +581,13 @@ impl EmojiPicker {
                 .role(Role::Button)
                 .aria_label(glyph)
                 .aria_selected(tone == chosen)
-                .size_8()
+                .map(|button| {
+                    if finger {
+                        button.size(FINGER_BUTTON)
+                    } else {
+                        button.size_8()
+                    }
+                })
                 .flex()
                 .items_center()
                 .justify_center()
@@ -611,6 +620,7 @@ impl EmojiPicker {
                 .into_any_element();
         }
         h_flex()
+            .when(finger, |tones| tones.gap_2())
             .children(SkinTone::ALL.into_iter().enumerate().map(|(at, tone)| {
                 button(tone, at)
                     .on_click(cx.listener(move |picker, _, _, cx| {

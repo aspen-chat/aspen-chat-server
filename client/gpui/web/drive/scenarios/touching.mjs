@@ -1,6 +1,7 @@
 // What a finger does to a conversation on a phone: the sheet a held message opens, which follows
 // the finger and leaves the messages beneath it where they were and offers to report another's
-// message, the sheets emoji are picked in, and a message box whose Enter writes a new line.
+// message, the sheets emoji are picked in and their skin tones, and a message box whose Enter
+// writes a new line.
 
 import assert from "node:assert/strict";
 import { said } from "../driver.mjs";
@@ -96,6 +97,28 @@ async function reporting(app, finger, own) {
   await app.gone(said(ACTIONS), "Dialog");
 }
 
+/** The raised hand each skin tone is named by, in no tone and in each. */
+const HAND = /^\u{270B}\p{Emoji_Modifier}?$/u;
+
+/** The six skin tones of a sheet's picker, each a finger button 36px across and 8px from the
+ *  next, so their touch areas do not overlap; the one in no tone, pressed again, puts them away. */
+async function toned(app, finger, page) {
+  const hands = async () => (await app.tree()).all(HAND, "Button");
+  await finger.press("\u{270B}", "Button");
+  await app.until(async () => (await hands()).length === 6, "the six skin tones");
+  await app.shot(`${page}-tones`);
+  const six = (await hands()).map(({ bounds }) => bounds).sort((a, b) => a.x - b.x);
+  for (const { width, height } of six) {
+    assert.deepEqual([width, height].map(Math.round), [36, 36], "a skin tone's size");
+  }
+  for (let at = 1; at < six.length; at++) {
+    const between = six[at].x - (six[at - 1].x + six[at - 1].width);
+    assert.equal(Math.round(between), 8, "the room between two skin tones");
+  }
+  await finger.press("\u{270B}", "Button");
+  await app.until(async () => (await hands()).length === 1, "the skin tones put away");
+}
+
 /** An emoji picked for a reaction, from a sheet of them in the place of the message's. */
 async function picked(app, finger, page) {
   await finger.hold(await finger.resting(LATEST));
@@ -117,6 +140,7 @@ async function picked(app, finger, page) {
   const right = width - Math.max(...row.map(({ bounds }) => bounds.x + bounds.width));
   assert.ok(left >= 0 && Math.abs(left - right) <= 1, `${left} before the emoji, ${right} after`);
   assert.ok(left + right < emoji.bounds.width, "room for another emoji was left empty");
+  await toned(app, finger, page);
   await finger.press(/^grinning face$/);
   await app.gone(/./, "Dialog");
   await app.find(/😀/, "Button");
