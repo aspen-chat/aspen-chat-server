@@ -193,6 +193,68 @@ export function testPattern(testMedia: string): CaptureChoice {
 }
 
 /**
+ * A picture the game dialog offers: a target, named by its own name, or the test pattern
+ * (`target` null), which the app names in its own words.
+ */
+export interface CaptureOption {
+  readonly id: string;
+  readonly target: string | null;
+  readonly choice: CaptureChoice;
+}
+
+/**
+ * The pictures the game dialog offers, in the order shown: one per target, since the helper
+ * lists its kinds best first (`KINDS` in its `obs/capture.rs`), and a window two kinds can
+ * capture (a game, which Windows's game capture and window capture both list) is offered by the
+ * first, whose capture falls back on the other's where it must; then the test pattern. A target
+ * is known by its value, which the kinds share. `spec/game_capture_vectors.json` holds the GPUI
+ * client's `Catalogue::picture_options` to the same.
+ */
+export function captureOptions(catalogue: CaptureCatalogue): CaptureOption[] {
+  const options: CaptureOption[] = [];
+  const offered = new Set<string>();
+  for (const kind of catalogue.kinds) {
+    for (const target of kind.targets) {
+      if (offered.has(target.value)) {
+        continue;
+      }
+      offered.add(target.value);
+      options.push({
+        id: `${kind.kind}:${target.value}`,
+        target: target.name,
+        choice: captureChoice(kind, target),
+      });
+    }
+  }
+  if (catalogue.testMedia !== null) {
+    options.push({ id: "test-pattern", target: null, choice: testPattern(catalogue.testMedia) });
+  }
+  return options;
+}
+
+/**
+ * The helper's `start` options for `choice` (the offer left out), with its sound when `withAudio`
+ * and the choice has a source for it.
+ */
+export function captureStart(
+  choice: CaptureChoice,
+  withAudio: boolean,
+): Omit<CaptureStart, "offer"> {
+  const audio = withAudio ? choice.audio : null;
+  return {
+    kind: choice.kind,
+    settings: JSON.stringify(choice.settings),
+    width: 1920,
+    height: 1080,
+    fps: 60,
+    bitrateKbps: 12000,
+    ...(audio === null
+      ? {}
+      : { audio: { kind: audio.kind, settings: JSON.stringify(audio.settings) } }),
+  };
+}
+
+/**
  * A sender outside the browser through the helper: the first offer of the capture connection
  * starts the capture with `start`, each later one is answered by the running capture, and
  * `stop` ends it. `onEnded` is called when the capture ends mid-share (its program exited, or the
@@ -238,25 +300,9 @@ export function gameCaptureShare(
   withAudio: boolean,
   onEnded: () => void,
 ): ExternalShare {
-  const audio = withAudio ? choice.audio : null;
-  const sender = helperSender(
-    bridge,
-    (offer) =>
-      bridge.start({
-        kind: choice.kind,
-        settings: JSON.stringify(choice.settings),
-        width: 1920,
-        height: 1080,
-        fps: 60,
-        bitrateKbps: 12000,
-        offer,
-        ...(audio === null
-          ? {}
-          : { audio: { kind: audio.kind, settings: JSON.stringify(audio.settings) } }),
-      }),
-    onEnded,
-  );
-  return { ...sender, audio: audio !== null };
+  const start = captureStart(choice, withAudio);
+  const sender = helperSender(bridge, (offer) => bridge.start({ ...start, offer }), onEnded);
+  return { ...sender, audio: start.audio !== undefined };
 }
 
 /**

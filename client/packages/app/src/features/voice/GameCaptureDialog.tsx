@@ -26,12 +26,11 @@ import {
   applicationAudioShare,
   AUDIO_REFRESH_MS,
   audioTargetKey,
-  captureChoice,
+  captureOptions,
   gameCaptureShare,
   NO_AUDIO,
   refreshAudioChoice,
   sameAudioTargets,
-  testPattern,
   type AudioChoice,
   type AudioKind,
   type AudioTarget,
@@ -45,12 +44,6 @@ import { useMessages } from "@/i18n/context";
 import { format } from "@/i18n/messages";
 import { RowsSkeleton } from "@/features/layout/ScreenSkeletons";
 import { LoadingLabel } from "@/features/layout/Skeleton";
-
-interface Option {
-  readonly id: string;
-  readonly label: string;
-  readonly choice: CaptureChoice;
-}
 
 /**
  * What the desktop shell can share as a game. Where libobs captures games (Windows and macOS)
@@ -139,7 +132,13 @@ export function GameCaptureDialog({
   }, [bridge]);
 
   const options = useMemo(
-    () => (catalogue === null ? null : optionsFor(catalogue, m)),
+    () =>
+      catalogue === null
+        ? null
+        : captureOptions(catalogue).map((option) => ({
+            ...option,
+            label: option.target ?? m.voice.shareGameTestPattern,
+          })),
     [catalogue, m],
   );
   const applicationAudio = catalogue?.applicationAudio ?? null;
@@ -340,36 +339,4 @@ function applicationLabel(application: AudioTarget, m: ReturnType<typeof useMess
     return format(m.voice.shareGameAudioProcess, { pid: String(application.pid) });
   }
   return m.voice.shareGameAudioUnknown;
-}
-
-/**
- * One option per window: the helper lists its kinds best first (`KINDS` in its
- * `obs/capture.rs`), and a window two kinds can capture (a game, which Windows's game capture
- * and window capture both list) is offered by the first, whose capture falls back on the
- * other's where it must. A window is known by its target's value, which the kinds share.
- */
-function optionsFor(catalogue: CaptureCatalogue, m: ReturnType<typeof useMessages>): Option[] {
-  const options: Option[] = [];
-  const offered = new Set<string>();
-  for (const kind of catalogue.kinds) {
-    for (const target of kind.targets) {
-      if (offered.has(target.value)) {
-        continue;
-      }
-      offered.add(target.value);
-      options.push({
-        id: `${kind.kind}:${target.value}`,
-        label: target.name,
-        choice: captureChoice(kind, target),
-      });
-    }
-  }
-  if (catalogue.testMedia !== null) {
-    options.push({
-      id: "test-pattern",
-      label: m.voice.shareGameTestPattern,
-      choice: testPattern(catalogue.testMedia),
-    });
-  }
-  return options;
 }

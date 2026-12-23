@@ -1,5 +1,5 @@
 {
-  "description": "What the desktop apps decide of the capture helper (client/packages/desktop/native/capture, its requests at the top of its main.rs; client/docs/architecture/screen-sharing-and-game-capture/), as the Electron shell (parseReply in packages/desktop/src/main/captureReplies.ts; offeredKinds, startOffered, and audioOffered in captureKinds.ts; refreshAudioChoice and audioTargetKey in packages/app/src/features/voice/gameCapture.ts) and the GPUI client (aspen_client_core::game_capture) both decide it. replies: a line the helper wrote on its reply pipe, and the reply it is, or null for a line that is no reply, which is logged rather than failing. offered: the last listing (the capture kinds with the audio kind each names, the application audio's kind, and the test clip the shell offers), and whether a picture's start, or a sound's alone, may be asked of the helper: only what the listing offered, the test pattern only playing the very clip offered. audioChoices: the Linux game audio picker's choice (the application's key: pid:<pid>, or name:<name> where it gave no pid, or none) and whether the sharer picked it, as the applications playing sound are listed again: the only one playing preselected until the sharer picks, and a pick standing while listed and falling to none when its application goes.",
+  "description": "What the desktop apps decide of the capture helper (client/packages/desktop/native/capture, its requests at the top of its main.rs; client/docs/architecture/screen-sharing-and-game-capture/), as the Electron shell (parseReply in packages/desktop/src/main/captureReplies.ts; offeredKinds, startOffered, and audioOffered in captureKinds.ts; refreshAudioChoice and audioTargetKey in packages/app/src/features/voice/gameCapture.ts) and the GPUI client (aspen_client_core::game_capture) both decide it. replies: a line the helper wrote on its reply pipe, and the reply it is, or null for a line that is no reply, which is logged rather than failing. offered: the last listing (the capture kinds with the audio kind each names, the application audio's kind, and the test clip the shell offers), and whether a picture's start, or a sound's alone, may be asked of the helper: only what the listing offered, the test pattern only playing the very clip offered. audioChoices: the Linux game audio picker's choice (the application's key: pid:<pid>, or name:<name> where it gave no pid, or none) and whether the sharer picked it, as the applications playing sound are listed again: the only one playing preselected until the sharer picks, and a pick standing while listed and falling to none when its application goes. options: what the game dialog offers of a listing where the helper captures pictures, in the order shown: each target once, by the first kind that lists its value (a game, which Windows's game capture and window capture both list, by game capture), named by the target, then the development clip (target null, named by the app); each option's id, and the capture choice it starts (a kind's settings in its own vocabulary, and the audio source pointed at the same target, empty for the picture's own sound). starts: the options of the helper's start request for a choice, with or without its sound as the sharer asked (the offer left out); settings are a JSON object here and a JSON text in the request.",
   "replies": [
     {
       "name": "a start's answer",
@@ -209,6 +209,246 @@
       "choice": { "key": "none", "chosen": true },
       "targets": [{ "name": "Doom", "pid": 42, "settings": {} }],
       "next": { "key": "none", "chosen": true }
+    }
+  ],
+  "options": [
+    {
+      "name": "Windows: a window both kinds list is offered once, by game capture, the first listed",
+      "listing": {
+        "kinds": [
+          {
+            "kind": "game_capture",
+            "property": "window",
+            "targets": [
+              { "name": "Doom", "value": "Doom:Class:doom.exe" },
+              { "name": "Launcher", "value": "Launcher:Qt:launcher.exe" }
+            ],
+            "audio": {
+              "kind": "wasapi_process_output_capture",
+              "property": "window",
+              "targets": null
+            }
+          },
+          {
+            "kind": "window_capture",
+            "property": "window",
+            "targets": [
+              { "name": "Doom (window)", "value": "Doom:Class:doom.exe" },
+              { "name": "Notepad", "value": "Untitled:Notepad:notepad.exe" }
+            ],
+            "audio": null
+          }
+        ],
+        "testMedia": null
+      },
+      "options": [
+        {
+          "id": "game_capture:Doom:Class:doom.exe",
+          "target": "Doom",
+          "choice": {
+            "kind": "game_capture",
+            "settings": { "window": "Doom:Class:doom.exe", "capture_mode": "window" },
+            "audio": {
+              "kind": "wasapi_process_output_capture",
+              "settings": { "window": "Doom:Class:doom.exe" }
+            }
+          }
+        },
+        {
+          "id": "game_capture:Launcher:Qt:launcher.exe",
+          "target": "Launcher",
+          "choice": {
+            "kind": "game_capture",
+            "settings": { "window": "Launcher:Qt:launcher.exe", "capture_mode": "window" },
+            "audio": {
+              "kind": "wasapi_process_output_capture",
+              "settings": { "window": "Launcher:Qt:launcher.exe" }
+            }
+          }
+        },
+        {
+          "id": "window_capture:Untitled:Notepad:notepad.exe",
+          "target": "Notepad",
+          "choice": {
+            "kind": "window_capture",
+            "settings": { "window": "Untitled:Notepad:notepad.exe" },
+            "audio": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "macOS: applications, each with the sound of its own capture, then the development clip",
+      "listing": {
+        "kinds": [
+          {
+            "kind": "screen_capture",
+            "property": "application",
+            "targets": [
+              { "name": "Doom", "value": "com.id.doom" },
+              { "name": "Safari", "value": "com.apple.Safari" }
+            ],
+            "audio": { "kind": "", "property": "", "targets": null }
+          }
+        ],
+        "testMedia": "/clips/pattern.mp4"
+      },
+      "options": [
+        {
+          "id": "screen_capture:com.id.doom",
+          "target": "Doom",
+          "choice": {
+            "kind": "screen_capture",
+            "settings": { "application": "com.id.doom", "type": 2 },
+            "audio": { "kind": "", "settings": {} }
+          }
+        },
+        {
+          "id": "screen_capture:com.apple.Safari",
+          "target": "Safari",
+          "choice": {
+            "kind": "screen_capture",
+            "settings": { "application": "com.apple.Safari", "type": 2 },
+            "audio": { "kind": "", "settings": {} }
+          }
+        },
+        {
+          "id": "test-pattern",
+          "target": null,
+          "choice": {
+            "kind": "ffmpeg_source",
+            "settings": {
+              "is_local_file": true,
+              "local_file": "/clips/pattern.mp4",
+              "looping": true,
+              "hw_decode": false
+            },
+            "audio": { "kind": "", "settings": {} }
+          }
+        }
+      ]
+    },
+    {
+      "name": "macOS without the permission to list applications: the clip alone",
+      "listing": {
+        "kinds": [
+          {
+            "kind": "screen_capture",
+            "property": "application",
+            "targets": [],
+            "audio": { "kind": "", "property": "", "targets": null }
+          }
+        ],
+        "testMedia": "/clips/pattern.mp4"
+      },
+      "options": [
+        {
+          "id": "test-pattern",
+          "target": null,
+          "choice": {
+            "kind": "ffmpeg_source",
+            "settings": {
+              "is_local_file": true,
+              "local_file": "/clips/pattern.mp4",
+              "looping": true,
+              "hw_decode": false
+            },
+            "audio": { "kind": "", "settings": {} }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Nothing to capture as a picture",
+      "listing": { "kinds": [], "testMedia": null },
+      "options": []
+    }
+  ],
+  "starts": [
+    {
+      "name": "A game with its sound",
+      "choice": {
+        "kind": "game_capture",
+        "settings": { "window": "Doom:Class:doom.exe", "capture_mode": "window" },
+        "audio": {
+          "kind": "wasapi_process_output_capture",
+          "settings": { "window": "Doom:Class:doom.exe" }
+        }
+      },
+      "withAudio": true,
+      "start": {
+        "kind": "game_capture",
+        "settings": { "window": "Doom:Class:doom.exe", "capture_mode": "window" },
+        "width": 1920,
+        "height": 1080,
+        "fps": 60,
+        "bitrateKbps": 12000,
+        "audio": {
+          "kind": "wasapi_process_output_capture",
+          "settings": { "window": "Doom:Class:doom.exe" }
+        }
+      }
+    },
+    {
+      "name": "A game without its sound, as the sharer asked",
+      "choice": {
+        "kind": "game_capture",
+        "settings": { "window": "Doom:Class:doom.exe", "capture_mode": "window" },
+        "audio": {
+          "kind": "wasapi_process_output_capture",
+          "settings": { "window": "Doom:Class:doom.exe" }
+        }
+      },
+      "withAudio": false,
+      "start": {
+        "kind": "game_capture",
+        "settings": { "window": "Doom:Class:doom.exe", "capture_mode": "window" },
+        "width": 1920,
+        "height": 1080,
+        "fps": 60,
+        "bitrateKbps": 12000
+      }
+    },
+    {
+      "name": "A window whose kind has no sound",
+      "choice": { "kind": "window_capture", "settings": { "window": "w" }, "audio": null },
+      "withAudio": true,
+      "start": {
+        "kind": "window_capture",
+        "settings": { "window": "w" },
+        "width": 1920,
+        "height": 1080,
+        "fps": 60,
+        "bitrateKbps": 12000
+      }
+    },
+    {
+      "name": "The clip with its own sound",
+      "choice": {
+        "kind": "ffmpeg_source",
+        "settings": {
+          "is_local_file": true,
+          "local_file": "/clips/pattern.mp4",
+          "looping": true,
+          "hw_decode": false
+        },
+        "audio": { "kind": "", "settings": {} }
+      },
+      "withAudio": true,
+      "start": {
+        "kind": "ffmpeg_source",
+        "settings": {
+          "is_local_file": true,
+          "local_file": "/clips/pattern.mp4",
+          "looping": true,
+          "hw_decode": false
+        },
+        "width": 1920,
+        "height": 1080,
+        "fps": 60,
+        "bitrateKbps": 12000,
+        "audio": { "kind": "", "settings": {} }
+      }
     }
   ]
 }

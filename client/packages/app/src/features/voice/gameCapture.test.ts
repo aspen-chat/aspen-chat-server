@@ -4,10 +4,13 @@ import {
   applicationAudioShare,
   audioTargetKey,
   captureChoice,
+  captureOptions,
+  captureStart,
   gameCaptureShare,
   NO_AUDIO,
   refreshAudioChoice,
   testPattern,
+  type CaptureCatalogue,
   type GameCaptureBridge,
 } from "./gameCapture";
 
@@ -203,6 +206,36 @@ describe("spec/game_capture_vectors.json", () => {
     expect(vectors.audioChoices.length).toBeGreaterThan(0);
     for (const vector of vectors.audioChoices) {
       expect(refreshAudioChoice(vector.choice, vector.targets), vector.name).toEqual(vector.next);
+    }
+  });
+});
+
+describe("spec/game_capture_vectors.json pictures", () => {
+  it("offers each picture once, as the GPUI client's Catalogue::picture_options does", () => {
+    expect(vectors.options.length).toBeGreaterThan(0);
+    for (const vector of vectors.options) {
+      const catalogue = { ...vector.listing, applicationAudio: null } as CaptureCatalogue;
+      expect(captureOptions(catalogue), vector.name).toEqual(vector.options);
+    }
+  });
+
+  it("starts a choice as the GPUI client's CaptureChoice::start does", () => {
+    expect(vectors.starts.length).toBeGreaterThan(0);
+    for (const vector of vectors.starts) {
+      const start = captureStart(vector.choice, vector.withAudio);
+      const read = {
+        ...start,
+        settings: JSON.parse(start.settings ?? "null") as unknown,
+        ...(start.audio === undefined
+          ? {}
+          : {
+              audio: {
+                kind: start.audio.kind,
+                settings: JSON.parse(start.audio.settings ?? "null") as unknown,
+              },
+            }),
+      };
+      expect(read, vector.name).toEqual(vector.start);
     }
   });
 });

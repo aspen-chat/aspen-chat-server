@@ -45,6 +45,11 @@ pub struct CaptureKind {
     pub targets: Vec<CaptureTarget>,
     /// The audio source for the captured window's application, where the platform has one.
     pub audio: Option<AudioKind>,
+    /// Why `targets` could not be listed, in the helper's words: on macOS, that sharing an
+    /// application needs the Screen Recording permission, which a quiet listing does not ask
+    /// for. A helper that predates it never says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
 }
 
 /// A line the helper writes on its reply pipe: the reply to the request whose `id` it carries,
@@ -118,6 +123,41 @@ impl Catalogue {
         }
     }
 
+    /// The pictures the game dialog offers, in the order shown: each target once, offered by
+    /// the first kind that lists its value, since the helper lists its kinds best first and a
+    /// window two kinds can capture (a game, which Windows's game capture and window capture
+    /// both list) is best captured by the first, whose capture falls back on the other's; then
+    /// the test pattern, where there is one. A target is known by its value, which the kinds
+    /// share.
+    pub fn picture_options(&self) -> Vec<CaptureOption> {
+        let mut offered = std::collections::HashSet::new();
+        let mut options: Vec<CaptureOption> = self
+            .kinds
+            .iter()
+            .flat_map(|kind| kind.targets.iter().map(move |target| (kind, target)))
+            .filter(|(_, target)| offered.insert(target.value.as_str()))
+            .map(|(kind, target)| CaptureOption {
+                id: format!("{}:{}", kind.kind, target.value),
+                name: OptionName::Target(target.name.clone()),
+                choice: CaptureChoice::of(kind, target),
+            })
+            .collect();
+        if let Some(media) = &self.test_media {
+            options.push(CaptureOption {
+                id: TEST_PATTERN_OPTION.to_owned(),
+                name: OptionName::TestPattern,
+                choice: CaptureChoice::test_pattern(media),
+            });
+        }
+        options
+    }
+
+    /// Whether any picture kind comes with its own sound, for which the dialog offers its
+    /// sound checkbox.
+    pub fn window_audio(&self) -> bool {
+        self.kinds.iter().any(|kind| kind.audio.is_some())
+    }
+
     /// Whether the share menu offers a game: where something can be captured as one (a capture
     /// kind, or an application's sound to go with the screen), and always in a development build,
     /// as the TypeScript client's `ShareControl` decides.
@@ -128,6 +168,135 @@ impl Catalogue {
 
 /// The kind of the development test pattern: libobs's media source, playing one file.
 pub const TEST_PATTERN_KIND: &str = "ffmpeg_source";
+
+/// What a picture's capture asks of the helper (`start`), as the TypeScript client's
+/// `gameCaptureShare` asks: the size and rate the picture is made at, and the bitrate its
+/// encoder starts from and never exceeds, which the capture connection's bandwidth estimate
+/// then steers below.
+pub const CAPTURE_WIDTH: u32 = 1920;
+pub const CAPTURE_HEIGHT: u32 = 1080;
+pub const CAPTURE_FPS: u32 = 60;
+pub const CAPTURE_BITRATE_KBPS: u32 = 12_000;
+
+/// A source and its settings, as JSON in the source's own vocabulary.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SourceSettings {
+    pub kind: String,
+    pub settings: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What to capture as a picture: a source kind with the settings that point it at one target,
+/// and the audio source that captures the same application's sound, where the kind has one (an
+/// empty audio kind is the sound the picture's own source makes, as a media file's or macOS's
+/// application capture's).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CaptureChoice {
+    pub kind: String,
+    pub settings: serde_json::Map<String, serde_json::Value>,
+    pub audio: Option<SourceSettings>,
+}
+
+impl CaptureChoice {
+    /// `kind` pointed at `target`, in each source's own vocabulary: `game_capture` wants its
+    /// capture mode beside the window, and macOS's `screen_capture` captures an application
+    /// (type 2), every window it has. The audio source is pointed at the same target.
+    pub fn of(kind: &CaptureKind, target: &CaptureTarget) -> CaptureChoice {
+        let mut settings = serde_json::Map::new();
+        settings.insert(kind.property.clone(), target.value.clone().into());
+        match kind.kind.as_str() {
+            "game_capture" => {
+                settings.insert("capture_mode".to_owned(), "window".into());
+            }
+            "screen_capture" => {
+                settings.insert("type".to_owned(), 2.into());
+            }
+            // Every other source is pointed by its window setting alone.
+            _ => {}
+        }
+        let audio = kind.audio.as_ref().map(|audio| SourceSettings {
+            kind: audio.kind.clone(),
+            settings: if audio.property.is_empty() {
+                serde_json::Map::new()
+            } else {
+                serde_json::Map::from_iter([(
+                    audio.property.clone(),
+                    target.value.clone().into(),
+                )])
+            },
+        });
+        CaptureChoice {
+            kind: kind.kind.clone(),
+            settings,
+            audio,
+        }
+    }
+
+    /// The development test pattern: `media` looped through libobs's media source, picture and
+    /// sound both.
+    pub fn test_pattern(media: &str) -> CaptureChoice {
+        CaptureChoice {
+            kind: TEST_PATTERN_KIND.to_owned(),
+            settings: serde_json::Map::from_iter([
+                ("is_local_file".to_owned(), true.into()),
+                ("local_file".to_owned(), media.into()),
+                ("looping".to_owned(), true.into()),
+                ("hw_decode".to_owned(), false.into()),
+            ]),
+            audio: Some(SourceSettings {
+                kind: String::new(),
+                settings: serde_json::Map::new(),
+            }),
+        }
+    }
+
+    /// The options of the helper's `start` for this choice, with its sound when `with_audio`
+    /// and the kind has one; the offer, and where OBS's modules are, are the caller's to add.
+    pub fn start(&self, with_audio: bool) -> serde_json::Map<String, serde_json::Value> {
+        let text = |settings: &serde_json::Map<String, serde_json::Value>| {
+            serde_json::Value::Object(settings.clone()).to_string()
+        };
+        let mut start = serde_json::Map::from_iter([
+            ("kind".to_owned(), self.kind.clone().into()),
+            ("settings".to_owned(), text(&self.settings).into()),
+            ("width".to_owned(), CAPTURE_WIDTH.into()),
+            ("height".to_owned(), CAPTURE_HEIGHT.into()),
+            ("fps".to_owned(), CAPTURE_FPS.into()),
+            ("bitrateKbps".to_owned(), CAPTURE_BITRATE_KBPS.into()),
+        ]);
+        if let Some(audio) = self.audio.as_ref().filter(|_| with_audio) {
+            start.insert(
+                "audio".to_owned(),
+                serde_json::json!({ "kind": audio.kind, "settings": text(&audio.settings) }),
+            );
+        }
+        start
+    }
+
+    /// Whether the choice comes with sound when the sharer asks for it.
+    pub fn has_audio(&self) -> bool {
+        self.audio.is_some()
+    }
+}
+
+/// How the game dialog names one of its pictures: by its target's name, or as the test pattern,
+/// which the app names in its own words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OptionName {
+    Target(String),
+    TestPattern,
+}
+
+/// A picture the game dialog offers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptureOption {
+    /// Unique among the options: the kind and the target's value, or `test-pattern`.
+    pub id: String,
+    pub name: OptionName,
+    pub choice: CaptureChoice,
+}
+
+/// The id of the test pattern's option.
+const TEST_PATTERN_OPTION: &str = "test-pattern";
 
 /// What the helper may be asked to start: only sources its last listing offered, so nothing can
 /// have libobs open a source of any other kind (a browser source, a file, a camera). Before a

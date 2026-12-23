@@ -1,7 +1,8 @@
 //! `spec/game_capture_vectors.json`, which the Electron shell's tests run too.
 
 use super::{
-    ApplicationLabel, AudioChoice, AudioKind, AudioTarget, CaptureKind, Catalogue, Offered, Reply,
+    ApplicationLabel, AudioChoice, AudioKind, AudioTarget, CaptureChoice, CaptureKind, Catalogue,
+    Offered, OptionName, Reply,
 };
 use serde::Deserialize;
 
@@ -11,6 +12,39 @@ struct Vectors {
     replies: Vec<ReplyCase>,
     offered: Vec<OfferedCase>,
     audio_choices: Vec<AudioChoiceCase>,
+    options: Vec<OptionsCase>,
+    starts: Vec<StartOptionsCase>,
+}
+
+#[derive(Deserialize)]
+struct OptionsCase {
+    name: String,
+    listing: PictureListing,
+    options: Vec<OptionCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PictureListing {
+    kinds: Vec<CaptureKind>,
+    test_media: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OptionCase {
+    id: String,
+    /// The target's name; `None` for the test pattern.
+    target: Option<String>,
+    choice: CaptureChoice,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StartOptionsCase {
+    name: String,
+    choice: CaptureChoice,
+    with_audio: bool,
+    start: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +143,7 @@ fn only_what_the_listing_offered_may_be_started() {
                     property: String::new(),
                     targets: Vec::new(),
                     audio: kind.audio.map(audio_kind),
+                    unavailable: None,
                 })
                 .collect(),
             application_audio: case.listing.application_audio.map(audio_kind),
@@ -206,4 +241,91 @@ fn an_application_is_named_by_its_name_then_its_process() {
         ApplicationLabel::of(&target("", None)),
         ApplicationLabel::Unnamed
     );
+}
+
+fn picture_catalogue(listing: PictureListing) -> Catalogue {
+    Catalogue {
+        kinds: listing.kinds,
+        application_audio: None,
+        test_media: listing.test_media,
+    }
+}
+
+#[test]
+fn the_dialog_offers_each_picture_once_as_the_vectors_say() {
+    let cases = vectors().options;
+    assert!(!cases.is_empty());
+    for case in cases {
+        let options = picture_catalogue(case.listing).picture_options();
+        let expected: Vec<(String, OptionName, CaptureChoice)> = case
+            .options
+            .into_iter()
+            .map(|option| {
+                let name = option.target.map_or(OptionName::TestPattern, OptionName::Target);
+                (option.id, name, option.choice)
+            })
+            .collect();
+        let got: Vec<(String, OptionName, CaptureChoice)> = options
+            .into_iter()
+            .map(|option| (option.id, option.name, option.choice))
+            .collect();
+        assert_eq!(got, expected, "{}", case.name);
+    }
+}
+
+/// A start's options with each settings text read back as the object it holds, as the vectors
+/// write them.
+fn settings_read(
+    mut start: serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let read = |text: &serde_json::Value| -> serde_json::Value {
+        serde_json::from_str(text.as_str().expect("settings are a JSON text")).unwrap()
+    };
+    let settings = read(&start["settings"]);
+    start.insert("settings".to_owned(), settings);
+    if let Some(serde_json::Value::Object(audio)) = start.get_mut("audio") {
+        let settings = read(&audio["settings"]);
+        audio.insert("settings".to_owned(), settings);
+    }
+    start
+}
+
+#[test]
+fn a_choice_is_started_as_the_vectors_say() {
+    let cases = vectors().starts;
+    assert!(!cases.is_empty());
+    for case in cases {
+        assert_eq!(
+            settings_read(case.choice.start(case.with_audio)),
+            case.start,
+            "{}",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn every_picture_the_dialog_offers_the_listing_lets_start() {
+    for case in vectors().options {
+        let catalogue = picture_catalogue(case.listing);
+        let offered = Offered::of(&catalogue);
+        for option in catalogue.picture_options() {
+            for with_audio in [false, true] {
+                let start = option.choice.start(with_audio);
+                let audio = start
+                    .get("audio")
+                    .map(|audio| audio["kind"].as_str().unwrap().to_owned());
+                assert!(
+                    offered.start(
+                        &option.choice.kind,
+                        start["settings"].as_str(),
+                        audio.as_deref()
+                    ),
+                    "{}: {} with sound {with_audio}",
+                    case.name,
+                    option.id
+                );
+            }
+        }
+    }
 }
