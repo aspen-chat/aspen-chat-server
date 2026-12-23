@@ -149,11 +149,11 @@ impl LiveImages {
     /// tells each image whether it is drawn. A frame of another size than the texture's waits for
     /// the picture to be painted again, the last one standing until then.
     ///
-    /// While the GPU still draws an earlier frame ([`Self::caught_up`]), a texture already filled
-    /// keeps what it has and its image asks for a frame of its own, which waits until the GPU has
-    /// caught up: this frame is drawn for something else the window shows, often what the user
-    /// just did, and a copy would put the video's work ahead of it. A texture not yet filled takes
-    /// its first frame at once, lest the picture draw nothing.
+    /// The window draws nothing while the GPU still draws an earlier frame ([`Self::caught_up`])
+    /// unless the platform needs a frame at once, as for a resize. In such a frame a texture
+    /// already filled keeps what it has and its image asks for a frame of its own, which waits
+    /// until the GPU has caught up, so the video's work is not put ahead of what the window needs.
+    /// A texture not yet filled takes its first frame at once, lest the picture draw nothing.
     pub(crate) fn fill(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene) {
         if self.textures.is_empty() {
             return;
@@ -194,8 +194,8 @@ impl LiveImages {
     }
 
     /// Whether the GPU has done the newest frame submitted since a live image had a texture. While
-    /// it has not, another
-    /// frame for a video alone would only queue behind it, and what the user does next behind both.
+    /// it has not, another frame would only queue behind it, and what the user does next behind
+    /// both.
     pub(crate) fn caught_up(&self, device: &wgpu::Device) -> bool {
         self.done.as_ref().is_none_or(|done| {
             // Answers of the GPU reach the page only as it asks, on WebGL.

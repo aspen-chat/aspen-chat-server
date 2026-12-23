@@ -2559,22 +2559,28 @@ impl Window {
                     .filter(|interval| !has_demand_besides_animation && !interval.is_zero());
                 let min_frame_interval = min_frame_interval.max(animation_frame_interval);
 
-                // Aspen fork: a video's new frame waits while the GPU still draws the last, and the
-                // newest is taken once it has: frames queued ahead of it would delay whatever the
-                // user does next by as many.
+                // Aspen fork: while a video has a texture, nothing is drawn or presented while the
+                // GPU still draws the last frame, unless the platform needs a frame at once (a
+                // resize): one given before would queue behind it, and whatever the user does next
+                // behind both. A video's newest frame is taken in the first frame after, so videos
+                // move in a window that keeps drawing, as a call's speaking rings make it.
                 #[cfg(target_family = "wasm")]
-                let live_image_due = live_image_fresh.get()
-                    && handle
+                if (has_frame_demand || live_image_fresh.get())
+                    && !request_frame_options.require_presentation
+                    && !handle
                         .update(&mut cx, |_, window, _| {
                             window.sprite_atlas.live_images_caught_up()
                         })
-                        .context("asking whether live images keep up")
+                        .context("asking whether the GPU keeps up")
                         .log_err()
-                        .unwrap_or(true);
-                #[cfg(target_family = "wasm")]
-                if live_image_fresh.get() && !live_image_due {
+                        .unwrap_or(true)
+                {
+                    deferred_force_render |= force_render;
                     invalidator.wake_platform();
+                    return;
                 }
+                #[cfg(target_family = "wasm")]
+                let live_image_due = live_image_fresh.get();
 
                 let now = Instant::now();
                 // Idle display-link ticks must neither consume a frame slot nor
