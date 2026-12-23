@@ -10,7 +10,7 @@ pub mod offers;
 
 use crate::avatar::{AvatarSize, avatar};
 use crate::copy_id::{CopyIdButton, IdThing};
-use crate::dialogs::{LargeDialog as _, PlanesDialog as _, plane};
+use crate::dialogs::{LargeDialog as _, PlanesDialog as _, PlanesFrame, plane};
 use crate::edit_profile::{crop, pick_picture, within};
 use crate::failure::failure_text;
 use crate::fonts::CodeFont;
@@ -53,9 +53,9 @@ pub fn open(sync: &Sync, io: &Io, window: &mut Window, cx: &mut App) {
         window,
         cx,
         crate::dialogs::Enter::InFields,
-        move |dialog, _, cx| {
+        move |dialog, window, cx| {
             dialog
-                .w(px(780.))
+                .w(PlanesFrame::Wide.width(window))
                 .large()
                 .holds_planes(cx)
                 .title(tr::bots::heading())

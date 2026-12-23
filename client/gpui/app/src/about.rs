@@ -3,7 +3,7 @@
 //! policies, and the caller's rights under the licence; and what the build it reads its versions
 //! and attributions from says of itself ([`Shipped`]).
 
-use crate::dialogs::{self, Enter, LargeDialog as _, PlanesDialog as _, plane};
+use crate::dialogs::{self, Enter, LargeDialog as _, PlanesDialog as _, PlanesFrame, plane};
 use crate::failure::failure_text;
 use crate::pages::{self, Page};
 use crate::theme::ActiveTokens as _;
@@ -112,9 +112,9 @@ fn protocol_range(protocol: &Protocol) -> String {
 /// Opens About Aspen over Settings.
 pub fn open(sync: &Sync, window: &mut Window, cx: &mut App) {
     let about = cx.new(|cx| About::new(sync.clone(), window, cx));
-    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, cx| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, window, cx| {
         dialog
-            .w(px(480.))
+            .w(PlanesFrame::Narrow.width(window))
             .large()
             .holds_planes(cx)
             .title(tr::about::heading())

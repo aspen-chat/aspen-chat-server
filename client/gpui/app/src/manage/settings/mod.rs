@@ -10,7 +10,7 @@ mod overview;
 mod plugins;
 mod roles;
 
-use crate::dialogs::{Enter, InLargeDialog as _, LargeDialog as _, PlanesDialog as _};
+use crate::dialogs::{Enter, InLargeDialog as _, LargeDialog as _, PlanesDialog as _, PlanesFrame};
 use crate::settings_search::index::{COMMUNITY_SETTINGS, CommunityContext};
 use crate::settings_search::{Reveal, Setting, Surface, anchor};
 use aspen_client_core::community_settings::{CommunityTab, community_tabs_for};
@@ -267,16 +267,16 @@ pub fn open_settings(
             .unwrap_or_default();
         // The Roles tab is wider, for the permission checklist's columns, as the TypeScript
         // client's `columnPlanesModalClass` is (72rem against 48rem), within the window.
-        let rem = window.rem_size();
-        let wanted = match settings.read(cx).tab {
-            CommunityTab::Roles => rem * 72.,
+        let frame = match settings.read(cx).tab {
+            CommunityTab::Roles => PlanesFrame::Columns,
             CommunityTab::Overview
             | CommunityTab::Layout
             | CommunityTab::Members
             | CommunityTab::Emoji
-            | CommunityTab::Plugins => rem * 48.,
+            | CommunityTab::Plugins => PlanesFrame::Wide,
         };
-        let room = window.viewport_size().width - rem * 4.;
+        let wanted = frame.width(window);
+        let room = window.viewport_size().width - window.rem_size() * 4.;
         dialog
             .title(tr::community_settings::heading(name))
             .w(wanted.min(room))

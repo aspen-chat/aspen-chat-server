@@ -6,7 +6,8 @@
 //! by when they joined, and see and lift the bans that stand; holders of Manage calls see and
 //! lift the community's mutes in calls (`calls::muted_list`).
 
-use crate::dialogs::plane;
+use crate::avatar::{AvatarSize, avatar};
+use crate::dialogs::{plane, plane_surface};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::manage::bans::{ban_terms_line, open_ban, open_bulk_ban};
@@ -483,7 +484,9 @@ impl Members {
                             let name = person_name(user, Some(self.community), &store)
                                 .unwrap_or_else(tr::loading);
                             let busy = self.pending.contains(&user);
-                            plane(cx)
+                            let icon = store.user(user).and_then(|user| user.icon);
+                            plane_surface(v_flex(), cx)
+                                .py_2()
                                 .id(("banned", at))
                                 .role(gpui_kit::Role::ListItem)
                                 .aria_label(name.clone())
@@ -492,6 +495,7 @@ impl Members {
                                     h_flex()
                                         .gap_3()
                                         .items_center()
+                                        .child(avatar(&name, icon, AvatarSize::Sm, &self.sync, cx))
                                         .child(
                                             v_flex()
                                                 .flex_1()

@@ -3,6 +3,7 @@
 //! each with when and an Unmute that lifts the mute whether or not they are in a call. The
 //! community's `voiceMute` events keep it current.
 
+use crate::avatar::{AvatarSize, avatar};
 use crate::failure::failure_text;
 use crate::manage::{failed, hint};
 use crate::replies::person_name;
@@ -117,20 +118,18 @@ impl Render for MutedList {
                         person_name(user, Some(self.community), &store).unwrap_or_else(tr::loading);
                     let busy = self.pending.contains(&user);
                     let since = i18n::date_time(self.io.local_time(since));
-                    v_flex()
+                    let icon = store.user(user).and_then(|user| user.icon);
+                    crate::dialogs::plane_surface(v_flex(), cx)
+                        .py_2()
                         .id(("voice-muted", at))
                         .role(Role::ListItem)
                         .aria_label(name.clone())
                         .gap_1()
-                        .px_3()
-                        .py_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(theme.border)
                         .child(
                             h_flex()
                                 .gap_3()
                                 .items_center()
+                                .child(avatar(&name, icon, AvatarSize::Sm, &self.sync, cx))
                                 .child(
                                     v_flex()
                                         .flex_1()

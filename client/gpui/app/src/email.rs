@@ -10,7 +10,7 @@
 //! so another device's changes show; the deployment's policy (whether an address is required,
 //! whether it has a newsletter) is read as it opens, since its administrators may change it.
 
-use crate::dialogs::{Enter, PlanesDialog as _};
+use crate::dialogs::{Enter, PlanesDialog as _, PlanesFrame};
 use crate::failure::failure_text;
 use crate::icons::Icon;
 use crate::layout::BesideLarge as _;
@@ -84,7 +84,7 @@ pub fn open(sync: &Sync, io: &Io, setting: Option<Setting>, window: &mut Window,
             let _open = &surface;
             let room = (window.viewport_size().height - px(200.)).max(px(240.));
             dialog
-                .w(px(520.))
+                .w(PlanesFrame::Narrow.width(window))
                 .holds_planes(cx)
                 .title(tr::email::title())
                 .child(

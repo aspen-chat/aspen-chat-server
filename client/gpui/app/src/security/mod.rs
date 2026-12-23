@@ -11,7 +11,9 @@ pub mod codes;
 pub mod gates;
 pub mod reauth;
 
-use crate::dialogs::{Enter, InLargeDialog as _, LargeDialog as _, PlanesDialog as _, plane};
+use crate::dialogs::{
+    Enter, InLargeDialog as _, LargeDialog as _, PlanesDialog as _, PlanesFrame, plane,
+};
 use crate::failure::failure_text;
 use crate::fonts::{CodeFont, Tracking as _};
 use crate::handoff::{self, Passkeys};
@@ -84,7 +86,7 @@ pub fn open(
             let room = (window.viewport_size().height - px(200.)).max(px(240.));
             let (panel, tracked) = (panel.clone(), tracked.clone());
             dialog
-                .w(px(520.))
+                .w(PlanesFrame::Narrow.width(window))
                 .holds_planes(cx)
                 .title(tr::security::title())
                 .large_around(move || {

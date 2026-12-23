@@ -14,7 +14,7 @@ mod sections;
 pub use sections::Section;
 
 use crate::avatar::{AvatarSize, avatar};
-use crate::dialogs::{self, Enter, LargeDialog as _, PlanesDialog as _};
+use crate::dialogs::{self, Enter, LargeDialog as _, PlanesDialog as _, PlanesFrame};
 use crate::failure::failure_text;
 use crate::home::AccountSummary;
 use crate::icons::Icon;
@@ -1726,9 +1726,9 @@ impl Render for Settings {
 /// scrolled, so the thousands the deployment allows open as quickly as a few.
 fn open_blocked(sync: &Sync, window: &mut Window, cx: &mut App) {
     let list = cx.new(|cx| BlockedUsers::new(sync.clone(), window, cx));
-    dialogs::open(window, cx, Enter::Nothing, move |dialog, _, cx| {
+    dialogs::open(window, cx, Enter::Nothing, move |dialog, window, cx| {
         dialog
-            .w(px(440.))
+            .w(PlanesFrame::Narrow.width(window))
             .large()
             .holds_planes(cx)
             .title(tr::blocking::blocked_users())
@@ -1865,7 +1865,7 @@ impl Render for BlockedUsers {
         .track_scroll(&self.scroll)
         .h(ROW_HEIGHT * 8.);
         v_flex()
-            .gap_3()
+            .gap_4()
             .child(hint(tr::blocking::blocked_users_hint(), cx))
             .child(
                 v_flex()

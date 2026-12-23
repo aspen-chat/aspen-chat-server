@@ -8,7 +8,7 @@
 //! since scaling it would lose its frames.
 
 use crate::custom_emoji::Glyph;
-use crate::dialogs::plane;
+use crate::dialogs::{plane, plane_surface};
 use crate::edit_profile::{pick_named_picture, within};
 use crate::failure::failure_text;
 use crate::manage::{failed, hint, labelled};
@@ -510,7 +510,6 @@ impl Emoji {
         glyph: Glyph,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = cx.theme();
         let id = emoji.id;
         let key = |what: &str| SharedString::from(format!("emoji-{what}-{id}"));
         let row = self.rows.get(&id);
@@ -540,7 +539,8 @@ impl Emoji {
             .as_ref()
             .is_some_and(|input| self.name_too_short(input.read(cx).value().trim()));
         let name = emoji.name.clone();
-        h_flex()
+        plane_surface(h_flex(), cx)
+            .py_2()
             .id(key("row"))
             .test_support()
             .role(Role::ListItem)
@@ -548,10 +548,6 @@ impl Emoji {
             .flex_wrap()
             .items_center()
             .gap_3()
-            .px_3()
-            .py_2()
-            .rounded_md()
-            .bg(theme.secondary)
             .child(div().flex_none().size(SHOWN).child(glyph.draw(cx)))
             .child(name_or_field)
             .when(manage && !removing && renaming.is_none(), |row| {

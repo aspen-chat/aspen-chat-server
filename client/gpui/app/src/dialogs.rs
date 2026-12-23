@@ -106,6 +106,28 @@ impl LargeDialog for Dialog {
     }
 }
 
+/// How wide a [`PlanesDialog`] is drawn, at most, as the TypeScript client's frames for planes are.
+#[derive(Clone, Copy)]
+pub(crate) enum PlanesFrame {
+    /// Planes one under another (`planesModalClass`, 28rem).
+    Narrow,
+    /// Planes side by side (`widePlanesModalClass`, 48rem).
+    Wide,
+    /// Planes in three columns (`columnPlanesModalClass`, 72rem).
+    Columns,
+}
+
+impl PlanesFrame {
+    pub(crate) fn width(self, window: &Window) -> Pixels {
+        window.rem_size()
+            * match self {
+                Self::Narrow => 28.,
+                Self::Wide => 48.,
+                Self::Columns => 72.,
+            }
+    }
+}
+
 /// A dialog of several sections each drawn as a plane raised off its ground (`planesModalClass`),
 /// which is then the page's plainer ground, so the eye finds where one ends and the next begins.
 pub trait PlanesDialog {
@@ -121,8 +143,13 @@ impl PlanesDialog for Dialog {
 /// A section, or a list, drawn as a plane raised off a [`PlanesDialog`]'s ground, its contents in a
 /// column (`planeClass`).
 pub(crate) fn plane(cx: &App) -> Div {
-    v_flex()
-        .gap_3()
+    plane_surface(v_flex().gap_3(), cx)
+}
+
+/// `element` drawn as a plane, laying out its contents itself, as a row of a list does
+/// (`planeSurfaceClass`).
+pub(crate) fn plane_surface<E: Styled>(element: E, cx: &App) -> E {
+    element
         .px_3()
         .py_1p5()
         .rounded_lg()
