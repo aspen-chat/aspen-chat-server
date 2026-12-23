@@ -80,12 +80,20 @@ impl LiveImage {
         if self.0.size.replace(size) != size {
             return true;
         }
+        self.present_later();
+        false
+    }
+
+    /// Asks the window that shows the picture for a frame that presents it, as for a frame the
+    /// renderer has left for later ([`Self::fresh`] stays true); nothing for a picture no window
+    /// shows.
+    #[doc(hidden)]
+    pub fn present_later(&self) {
         if self.0.shown.get()
             && let Some(place) = &*self.0.place.borrow()
         {
             (place.present)();
         }
-        false
     }
 
     /// The size of the newest frame; nothing before the first.

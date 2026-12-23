@@ -26,7 +26,8 @@ pub(crate) struct LiveImages {
     textures: Vec<LiveTexture>,
     /// How many ids have been given.
     given: u32,
-    /// Set once the GPU has done the newest frame submitted that draws a live image.
+    /// Set once the GPU has done the newest frame submitted while a live image has a texture,
+    /// whatever the frame draws: a copy would wait behind any of them.
     done: Option<Arc<AtomicBool>>,
 }
 
@@ -147,10 +148,17 @@ impl LiveImages {
     /// Copies the newest frame of every image `scene` draws that has one its texture lacks, and
     /// tells each image whether it is drawn. A frame of another size than the texture's waits for
     /// the picture to be painted again, the last one standing until then.
-    pub(crate) fn fill(&mut self, queue: &wgpu::Queue, scene: &Scene) {
+    ///
+    /// While the GPU still draws an earlier frame ([`Self::caught_up`]), a texture already filled
+    /// keeps what it has and its image asks for a frame of its own, which waits until the GPU has
+    /// caught up: this frame is drawn for something else the window shows, often what the user
+    /// just did, and a copy would put the video's work ahead of it. A texture not yet filled takes
+    /// its first frame at once, lest the picture draw nothing.
+    pub(crate) fn fill(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene) {
         if self.textures.is_empty() {
             return;
         }
+        let caught_up = self.caught_up(device);
         for held in &mut self.textures {
             let Some(image) = held.image.upgrade() else {
                 continue;
@@ -163,7 +171,12 @@ impl LiveImages {
             if !shown {
                 continue;
             }
-            if (image.fresh() || !held.filled) && copy(queue, image.video(), held) {
+            if held.filled && !image.fresh() {
+                continue;
+            }
+            if held.filled && !caught_up {
+                image.present_later();
+            } else if copy(queue, image.video(), held) {
                 image.set_drawn();
                 held.filled = true;
             }
@@ -172,8 +185,7 @@ impl LiveImages {
 
     /// Notes that the frame [`Self::fill`] was called for has been submitted.
     pub(crate) fn submitted(&mut self, queue: &wgpu::Queue) {
-        let drawn = |held: &LiveTexture| held.image.upgrade().is_some_and(|image| image.shown());
-        if !self.textures.iter().any(drawn) {
+        if self.textures.is_empty() {
             return;
         }
         let done = Arc::new(AtomicBool::new(false));
@@ -181,7 +193,8 @@ impl LiveImages {
         queue.on_submitted_work_done(move || done.store(true, Ordering::Release));
     }
 
-    /// Whether the GPU has done the newest frame that draws a live image. While it has not, another
+    /// Whether the GPU has done the newest frame submitted since a live image had a texture. While
+    /// it has not, another
     /// frame for a video alone would only queue behind it, and what the user does next behind both.
     pub(crate) fn caught_up(&self, device: &wgpu::Device) -> bool {
         self.done.as_ref().is_none_or(|done| {

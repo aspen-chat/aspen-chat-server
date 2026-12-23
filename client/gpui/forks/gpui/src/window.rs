@@ -5031,6 +5031,10 @@ impl Window {
             self.platform_window
                 .set_native_view_covers(self.native_view_covers());
         }
+        // Aspen fork: cleared before the renderer fills live images, which sets it again for a
+        // frame it leaves for later.
+        #[cfg(target_family = "wasm")]
+        self.live_image_fresh.set(false);
         self.platform_window.draw(&self.rendered_frame.scene);
         #[cfg(feature = "profiler")]
         self.window_profiler.record_present(
@@ -5042,8 +5046,6 @@ impl Window {
             self.scene_animation_interval.get().is_some(),
         );
         self.needs_present.set(false);
-        #[cfg(target_family = "wasm")]
-        self.live_image_fresh.set(false);
         profiling::finish_frame!();
     }
 
