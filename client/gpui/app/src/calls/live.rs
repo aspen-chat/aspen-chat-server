@@ -1018,9 +1018,12 @@ impl Calls {
                         bound: screen(None),
                     }),
             );
+            let me = self.state.user;
             wanted.extend(self.state.videos.iter().filter_map(|video| {
                 let bound = match video.source {
                     MediaSource::Camera => Bound::Camera,
+                    // The user's own screen watched from the voice server is shown as theirs.
+                    MediaSource::Screen if Some(video.user) == me => screen(None),
                     MediaSource::Screen => screen(Some(UserId(video.user))),
                     MediaSource::Microphone | MediaSource::ScreenAudio => return None,
                 };
@@ -1039,12 +1042,14 @@ impl Calls {
 
     /// The shared screens shown while video shows: the user's own first (`None`), while it is
     /// sent, then the others' in the order the engine gives their videos, but none of someone
-    /// silenced.
+    /// silenced. The user's own screen is `None` even while it is watched from the voice server
+    /// (`outside_screen`), whose video of it is not listed again.
     pub fn screens_shown(&self) -> Vec<Option<UserId>> {
         if !self.video_shown() {
             return Vec::new();
         }
         let store = self.sync.store();
+        let me = self.state.user;
         self.sharing_sent()
             .then_some(None)
             .into_iter()
@@ -1053,7 +1058,9 @@ impl Calls {
                     .videos
                     .iter()
                     .filter(|video| {
-                        video.source == MediaSource::Screen && !store.silenced(UserId(video.user))
+                        video.source == MediaSource::Screen
+                            && Some(video.user) != me
+                            && !store.silenced(UserId(video.user))
                     })
                     .map(|video| Some(UserId(video.user))),
             )
