@@ -8,7 +8,7 @@ use crate::{
     WindowParams, size,
 };
 #[cfg(any(test, feature = "test-support"))]
-use crate::{DisplayId, NoopTextSystem, PathPromptOptions};
+use crate::{DisplayId, NoopTextSystem, PathPromptOptions, Pointers};
 use anyhow::Result;
 use futures::channel::oneshot;
 use parking_lot::Mutex;
@@ -67,6 +67,10 @@ pub(crate) struct TestPlatform {
     /// Aspen fork: whether each window opened from now on is read by assistive technology from
     /// the start (`HeadlessAppContext::read_accessibility`).
     pub(crate) reads_accessibility: Cell<bool>,
+    /// Aspen fork: the pointers it says are attached (`HeadlessAppContext::set_pointers`), a mouse
+    /// alone until told otherwise.
+    pointers: Cell<Pointers>,
+    pointers_change_callback: RefCell<Option<Box<dyn FnMut()>>>,
 }
 
 #[derive(Clone)]
@@ -281,7 +285,27 @@ impl TestPlatform {
             quit_held: Cell::new(false),
             quits: Cell::new(0),
             reads_accessibility: Cell::new(false),
+            pointers: Cell::new(Pointers {
+                fine: true,
+                coarse: false,
+            }),
+            pointers_change_callback: Default::default(),
         })
+    }
+
+    /// Aspen fork: says `pointers` are attached from now on, and tells the app when that is a
+    /// change, as a platform does when a pointer is plugged in or taken away.
+    pub(crate) fn set_pointers(&self, pointers: Pointers) {
+        if self.pointers.replace(pointers) == pointers {
+            return;
+        }
+        let callback = self.pointers_change_callback.borrow_mut().take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.pointers_change_callback
+                .borrow_mut()
+                .get_or_insert(callback);
+        }
     }
 
     /// Aspen fork: asks the app whether it may quit, as the system asking it to would, and
@@ -538,6 +562,14 @@ impl Platform for TestPlatform {
     fn on_keyboard_layout_change(&self, _: Box<dyn FnMut()>) {}
 
     fn on_thermal_state_change(&self, _: Box<dyn FnMut()>) {}
+
+    fn pointers(&self) -> Option<Pointers> {
+        Some(self.pointers.get())
+    }
+
+    fn on_pointers_change(&self, callback: Box<dyn FnMut()>) {
+        *self.pointers_change_callback.borrow_mut() = Some(callback);
+    }
 
     fn thermal_state(&self) -> ThermalState {
         ThermalState::Nominal

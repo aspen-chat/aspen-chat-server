@@ -930,7 +930,17 @@ does not move as a page lands.
 
 Nothing here asks whether the device is a phone: what a finger does, it does wherever one touches
 the window, and a mouse's press, wheel, and hover are never taken for a finger's. Where the device
-has nothing but fingers is `layout::touch_only`, the TypeScript client's media query.
+has nothing but fingers is `layout::touch_only`: the TypeScript client's rule, a coarse pointer and
+no fine one, whatever the window's size, followed live as pointers come and go, each window drawn
+again when the answer changes (`layout::follow_pointer`, held by the root view). The web build asks
+the browser, by the TypeScript client's media query. Elsewhere the platform says which kinds of
+pointer are attached (the gpui fork's `App::pointers`): on Linux the Wayland seat's capabilities or
+the X11 input devices, on Android the input devices `GpuiActivity` reads; where it says nothing, the
+app asks the system (`layout::pointer`): iOS's mice as GameController tells of them, a touchscreen
+always beside them; Windows' system metrics (`SM_MOUSEPRESENT`, `SM_DIGITIZER`), read every two
+seconds, since GPUI's Windows platform tells of no change; and a fine pointer alone on macOS. The
+`touch_only` driver has the headless platform say a finger alone in a wide window and a mouse in a
+narrow one, and plugs the mouse in and takes it away while Settings is open.
 
 - **What a touch becomes** is decided once, by GPUI's recognizer in the gpui fork: a tap, a long
   press, or, past 8 pixels, a scroll along the axis it moved most on, which keeps that axis until

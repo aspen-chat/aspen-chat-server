@@ -38,6 +38,9 @@
 //!   progress (`GpuiActivity` forwards each step, `back.rs`); an element that listens with
 //!   `on_back_gesture` claims it (act on `BackGesturePhase::Committed`). When no element claims
 //!   it, Android's own back (finishing the activity) applies.
+//! - **Pointers** (Aspen fork): `Platform::pointers` says whether a mouse or touchpad (fine) and
+//!   a touchscreen (coarse) are attached, as `GpuiActivity` reads them from the input devices,
+//!   and the app hears of each change (`pointers.rs`).
 //! - **Lifecycle**: the surface is dropped when the window goes away (background, rotation on
 //!   some devices) and recreated when it returns, the GPU device and glyph atlas survive.
 //!   Rotation and size changes resize the viewport; `configChanges` in the manifest keeps the
@@ -84,6 +87,9 @@ mod java;
 mod keys;
 #[cfg(target_os = "android")]
 mod platform;
+// Aspen fork: which kinds of pointer are attached.
+#[cfg(target_os = "android")]
+mod pointers;
 // Aspen fork: GPUI 0.3.0's priority queue, which it compiles only for desktop and the web. It is
 // kept whole, so what of it only GPUI's other dispatchers use (`spin_send`) goes unused here.
 #[cfg(any(target_os = "android", test))]

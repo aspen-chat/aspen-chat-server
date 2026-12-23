@@ -923,6 +923,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
+ "windows-sys 0.61.2",
  "wuff",
  "zbus 5.19.0",
  "zed-font-kit 0.3.0",

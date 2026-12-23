@@ -197,6 +197,19 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSNotification", "NSOperation", "NSString"] }
 
+# GameController's mice, which say whether an iPad has a fine pointer (`layout::pointer`): objc2
+# (MIT), objc2-foundation (MIT OR Zlib OR Apache-2.0), and block2 (MIT), the versions the macOS
+# section takes.
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSNotification", "NSOperation", "NSString"] }
+
+# Whether a mouse and a touchscreen are attached (`layout::pointer`), which GPUI's Windows platform
+# does not say: windows-sys (MIT OR Apache-2.0), the version the desktop app takes.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
 # The computer's spell checker (`spelling`).
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 aspen_client_spelling = { path = "../spelling" }

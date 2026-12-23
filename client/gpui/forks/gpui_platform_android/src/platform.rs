@@ -19,8 +19,8 @@ use gpui::{
     Action, ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem,
     CursorStyle, DummyKeyboardMapper, ForegroundExecutor, GestureTuning, Keymap, Menu, MenuItem,
     PathPromptOptions, Platform, PlatformDisplay, PlatformGestures, PlatformKeyboardLayout,
-    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, RunnableVariant, ScrollPhysics,
-    Task, ThermalState, WindowAppearance, WindowParams,
+    PlatformKeyboardMapper, PlatformTextSystem, PlatformWindow, Pointers, RunnableVariant,
+    ScrollPhysics, Task, ThermalState, WindowAppearance, WindowParams,
 };
 use gpui_renderer_wgpu::CosmicTextSystem;
 
@@ -34,6 +34,7 @@ use crate::{
     dispatcher::{self, AndroidDispatcher},
     display::AndroidDisplay,
     keys,
+    pointers, // Aspen fork
     window::{AndroidWindow, WindowShared},
 };
 
@@ -93,12 +94,16 @@ struct PlatformState {
     on_quit: CallbackSlot<Box<dyn FnMut() -> bool>>,
     on_lifecycle: CallbackSlot<Box<dyn FnMut(AppLifecyclePhase)>>,
     on_memory_warning: CallbackSlot<Box<dyn FnMut()>>,
+    /// Aspen fork: the pointers the app was last told of, and the callback that tells it.
+    pointers: Cell<Option<Pointers>>,
+    on_pointers_change: CallbackSlot<Box<dyn FnMut()>>,
 }
 
 impl AndroidPlatform {
     fn new(app: AndroidApp) -> Self {
         let (dispatcher, main_receiver) = AndroidDispatcher::new(app.create_waker());
         back::wake(&app); // Aspen fork
+        pointers::wake(&app); // Aspen fork
         let dispatcher = Arc::new(dispatcher);
         // Aspen fork: our renderer's constructor also takes the locale, which picks among a
         // script's faces when falling back (Han in Japanese, Korean, or Chinese).
@@ -121,6 +126,8 @@ impl AndroidPlatform {
             on_quit: CallbackSlot::default(),
             on_lifecycle: CallbackSlot::default(),
             on_memory_warning: CallbackSlot::default(),
+            pointers: Cell::new(pointers::current()),
+            on_pointers_change: CallbackSlot::default(),
         }))
     }
 }
@@ -281,6 +288,14 @@ impl PlatformState {
         }
     }
 
+    /// Aspen fork: tells the app of pointers `GpuiActivity` reported since it was last told.
+    fn handle_pointers(&self) {
+        let current = pointers::current();
+        if self.pointers.replace(current) != current {
+            self.on_pointers_change.with(|callback| callback());
+        }
+    }
+
     fn frame_wait(&self, window: Option<&WindowShared>) -> Option<Duration> {
         window
             .filter(|window| window.frame_wanted())
@@ -391,6 +406,7 @@ impl Platform for AndroidPlatform {
             state.flush_text_input();
             state.handle_input();
             state.handle_back(); // Aspen fork
+            state.handle_pointers(); // Aspen fork
 
             if launch.is_some() && state.app.native_window().is_some() {
                 if let Some(launch) = launch.take() {
@@ -536,6 +552,14 @@ impl Platform for AndroidPlatform {
     }
 
     fn on_thermal_state_change(&self, _callback: Box<dyn FnMut()>) {}
+
+    fn pointers(&self) -> Option<Pointers> {
+        self.0.pointers.get()
+    }
+
+    fn on_pointers_change(&self, callback: Box<dyn FnMut()>) {
+        self.0.on_pointers_change.set(callback);
+    }
 
     fn prevent_idle_sleep(&self, _reason: &str) -> Task<Result<ActivityGuard>> {
         // FLAG_KEEP_SCREEN_ON is a window flag; the screen is the only thing worth holding.

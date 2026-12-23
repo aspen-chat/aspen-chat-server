@@ -478,6 +478,16 @@ pub trait Platform: 'static {
 
     fn on_text_scale_factor_change(&self, _callback: Box<dyn FnMut()>) {}
 
+    /// Aspen fork: which kinds of pointer are attached, or `None` where this platform does not
+    /// say (its app then asks the system itself, or knows from the platform alone).
+    fn pointers(&self) -> Option<Pointers> {
+        None
+    }
+
+    /// Aspen fork: registers the callback called after each change of [`Platform::pointers`],
+    /// replacing any registered before. A platform whose answer never changes never calls it.
+    fn on_pointers_change(&self, _callback: Box<dyn FnMut()>) {}
+
     fn open_url(&self, url: &str);
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>);
     fn register_url_scheme(&self, url: &str) -> Task<Result<()>>;
@@ -760,6 +770,16 @@ pub struct SystemNotificationResponse {
     /// The pressed action button's [`SystemNotificationAction::id`], or
     /// `None` when the user activated the notification body itself.
     pub action_id: Option<SharedString>,
+}
+
+/// Aspen fork: the kinds of pointer attached to the device, as CSS's `any-pointer` tells them: a
+/// device may have both, or neither (a desktop with nothing but a keyboard).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Pointers {
+    /// A pointer that can point precisely: a mouse, a touchpad, or a pen.
+    pub fine: bool,
+    /// A pointer of limited accuracy: a touchscreen, pressed with a finger.
+    pub coarse: bool,
 }
 
 /// The operating system's preference for energy use versus performance.

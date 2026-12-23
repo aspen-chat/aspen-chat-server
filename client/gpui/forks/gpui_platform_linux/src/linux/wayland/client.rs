@@ -110,9 +110,9 @@ use gpui::{
     FileDragPaths, FileDropEvent, ForegroundExecutor, GraphicalEnvironment, KeyDownEvent,
     KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay,
-    PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point, ScrollDelta,
-    ScrollEvent, ScrollSource, SharedString, Size, TouchPhase, WindowButtonLayout, WindowKind,
-    WindowParams, point, px, size,
+    PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point, Pointers,
+    ScrollDelta, ScrollEvent, ScrollSource, SharedString, Size, TouchPhase, WindowButtonLayout,
+    WindowKind, WindowParams, point, px, size,
 };
 use gpui_renderer_wgpu::{CompositorGpuHint, GpuContext};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
@@ -2038,6 +2038,17 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
 
                 state.wl_pointer = Some(pointer);
             }
+            // Aspen fork: the seat's pointer is any pointing device but a touchscreen, its touch
+            // a touchscreen.
+            let common = state.common.clone();
+            drop(state);
+            LinuxCommon::set_pointers(
+                &common,
+                Pointers {
+                    fine: capabilities.contains(wl_seat::Capability::Pointer),
+                    coarse: capabilities.contains(wl_seat::Capability::Touch),
+                },
+            );
         }
     }
 }

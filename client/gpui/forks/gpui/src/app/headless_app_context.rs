@@ -11,7 +11,7 @@
 use crate::{
     AnyView, AnyWindowHandle, App, AppCell, AppContext, AssetSource, BackgroundExecutor, Bounds,
     Context, Entity, EntityId, ForegroundExecutor, Global, Pixels, PlatformHeadlessRenderer,
-    PlatformInput, PlatformTextSystem, Render, Reservation, Size, SystemNotification,
+    PlatformInput, PlatformTextSystem, Pointers, Render, Reservation, Size, SystemNotification,
     SystemNotificationResponse, Task, TestDispatcher, TestPlatform, TextSystem, Window,
     WindowBounds, WindowHandle, WindowOptions,
     app::{GpuiBorrow, GpuiMode, test_context::test_window},
@@ -174,6 +174,12 @@ impl HeadlessAppContext {
     /// (`Window::attach_a11y_adapter`).
     pub fn read_accessibility(&self) {
         self.platform.reads_accessibility.set(true);
+    }
+
+    /// Aspen fork: the platform says `pointers` are attached from now on, telling the app of the
+    /// change as plugging a mouse in or taking it away would (`App::on_pointers_change`).
+    pub fn set_pointers(&self, pointers: Pointers) {
+        self.platform.set_pointers(pointers);
     }
 
     /// Opens a window for headless rendering.

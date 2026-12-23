@@ -35,8 +35,8 @@ use gpui::{
     Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle,
     ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions,
     Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
-    PlatformWindow, PowerMode, Result, RunnableVariant, Task, ThermalState, WindowAppearance,
-    WindowButtonLayout, WindowParams, WindowingModes, WindowingRequest,
+    PlatformWindow, Pointers, PowerMode, Result, RunnableVariant, Task, ThermalState,
+    WindowAppearance, WindowButtonLayout, WindowParams, WindowingModes, WindowingRequest,
 };
 #[cfg(any(feature = "wayland", feature = "x11"))]
 use gpui::{Pixels, Point, px};
@@ -66,6 +66,7 @@ pub(crate) struct PlatformHandlers {
     pub(crate) validate_app_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     pub(crate) keyboard_layout_change: Option<Box<dyn FnMut()>>,
     pub(crate) text_scale_factor_change: Option<Box<dyn FnMut()>>,
+    pub(crate) pointers_change: Option<Box<dyn FnMut()>>, // Aspen fork
     pub(crate) system_sleep: Option<Box<dyn FnMut()>>,
     pub(crate) system_wake: Option<Box<dyn FnMut()>>,
     pub(crate) power_mode_change: Option<Box<dyn FnMut()>>,
@@ -92,6 +93,9 @@ pub(crate) struct LinuxCommon {
     pub(crate) auto_hide_scrollbars: bool,
     pub(crate) button_layout: WindowButtonLayout,
     pub(crate) text_scale_factor: f32,
+    /// Aspen fork: the pointers the display server says are attached, `None` until it says
+    /// (and always without one).
+    pointers: Option<Pointers>,
     pub(crate) callbacks: PlatformHandlers,
     pub(crate) signal: LoopSignal,
     pub(crate) menus: Vec<OwnedMenu>,
@@ -143,6 +147,7 @@ impl LinuxCommon {
             auto_hide_scrollbars: false,
             button_layout: WindowButtonLayout::linux_default(),
             text_scale_factor: 1.0,
+            pointers: None,
             callbacks,
             signal,
             menus: Vec::new(),
@@ -158,6 +163,28 @@ impl LinuxCommon {
         };
 
         (common, main_receiver, power_receiver)
+    }
+
+    /// Aspen fork: the display server says `pointers` are attached; the app is told when that is a
+    /// change. Its callback runs with `common` unborrowed, since it reads them back.
+    #[cfg(any(feature = "wayland", feature = "x11"))]
+    pub(crate) fn set_pointers(common: &Rc<RefCell<Self>>, pointers: Pointers) {
+        let callback = {
+            let mut common = common.borrow_mut();
+            if common.pointers.replace(pointers) == Some(pointers) {
+                return;
+            }
+            log::info!("the pointers attached are {pointers:?}");
+            common.callbacks.pointers_change.take()
+        };
+        if let Some(mut callback) = callback {
+            callback();
+            common
+                .borrow_mut()
+                .callbacks
+                .pointers_change
+                .get_or_insert(callback);
+        }
     }
 
     pub(crate) fn start_power_listener(&mut self) {
@@ -1159,6 +1186,14 @@ impl Platform for LinuxPlatform {
 
     fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
         self.with_common(|common| common.callbacks.text_scale_factor_change = Some(callback));
+    }
+
+    fn pointers(&self) -> Option<Pointers> {
+        self.with_common(|common| common.pointers)
+    }
+
+    fn on_pointers_change(&self, callback: Box<dyn FnMut()>) {
+        self.with_common(|common| common.callbacks.pointers_change = Some(callback));
     }
 
     fn register_url_scheme(&self, _: &str) -> Task<anyhow::Result<()>> {

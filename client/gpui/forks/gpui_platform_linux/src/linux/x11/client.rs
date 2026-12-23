@@ -5,7 +5,7 @@ use calloop::{
     generic::{FdWrapper, Generic},
 };
 use core::str;
-use gpui::{Capslock, GraphicalEnvironment};
+use gpui::{Capslock, GraphicalEnvironment, Pointers};
 use gpui_util::{
     ResultExt as _,
     collections::{FxHashMap, FxHashSet},
@@ -417,6 +417,8 @@ impl X11Connection {
             .reply()
             .context("Failed to get XCB atoms")?;
 
+        let pointers = attached_pointers(&xcb_connection, atoms.XTEST_DEVICE);
+
         let root = xcb_connection.setup().roots[0].root;
         let compositor_present = check_compositor_present(&xcb_connection, root);
         let gtk_frame_extents_supported =
@@ -500,6 +502,9 @@ impl X11Connection {
         };
 
         let background_executor = common.borrow().background_executor.clone();
+        if let Some(pointers) = pointers {
+            LinuxCommon::set_pointers(&common, pointers);
+        }
         let connection = X11Connection(X11Client(Rc::new_cyclic(|this| {
             RefCell::new(X11ClientState {
                 this: X11ClientStatePtr(this.clone()),
@@ -1445,6 +1450,13 @@ impl X11Client {
                     &state.pointer_device_states,
                 ) {
                     state.pointer_device_states = pointer_device_states;
+                }
+                // Aspen fork: a device added, removed, enabled, or disabled may change them.
+                let pointers = attached_pointers(&state.xcb_connection, state.atoms.XTEST_DEVICE);
+                let common = state.common.clone();
+                drop(state);
+                if let Some(pointers) = pointers {
+                    LinuxCommon::set_pointers(&common, pointers);
                 }
             }
             Event::XinputDeviceChanged(event) => {
@@ -2515,6 +2527,72 @@ fn current_pointer_device_states(
         log::error!("Found no xinput mouse pointers.");
     }
     Some(pointer_device_states)
+}
+
+/// Aspen fork: the kinds of pointer among the X server's enabled devices: each slave pointer is a
+/// touchscreen when it has a touch class that is direct, and otherwise a fine pointer (a mouse, a
+/// pen, or a touchpad, whose touch class is dependent), but for the XTest device every server has
+/// for synthesized input, which its `XTEST Device` property marks.
+fn attached_pointers(
+    xcb_connection: &XCBConnection,
+    xtest_device: xproto::Atom,
+) -> Option<Pointers> {
+    let devices = get_reply(
+        || "Failed to query XInput devices",
+        xcb_connection.xinput_xi_query_device(XINPUT_ALL_DEVICES),
+    )
+    .log_err()?;
+    let mut pointers = Pointers::default();
+    for device in devices
+        .infos
+        .iter()
+        .filter(|device| device.enabled && is_pointer_device(device.type_))
+    {
+        let touchscreen = device
+            .classes
+            .iter()
+            .filter_map(|class| class.data.as_touch())
+            .any(|touch| touch.mode == xinput::TouchMode::DIRECT);
+        if touchscreen {
+            pointers.coarse = true;
+        } else if !is_xtest_device(xcb_connection, device.deviceid, xtest_device)? {
+            pointers.fine = true;
+        }
+    }
+    Some(pointers)
+}
+
+/// Aspen fork: whether `device`'s `XTEST Device` property is set; a device without the property
+/// is no XTest device.
+fn is_xtest_device(
+    xcb_connection: &XCBConnection,
+    device: xinput::DeviceId,
+    xtest_device: xproto::Atom,
+) -> Option<bool> {
+    let property = get_reply(
+        || "Failed to read an XInput device's XTEST Device property",
+        xcb_connection.xinput_xi_get_property(
+            device,
+            false,
+            xtest_device,
+            AtomEnum::ANY.into(),
+            0,
+            1,
+        ),
+    )
+    .log_err()?;
+    if property.type_ == u32::from(AtomEnum::NONE) {
+        return Some(false);
+    }
+    match property.items {
+        xinput::XIGetPropertyItems::Data8(values) => Some(values.first().is_some_and(|&v| v != 0)),
+        xinput::XIGetPropertyItems::Data16(values) => Some(values.first().is_some_and(|&v| v != 0)),
+        xinput::XIGetPropertyItems::Data32(values) => Some(values.first().is_some_and(|&v| v != 0)),
+        xinput::XIGetPropertyItems::InvalidValue(format) => {
+            log::warn!("an XInput device's XTEST Device property has format {format}");
+            None
+        }
+    }
 }
 
 /// Returns true if the device is a pointer device. Does not include pointer device groups.

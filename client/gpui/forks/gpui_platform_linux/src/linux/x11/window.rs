@@ -48,6 +48,7 @@ x11rb::atom_manager! {
         XdndTypeList,
         XdndActionCopy,
         TextUriList: b"text/uri-list",
+        XTEST_DEVICE: b"XTEST Device",
         UTF8_STRING,
         TEXT,
         STRING,

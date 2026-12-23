@@ -188,17 +188,10 @@ pub fn list_and_pick(
         }))
 }
 
-/// Whether the device's one pointer is a finger (`(pointer: coarse)` with no fine pointer, the
-/// TypeScript client's `touchOnly`): a phone's or a tablet's, whatever the window's size. A
-/// browser says it of the device it runs on.
 #[cfg(not(target_family = "wasm"))]
-pub fn touch_only() -> bool {
-    #[cfg(test)]
-    if testing::TOUCH_ONLY.get() {
-        return true;
-    }
-    cfg!(any(target_os = "ios", target_os = "android"))
-}
+mod pointer;
+#[cfg(not(target_family = "wasm"))]
+pub use pointer::{follow_pointer, touch_only};
 
 #[cfg(test)]
 pub mod testing {
@@ -240,6 +233,8 @@ mod browser {
         static QUERY: Option<MediaQuery> = MediaQuery::new(TOUCH_ONLY);
     }
 
+    /// Whether the device's one pointer is a finger (`(pointer: coarse)` with no hover, the
+    /// TypeScript client's `touchOnly`), as the browser says of the device it runs on.
     pub fn touch_only() -> bool {
         QUERY.with(|query| query.as_ref().is_some_and(MediaQuery::matches))
     }

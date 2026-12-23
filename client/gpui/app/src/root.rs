@@ -77,7 +77,7 @@ pub struct Root {
     _appearance: Subscription,
     _system_contrast: Task<()>,
     _forced_colors: Task<()>,
-    #[cfg(target_family = "wasm")]
+    /// Draws again when the device comes to be touch-only or stops being so.
     _pointer: Task<()>,
     /// Opens what the browser's Back and Forward lead to.
     #[cfg(target_family = "wasm")]
@@ -262,7 +262,6 @@ impl Root {
             _appearance: appearance,
             _system_contrast: crate::system_contrast::follow(window, cx),
             _forced_colors: crate::forced_colors::follow(window, cx),
-            #[cfg(target_family = "wasm")]
             _pointer: crate::layout::follow_pointer(cx),
             #[cfg(target_family = "wasm")]
             _moves: Self::follow_moves(window, cx),

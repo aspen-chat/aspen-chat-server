@@ -220,6 +220,14 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     quit is held (`quit_is_held`) and how many times the app quit (`quit_count`). 0.3.0 has no way
     to keep the system from quitting the app, so the client's sending guard asks only when the app
     menu's Quit is chosen.
+  - `Pointers` says which kinds of pointer are attached, a fine one (a mouse, a touchpad, a pen) and
+    a coarse one (a touchscreen), and `App::pointers` and `App::on_pointers_change` read them and
+    hear each change, through `Platform::pointers` and `Platform::on_pointers_change`, which
+    `gpui_platform_linux` and `gpui_platform_android` below implement; other platforms answer
+    `None`, and the client asks their systems itself. The test platform says a mouse alone until
+    `HeadlessAppContext::set_pointers` says otherwise, telling the app of the change as a device
+    plugged in or taken away would. 0.3.0 says nothing of the pointers attached, so the client could
+    only tell a phone by the platform it was built for.
   - The test platform's window answers `get_title` with the title last set, so a driver reads the
     window's title (`Window::window_title`) as it reads a platform window's. 0.3.0 answers an empty
     title.
@@ -1029,6 +1037,11 @@ rm Cargo.lock
   - `open_url` (`src/browse.rs`) starts an `ACTION_VIEW` intent for the URL, so a link opens in the
     browser, or a `mailto:` address in the mail app; upstream logs that a Kotlin shell would have
     to.
+  - It says which kinds of pointer are attached (`src/pointers.rs`, the `gpui` fork's
+    `Platform::pointers`): `GpuiActivity` reads the input devices as it is created and on each
+    change an `InputManager.InputDeviceListener` hears of, a touchscreen counting as coarse and a
+    mouse or touchpad as fine, and hands them to the native side, which wakes the event loop to tell
+    the app. Upstream says nothing of them.
   - Its windows give GPUI's accessibility tree to Android (`src/a11y.rs`) through
     `accesskit_android`'s `InjectingAdapter` on the activity's surface view; upstream keeps the
     platform traits' defaults, which give it to nothing.
@@ -1565,12 +1578,20 @@ ASPEN_GPUI_KIT_DIR=<gpui-kit> client/gpui/forks/kit-tests.sh
   protocol finds the icon by the app id, in the launcher entry of that name, as upstream's windows
   always are. The `gpui` fork's `WindowOptions::icon` and `WindowParams::icon` say so.
 
+  It says which kinds of pointer are attached (the `gpui` fork's `Platform::pointers`), and tells
+  the app of each change: on Wayland the seat's capabilities, its pointer fine and its touch coarse;
+  on X11 the XInput devices, read again on each change of the device hierarchy, an enabled slave
+  pointer with a direct touch class being a touchscreen and any other a fine pointer, but for the
+  XTest device every server has, which its `XTEST Device` property marks (`attached_pointers`).
+  Upstream says nothing of them.
+
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, `harfrust`, and `accesskit_atspi_common` forks, so it builds on what the client
   builds, all marked.
 
 - **Upstream's own fix:** none. Drop this fork when a GPUI release can hide a window and show it
-  again on Linux, called from `aspen_gpui::background`, and gives a Wayland window its icon.
+  again on Linux, called from `aspen_gpui::background`, gives a Wayland window its icon, and says
+  which pointers are attached.
 
 ### Running its tests
 
@@ -1598,6 +1619,11 @@ from the tray, a second launch, and a start at sign-in, and reads from the app's
 that the icon is given at 128 px and given again each time the window shows. On X11, run the desktop
 app in a nested `kwin_wayland --virtual --xwayland` with `WAYLAND_DISPLAY` unset, close its window,
 and show it again from the tray, checking that it comes back drawn, titled, and as large as it was.
+
+Which pointers are attached needs a display server as well; the app logs them as it starts
+(`the pointers attached are …`). In a nested `kwin_wayland --virtual --xwayland`, which has no
+pointing device, Wayland and X11 (with `WAYLAND_DISPLAY` unset) each say neither kind, X11's XTest
+device left out. The client's `touch_only` driver follows a change through the test platform.
 
 ## `gpui_platform_web`
 
