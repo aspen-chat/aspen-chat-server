@@ -272,6 +272,11 @@ unsafe fn build_classes() {
                 sel!(characterIndexForPoint:),
                 character_index_for_point as extern "C" fn(_, Sel, NSPoint) -> NSUInteger,
             );
+            // Aspen fork: what has the keyboard, which AppKit asks the first responder, this view.
+            decl.add_method(
+                sel!(accessibilityFocusedUIElement),
+                accessibility_focused_ui_element as extern "C" fn(_, Sel) -> *mut AnyObject,
+            );
             native_views::add_view_methods(&mut decl);
             crate::quick_look::add_view_methods(&mut decl);
             decl.register()
@@ -2638,15 +2643,23 @@ impl PlatformWindow for MacWindow {
         };
         let action_handler = A11yActionHandler(callbacks.action);
 
-        let adapter = unsafe {
+        let mut adapter = unsafe {
             accesskit_macos::SubclassingAdapter::for_window(
                 lock.native_window as *mut c_void,
                 activation_handler,
                 action_handler,
             )
         };
+        // Aspen fork: the adapter starts out thinking its view unfocused, and hears otherwise only
+        // when the window's key status or first responder changes. A window made key before this
+        // runs, as an app's first window is, would answer a screen reader with no focus at all.
+        let events = adapter.update_view_focus_state(native_views::gpui_view_is_focused(&lock));
 
         lock.accesskit_adapter = Some(adapter);
+        drop(lock);
+        if let Some(events) = events {
+            events.raise();
+        }
     }
 
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
@@ -4020,6 +4033,31 @@ extern "C" fn view_did_change_effective_appearance(this: &AnyObject, _: Sel) {
         // AppKit can relayout the standard traffic light buttons as part of
         // applying a new appearance, so reapply GPUI's custom position.
         state.lock().move_traffic_light();
+    }
+}
+
+/// Aspen fork: the element that has the keyboard, as AccessKit's adapter says. AppKit asks the
+/// window's first responder, which is this view, but the adapter serves the window's content view,
+/// this view's parent (`SubclassingAdapter::for_window`), so NSView's own answer here is the window,
+/// whatever the app focused. Once the adapter is made, the content view answers. Before then, or
+/// while it has no focused node to give, this view answers as NSView does.
+extern "C" fn accessibility_focused_ui_element(this: &AnyObject, _: Sel) -> *mut AnyObject {
+    // SAFETY: `this` is the live GPUI view, whose window state outlives it. The window state is
+    // only tried, never waited on: AppKit may ask while the app holds it.
+    unsafe {
+        let window_state = get_window_state(this);
+        let content_view = window_state.try_lock().and_then(|lock| {
+            lock.accesskit_adapter.as_ref()?;
+            let content_view: *mut AnyObject = msg_send![lock.native_window, contentView];
+            (!content_view.is_null() && !ptr::eq(content_view, this)).then_some(content_view)
+        });
+        if let Some(content_view) = content_view {
+            let focused: *mut AnyObject = msg_send![content_view, accessibilityFocusedUIElement];
+            if !focused.is_null() {
+                return focused;
+            }
+        }
+        msg_send![super(this, class!(NSView)), accessibilityFocusedUIElement]
     }
 }
 

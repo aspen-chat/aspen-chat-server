@@ -11,14 +11,15 @@ and the app is a build that signs in over plain HTTP (`cargo build --release -p 
 
 On every screen (`SCREENS`, all unless some are named) it goes through each stop of the Tab key and
 back with Shift+Tab, with the arrows inside lists, menus, and tabs, and with Tab into each row of a
-list that holds its controls as stops only while focus is in it, and fails on a stop where Orca
-says nothing, or says it without its name, its description, or the text drawn in it, on a key that
-leaves focus on nothing (signing in among them), on Return that opens something in silence, and on a
-slider not said by the value drawn beside it as an arrow moves it. Then it leaves the screen, comes
-back, and does it again, since what a screen reader keeps of a screen it has seen can be wrong only
-on the way back. Each kind of message, posted through the API, must be said in the words posted, and
-a hidden spoiler's never. Settings are gone through again in a language written right to left.
-Whatever libatspi warns of, which is what the app sent that it could not take, is a fault too.
+list that holds its controls as stops only while focus is in it, and fails on a stop where Orca says
+nothing, or says it without its name, its description, or the text drawn in it, on a key that leaves
+focus on nothing (signing in among them), on a sign-in screen that shows without its first field
+focused, on Return that opens something in silence, and on a slider not said by the value drawn
+beside it as an arrow moves it. Then it leaves the screen, comes back, and does it again, since what
+a screen reader keeps of a screen it has seen can be wrong only on the way back. Each kind of
+message, posted through the API, must be said in the words posted, and a hidden spoiler's never.
+Settings are gone through again in a language written right to left. Whatever libatspi warns of,
+which is what the app sent that it could not take, is a fault too.
 
 Everything runs in a sandbox of its own (`nested/sandbox.py`), on a desktop of its own there
 (`nested/desktop.py`): no window opens on the desktop it is started from, no key reaches it, no sound
@@ -384,6 +385,9 @@ def signing_in(check: Check) -> None:
     # No service keeps secrets in the sandbox, so the app asks whether to go on without one.
     check.walk()
     check.activate("Continue without saving")
+    # The sign-in screen gives its first field the keyboard as it shows, with no key pressed.
+    if (stop := session.stop()) is None or not stop.name.startswith("Deployment URL"):
+        check.fault(f"the sign-in screen put focus on {stop}, not on Deployment URL")
     check.walk()
     check.reach("Deployment URL")
     session.type(world.origin)

@@ -1656,6 +1656,16 @@ which `client/AGENTS.md` describes).
   (`replyToApplicationShouldTerminate:`) on the main queue. Upstream's delegate does not answer, so
   AppKit quits at once whatever the app is doing.
 
+  A screen reader asking what has focus is told what the app focused, where upstream answers with
+  the window. AppKit asks the window's first responder, GPUI's view, but AccessKit's adapter serves
+  the window's content view, the view's parent (`SubclassingAdapter::for_window`), so the view asks
+  the content view (`accessibility_focused_ui_element`). The adapter is not made on the view itself
+  because AppKit already observes the first responder by key-value observing, whose class the
+  adapter's own subclass would replace. The window also tells the adapter whether the view has the
+  keyboard as it makes the adapter (`a11y_init`), not only when the window's key status or first
+  responder later changes: the window is made key before the adapter is made, and upstream's adapter
+  goes on thinking the view unfocused.
+
   Its pasteboard's tests hold a copied picture too: written as `public.png`, which other apps paste,
   and read back whole (`a_copied_picture_reads_back`).
 
@@ -1673,8 +1683,11 @@ windows, so it runs on a Mac signed in at its screen (over SSH as well), on AppK
 (`harness = false`): it hides a window and shows it again, and opens one unshown, checking which
 windows AppKit counts as visible after each. `tests/terminate.rs` runs AppKit's event loop the same
 way and asks it to quit the app from that loop, as the Dock's Quit arrives: the app holds the quit
-and keeps running, stays, is asked again, and quits by answering. `runtime_shaders` compiles the
-Metal shaders at run time, for a Mac without Xcode's Metal Toolchain. CI runs both in `gpui-macos`:
+and keeps running, stays, is asked again, and quits by answering. `tests/focus.rs` opens a window
+with a field focused, makes the app active so the window is key, and asks `NSApplication` what has
+focus, as the system's accessibility server does for a screen reader, until it answers with the
+field. `runtime_shaders` compiles the Metal shaders at run time, for a Mac without Xcode's Metal
+Toolchain. CI runs all three in `gpui-macos`:
 
 ```sh
 cd client/gpui/forks/gpui_platform_macos
