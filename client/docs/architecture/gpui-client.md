@@ -1963,10 +1963,12 @@ client does there ([Layout and touch](layout.md#touch)).
   control is cut off by, so nothing moves and no two areas overlap. Where two would, in a bar or at
   a row's end, the controls are drawn larger under a finger (`BarButton::in_a_bar`,
   `layout::FINGER_BUTTON`, the emoji picker's skin tones among them, `web/drive`'s `touching`), and
-  a menu's items and a check box's line taller. An element that takes its press on the way down
-  rather than as a click says it is a control (`touch_control`), and one for the keyboard or a
-  screen reader alone that a finger passes it by (`not_by_touch`). A mouse reaches what is drawn
-  beneath it, as everywhere.
+  a menu's items and a check box's line taller. The picker's six tones, opened, lie over its search
+  field where the field would not keep its icon and whole placeholder beside them, as
+  `emoji-picker-react`'s do where its row lacks their room, and nothing beneath moves. An element
+  that takes its press on the way down rather than as a click says it is a control
+  (`touch_control`), and one for the keyboard or a screen reader alone that a finger passes it by
+  (`not_by_touch`). A mouse reaches what is drawn beneath it, as everywhere.
 - **Nothing is beneath what the system draws over the edges**: the page covers the whole screen
   (`viewport-fit=cover`), the window's root keeps the app within the insets, and what is drawn over
   it keeps clear of them too, dialogs, sheets, menus, and popovers alike (the gpui-base fork's

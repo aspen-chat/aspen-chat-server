@@ -29,6 +29,7 @@ use aspen_client_core::emoji::frequent::{self, Frequent};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::sync::Sync;
 use aspen_wire::{CommunityId, CustomEmojiId};
+use gpui_kit::component::Size as FieldSize;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{
     Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveLeft, MoveRight, MoveUp,
@@ -620,7 +621,7 @@ impl EmojiPicker {
                 .into_any_element();
         }
         h_flex()
-            .when(finger, |tones| tones.gap_2())
+            .when(finger, |tones| tones.gap(FINGER_TONE_GAP))
             .children(SkinTone::ALL.into_iter().enumerate().map(|(at, tone)| {
                 button(tone, at)
                     .on_click(cx.listener(move |picker, _, _, cx| {
@@ -632,6 +633,35 @@ impl EmojiPicker {
             }))
             .into_any_element()
     }
+}
+
+/// The room between two skin tones under a finger.
+const FINGER_TONE_GAP: Pixels = px(8.);
+
+/// The search field's magnifier.
+const SEARCH_ICON: Pixels = px(16.);
+
+/// The room around the search row's field and tones (`p_1`), and between them (`gap_1`).
+const SEARCH_ROW_INSET: Pixels = px(4.);
+
+/// Whether the search field keeps its icon and its whole placeholder beside the six skin tones
+/// under a finger, in a search row `row` wide. Where it does not, the six lie over it, as
+/// `emoji-picker-react`'s do where its row lacks the room for them. The field's own room is a
+/// medium field's: its padding at each side, its 1px border, and the 6px between its icon and
+/// its text.
+fn search_beside_tones(row: Pixels, window: &Window) -> bool {
+    let style = window.text_style();
+    let placeholder = tr::emoji_search();
+    let size = rems(1.).to_pixels(window.rem_size());
+    let run = style.to_run(placeholder.len());
+    let words = window
+        .text_system()
+        .shape_line(placeholder.into(), size, &[run], None)
+        .width;
+    let field = FieldSize::Medium.input_px() * 2. + px(2.) + SEARCH_ICON + px(6.) + words;
+    let tones = FINGER_BUTTON * SkinTone::ALL.len() as f32
+        + FINGER_TONE_GAP * (SkinTone::ALL.len() - 1) as f32;
+    row - SEARCH_ROW_INSET * 3. - tones >= field
 }
 
 /// The colour `emoji-picker-react` shows `tone` as (its `epr-tone-*` styles).
@@ -698,12 +728,24 @@ fn line_of(lines: &[Line], sections: &[Section], at: usize) -> Option<usize> {
 }
 
 impl Render for EmojiPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let names = data::names(i18n::shown().emoji);
         let measured = self.measured.get();
         if measured > Pixels::ZERO {
             self.columns = ((measured / CELL).floor() as usize).max(1);
         }
+        let sheet = self.placement == Placement::Sheet && measured > Pixels::ZERO;
+        let row = if sheet {
+            CELL * self.columns as f32
+        } else {
+            measured
+        };
+        // Under a finger the six tones open over the search field where it would not keep its
+        // icon and whole placeholder beside them; the field stays as it was, and nothing moves.
+        let overlaid = self.choosing_tone
+            && touch_only()
+            && measured > Pixels::ZERO
+            && !search_beside_tones(row, window);
         let sections = self.sections(names, cx);
         let lines = Rc::new(self.lines(&sections));
         let before: Vec<usize> = sections
@@ -752,10 +794,7 @@ impl Render for EmojiPicker {
         let picker = v_flex()
             .id("emoji-picker")
             .size_full()
-            .when(
-                self.placement == Placement::Sheet && measured > Pixels::ZERO,
-                |picker| picker.w(CELL * self.columns as f32).mx_auto(),
-            )
+            .when(sheet, |picker| picker.w(row).mx_auto())
             .bg(theme.popover)
             .capture_action(cx.listener(|picker, _: &MoveDown, _, cx| {
                 if picker.step(1, true, cx) {
@@ -792,8 +831,9 @@ impl Render for EmojiPicker {
             }))
             .child(
                 h_flex()
-                    .gap_1()
-                    .p_1()
+                    .relative()
+                    .gap(SEARCH_ROW_INSET)
+                    .p(SEARCH_ROW_INSET)
                     .child(
                         div().flex_1().min_w_0().child(
                             // Ringed in the accent at rest as well as focused, on the plain
@@ -801,14 +841,32 @@ impl Render for EmojiPicker {
                             // `--epr-search-*` variables draw it.
                             Input::new(&self.search)
                                 .id(SEARCH_ID)
-                                .prefix(Icon::MagnifyingGlass.sized(16.))
+                                .prefix(Icon::MagnifyingGlass.sized(f32::from(SEARCH_ICON)))
                                 .aria_label(tr::emoji_search())
                                 .bg(tokens.surface)
                                 .border_color(tokens.accent)
                                 .rounded(px(8.)),
                         ),
                     )
-                    .child(tones),
+                    .map(|row| {
+                        if overlaid {
+                            // The closed swatch's place is kept, and the six lie over the field
+                            // from the row's end, on the picker's ground.
+                            row.child(div().flex_none().size(FINGER_BUTTON)).child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .right(SEARCH_ROW_INSET)
+                                    .flex()
+                                    .items_center()
+                                    .bg(theme.popover)
+                                    .child(tones),
+                            )
+                        } else {
+                            row.child(tones)
+                        }
+                    }),
             )
             .child(categories)
             .child(

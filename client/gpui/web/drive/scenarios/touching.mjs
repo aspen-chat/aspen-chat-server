@@ -9,6 +9,8 @@ import { Finger, PHONE } from "../touch.mjs";
 
 const { width, height } = PHONE.viewport;
 const LATEST = /^Morning! Is everyone around.*\(59\)$/;
+/** A touch screen's width with room for the emoji search beside the six skin tones. */
+const WIDE = 600;
 
 /** What is named `words`, the one drawn last where several are: what lies beneath a sheet is still
  *  in the tree. */
@@ -100,10 +102,38 @@ async function reporting(app, finger, own) {
 /** The raised hand each skin tone is named by, in no tone and in each. */
 const HAND = /^\u{270B}\p{Emoji_Modifier}?$/u;
 
+/** Where in `bounds` ink is drawn on the ground at its end, along three rows of pixels through its
+ *  middle: `[first, last]` in pixels from its start, or `null` where none is. */
+async function inked(app, bounds) {
+  const columns = Math.floor(bounds.width);
+  const points = [0.4, 0.5, 0.6].flatMap((y) =>
+    Array.from({ length: columns }, (_, x) => [(x + 0.5) / columns, y]),
+  );
+  const drawn = await app.colours(bounds, points);
+  const ground = drawn[Math.floor(columns * 1.5) - 3];
+  const ink = new Set();
+  drawn.forEach((colour, at) => {
+    if (colour.some((channel, c) => Math.abs(channel - ground[c]) > 64)) {
+      ink.add(at % columns);
+    }
+  });
+  return ink.size === 0 ? null : [Math.min(...ink), Math.max(...ink)];
+}
+
 /** The six skin tones of a sheet's picker, each a finger button 36px across and 8px from the
- *  next, so their touch areas do not overlap; the one in no tone, pressed again, puts them away. */
-async function toned(app, finger, page) {
+ *  next, so their touch areas do not overlap; the one in no tone, pressed again, puts them away.
+ *  Where the search field has `room` for its icon and whole placeholder beside them it keeps both
+ *  whole, and where it has not the six lie over it; either way the field stays where it was, and
+ *  nothing beneath moves. */
+async function toned(app, finger, page, room) {
   const hands = async () => (await app.tree()).all(HAND, "Button");
+  const search = async () => (await app.find(said("Search emoji"))).bounds;
+  const first = async () => (await app.find(/^grinning face$/)).bounds;
+  const [field, below] = [await search(), await first()];
+  // Inside the field's border and padding, where its icon and placeholder are drawn.
+  const inside = { ...field, x: field.x + 2, width: field.width - 4 };
+  const words = await inked(app, inside);
+  assert.ok(words !== null, "the search field's icon and placeholder are drawn");
   await finger.press("\u{270B}", "Button");
   await app.until(async () => (await hands()).length === 6, "the six skin tones");
   await app.shot(`${page}-tones`);
@@ -115,17 +145,36 @@ async function toned(app, finger, page) {
     const between = six[at].x - (six[at - 1].x + six[at - 1].width);
     assert.equal(Math.round(between), 8, "the room between two skin tones");
   }
+  assert.deepEqual(await first(), below, "the emoji beneath the search moved");
+  const open = await search();
+  const over = six[0].x < open.x + open.width && six[5].x + six[5].width > open.x;
+  if (room) {
+    assert.ok(!over, "the skin tones lie over a search field with room beside them");
+    assert.deepEqual(
+      await inked(app, { ...inside, width: open.width - 4 }),
+      words,
+      "the search field's icon and placeholder are not drawn whole beside the skin tones",
+    );
+  } else {
+    assert.ok(over, "the skin tones squeeze a search field without the room beside them");
+    assert.deepEqual(open, field, "the search field beneath the skin tones moved");
+  }
   await finger.press("\u{270B}", "Button");
   await app.until(async () => (await hands()).length === 1, "the skin tones put away");
 }
 
-/** An emoji picked for a reaction, from a sheet of them in the place of the message's. */
-async function picked(app, finger, page) {
+/** The picker of a reaction to the newest message, opened from its sheet in that sheet's place. */
+async function reacting(app, finger) {
   await finger.hold(await finger.resting(LATEST));
   await finger.up();
   await finger.resting(said("Reply"), "Button");
   await finger.tap((await topmost(app, "Add a reaction")).middle);
   await app.gone(said("Reply"), "Button");
+}
+
+/** An emoji picked for a reaction, from a sheet of them in the place of the message's. */
+async function picked(app, finger, page) {
+  await reacting(app, finger);
   const emoji = await app.find(/^grinning face$/);
   await finger.resting(/^grinning face$/);
   await app.shot(`${page}-picker`);
@@ -140,7 +189,7 @@ async function picked(app, finger, page) {
   const right = width - Math.max(...row.map(({ bounds }) => bounds.x + bounds.width));
   assert.ok(left >= 0 && Math.abs(left - right) <= 1, `${left} before the emoji, ${right} after`);
   assert.ok(left + right < emoji.bounds.width, "room for another emoji was left empty");
-  await toned(app, finger, page);
+  await toned(app, finger, page, false);
   await finger.press(/^grinning face$/);
   await app.gone(/./, "Dialog");
   await app.find(/😀/, "Button");
@@ -213,6 +262,14 @@ export default async function touching({ signed_in }) {
       await written(app, finger, "above");
       await reporting(app, finger, "above\nbeneath");
       await chosen(app, finger);
+      // A touch screen wide enough for the search field beside the six skin tones.
+      await app.page.setViewportSize({ width: WIDE, height });
+      await finger.press(/^general/, "Link");
+      await reacting(app, finger);
+      await finger.resting(/^grinning face$/);
+      await toned(app, finger, "wide", true);
+      await app.page.keyboard.press("Escape");
+      await app.gone(/./, "Dialog");
     }
     assert.deepEqual(app.errors, [], name);
   }
