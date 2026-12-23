@@ -2,6 +2,7 @@
 //! a section drawn as a plane under its heading, the alert of a read that failed with a way to
 //! read again, a read the tab holds while it shows it, and tables.
 
+use crate::dialogs::plane;
 use crate::failure::failure_text;
 use crate::fonts::CodeFont as _;
 use crate::manage::field_label;
@@ -24,16 +25,10 @@ use std::rc::Rc;
 /// added by the caller (`Section`).
 pub fn section(id: &str, title: String, hint: Option<String>, cx: &App) -> Stateful<Div> {
     let tokens = cx.tokens();
-    v_flex()
+    plane(cx)
         .id(SharedString::from(id.to_owned()))
         .role(Role::Region)
         .aria_label(title.clone())
-        .gap_3()
-        .p_4()
-        .rounded_lg()
-        .border_1()
-        .border_color(tokens.line)
-        .bg(tokens.surface_raised)
         .child(
             v_flex()
                 .child(
