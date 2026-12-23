@@ -218,10 +218,7 @@ impl CaptureChoice {
             settings: if audio.property.is_empty() {
                 serde_json::Map::new()
             } else {
-                serde_json::Map::from_iter([(
-                    audio.property.clone(),
-                    target.value.clone().into(),
-                )])
+                serde_json::Map::from_iter([(audio.property.clone(), target.value.clone().into())])
             },
         });
         CaptureChoice {

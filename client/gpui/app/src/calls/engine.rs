@@ -398,6 +398,38 @@ impl CallEngine {
         );
     }
 
+    /// Sends `sources`, a share captured outside the platform's WebRTC by `sender`, which holds
+    /// the capture connection (`voice_client::outside`): the capture helper's game picture with
+    /// its sound. It is given to the engine at once, there being no picker, under a track of its
+    /// own name that WebRTC never opens, which `stop_share` and the engine's snapshots know it
+    /// by. False, with `sender` stopped, where a share is under way. `refused` is as
+    /// `start_camera`'s.
+    #[cfg(native_media)]
+    pub fn share_outside(&self, sources: Vec<MediaSource>, sender: Outside, refused: bool) -> bool {
+        static SHARES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let mut screen = self.screen.borrow_mut();
+        if screen.is_some() {
+            sender.0.stop();
+            return false;
+        }
+        let track = TrackId(format!(
+            "outside-share-{}",
+            SHARES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        if refused {
+            self.engine.clear_source_refusal();
+        }
+        *screen = Some(Opened {
+            track: track.clone(),
+            held: false,
+            clear: !refused,
+            given: true,
+        });
+        drop(screen);
+        self.engine.start_outside(sources, track, sender);
+        true
+    }
+
     /// `track`'s share ended before it was sent (the picker declined, or the capture failed) or
     /// after (the system's own stop control), or the user stopped it (`None`): its picture and
     /// its sound both stop.

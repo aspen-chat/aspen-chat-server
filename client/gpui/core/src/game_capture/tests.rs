@@ -261,7 +261,9 @@ fn the_dialog_offers_each_picture_once_as_the_vectors_say() {
             .options
             .into_iter()
             .map(|option| {
-                let name = option.target.map_or(OptionName::TestPattern, OptionName::Target);
+                let name = option
+                    .target
+                    .map_or(OptionName::TestPattern, OptionName::Target);
                 (option.id, name, option.choice)
             })
             .collect();

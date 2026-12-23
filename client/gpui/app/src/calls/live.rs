@@ -898,10 +898,28 @@ impl Calls {
         self.videos.as_ref()?.picture(&track)
     }
 
-    /// The newest picture of the user's own share, while video shows.
+    /// The newest picture of the user's own share, while video shows: its own track's, or for
+    /// a share sent from outside the call's WebRTC, which the app has no picture of, the voice
+    /// server's copy, watched as the others' screens are.
     pub fn own_screen(&self) -> Option<Picture> {
+        if let Some(user) = self.outside_screen() {
+            return self.picture(user, MediaSource::Screen);
+        }
         let track = self.sent(MediaSource::Screen)?;
         self.videos.as_ref()?.picture(&track)
+    }
+
+    /// The user, while their screen is sent from outside the call's own connection (the capture
+    /// helper's game) and its picture has reached the voice server, which is then the one
+    /// place it can be seen from: as the TypeScript client's `localScreen` of an external
+    /// share, it is watched from there.
+    fn outside_screen(&self) -> Option<Uuid> {
+        let user = self.state.user?;
+        self.state
+            .sources
+            .iter()
+            .any(|sent| sent.source == MediaSource::Screen && sent.external && sent.live)
+            .then_some(user)
     }
 
     /// The newest picture of `user`'s `source`, while it is watched and video shows.
@@ -933,7 +951,8 @@ impl Calls {
     /// Asks the engine for the videos to watch when that changed, and holds the pictures of
     /// those shown: while video shows, every screen and camera the others send, in the
     /// participants' order, but none of someone silenced (`Store::silenced`), whose video is not
-    /// shown and so not received; otherwise none. Outside a call the engine keeps nothing to
+    /// shown and so not received, and the user's own screen where it is sent from outside the
+    /// call's connection (`outside_screen`); otherwise none. Outside a call the engine keeps nothing to
     /// watch, so nothing is asked.
     fn follow_video(&mut self, cx: &mut App) {
         let shown = self.video_shown();
@@ -957,6 +976,10 @@ impl Calls {
                                 source: sent.source,
                             })
                     })
+                    .chain(self.outside_screen().map(|user| WatchedVideo {
+                        user,
+                        source: MediaSource::Screen,
+                    }))
                     .collect()
             } else {
                 Vec::new()
@@ -988,7 +1011,7 @@ impl Calls {
                 self.state
                     .sources
                     .iter()
-                    .filter(|sent| sent.source == MediaSource::Screen)
+                    .filter(|sent| sent.source == MediaSource::Screen && !sent.external)
                     .map(|sent| Wanted {
                         track: sent.track.clone(),
                         mirror: false,

@@ -1,16 +1,24 @@
-//! Sharing a game (`GameCaptureDialog.tsx`), as the Linux desktop shares one: the picture is
-//! picked in the portal's own picker, which only the app owning a window can raise and which
-//! says nothing of the application behind the window picked, so the sound is picked here first,
-//! from the applications the capture helper hears playing (`capture`). The list is read again
-//! every `AUDIO_REFRESH` while the dialog is open, so one that starts or stops playing meanwhile
-//! appears or goes, and the choice follows it as `AudioChoice` decides. The dialog's button
-//! opens the portal's picker; it closes once the share started, and shows the helper's reason
-//! when the sound could not start. A share the call could not make is said under the call bar
-//! instead, and a declined picker says nothing.
+//! Sharing a game (`GameCaptureDialog.tsx`). The dialog lists what the capture helper can
+//! capture (`capture`), read as it opens, not quietly, so on macOS the system's Screen Recording
+//! prompt comes now, when someone asks to share a game, where the permission has not been given.
 //!
-//! Where the helper captures a game's picture too (Windows and macOS, through libobs) the
-//! Electron shell lists windows or applications instead. This app shares a game on macOS as here,
-//! its picture from ScreenCaptureKit's picker.
+//! - **A picture the helper captures** (macOS's applications through ScreenCaptureKit, Windows's
+//!   windows, and in a development build the `ASPEN_TEST_MEDIA` clip): each is a row, offered
+//!   once as `Catalogue::picture_options` decides, with a checkbox, on by default, for its own
+//!   sound where its kind has one. Pressing a row shares it at once (`Calls::start_game_capture`),
+//!   there being no picker; the helper sends picture and sound on the capture connection. A kind
+//!   the helper could not list says why beneath (on macOS, the permission).
+//! - **One application's sound beside the app's own picture** (Linux, where the helper captures
+//!   no picture): the picture is picked in the portal's own picker, which only the app owning a
+//!   window can raise and which says nothing of the application behind the window picked, so the
+//!   sound is picked here first, from the applications the helper hears playing. That list is
+//!   read again every `AUDIO_REFRESH` while the dialog is open, so one that starts or stops
+//!   playing meanwhile appears or goes, and the choice follows it as `AudioChoice` decides. The
+//!   button opens the portal's picker.
+//!
+//! The dialog closes once the share started, and shows the helper's reason when its capture
+//! could not start. A share the call could not make is said under the call bar instead, and a
+//! declined picker says nothing.
 
 use super::capture::{self, Helper};
 use super::live::{Calls, GameSound};
@@ -18,12 +26,13 @@ use crate::dialogs::{self, Enter};
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::waiting;
 use aspen_client_core::game_capture::{
-    AUDIO_REFRESH, ApplicationLabel, AudioChoice, AudioTarget, Catalogue, NO_AUDIO,
-    audio_target_key,
+    AUDIO_REFRESH, ApplicationLabel, AudioChoice, AudioTarget, CaptureChoice, Catalogue, NO_AUDIO,
+    OptionName, audio_target_key,
 };
 use aspen_client_core::i18n::tr;
 use futures::channel::oneshot;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::DialogId;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{
@@ -51,6 +60,8 @@ struct GameDialog {
     /// What the helper last listed; `None` until it first has.
     catalogue: Option<Catalogue>,
     choice: AudioChoice,
+    /// Whether a picture the helper captures is shared with its own sound.
+    with_audio: bool,
     /// Why the share could not start, in the helper's words.
     error: Option<String>,
     /// Whether a share asked for has not yet started or come to nothing.
@@ -62,7 +73,7 @@ struct GameDialog {
 impl GameDialog {
     fn new(calls: Entity<Calls>, helper: Helper, cx: &mut Context<Self>) -> GameDialog {
         let listing = cx.spawn(async move |dialog, cx| {
-            let first = helper.kinds().await;
+            let first = helper.kinds(false).await;
             let relist = first
                 .as_ref()
                 .is_ok_and(|catalogue| catalogue.application_audio.is_some());
@@ -84,7 +95,7 @@ impl GameDialog {
             loop {
                 cx.background_executor().timer(AUDIO_REFRESH).await;
                 // A listing that failed is tried again on the next turn, as the shell's is.
-                let Ok(catalogue) = helper.kinds().await else {
+                let Ok(catalogue) = helper.kinds(false).await else {
                     continue;
                 };
                 let heard = dialog.update(cx, |dialog, cx| {
@@ -101,6 +112,7 @@ impl GameDialog {
             calls,
             catalogue: None,
             choice: AudioChoice::default(),
+            with_audio: true,
             error: None,
             starting: false,
             id: None,
@@ -134,21 +146,27 @@ impl GameDialog {
         cx.notify();
     }
 
-    fn share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shares `choice`, a picture the helper captures, with its sound as the checkbox says.
+    fn capture(&mut self, choice: CaptureChoice, window: &mut Window, cx: &mut Context<Self>) {
         if self.starting {
             return;
         }
-        let sound = self.applications().and_then(|(kind, targets)| {
-            Some(GameSound {
-                kind: kind.to_owned(),
-                settings: self.choice.of(targets)?.settings.clone(),
-            })
-        });
         self.starting = true;
         self.error = None;
-        let started = self
-            .calls
-            .update(cx, |calls, cx| calls.start_game_share(sound, window, cx));
+        let with_audio = self.with_audio;
+        let started = self.calls.update(cx, |calls, cx| {
+            calls.start_game_capture(choice, with_audio, cx)
+        });
+        self.settle(started, window, cx);
+    }
+
+    /// Closes the dialog once `started` says the share started, or shows why it did not.
+    fn settle(
+        &mut self,
+        started: oneshot::Receiver<Result<(), String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn_in(window, async move |dialog, cx| {
             let started = started.await;
             let _ = dialog.update_in(cx, |dialog, window, cx| {
@@ -166,6 +184,24 @@ impl GameDialog {
             });
         })
         .detach();
+    }
+
+    fn share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.starting {
+            return;
+        }
+        let sound = self.applications().and_then(|(kind, targets)| {
+            Some(GameSound {
+                kind: kind.to_owned(),
+                settings: self.choice.of(targets)?.settings.clone(),
+            })
+        });
+        self.starting = true;
+        self.error = None;
+        let started = self
+            .calls
+            .update(cx, |calls, cx| calls.start_game_share(sound, window, cx));
+        self.settle(started, window, cx);
     }
 }
 
@@ -191,7 +227,18 @@ impl Render for GameDialog {
                 waiting::SMALL_PICTURE,
             ));
         };
-        let nothing = catalogue.kinds.is_empty() && catalogue.application_audio.is_none();
+        let pictures = catalogue.picture_options();
+        let nothing = pictures.is_empty() && catalogue.application_audio.is_none();
+        let window_audio = catalogue.window_audio();
+        // A platform whose picture kinds have no sound of their own, and no application's sound
+        // to go beside them, shares a game silent, and says so.
+        let silent =
+            !catalogue.kinds.is_empty() && !window_audio && catalogue.application_audio.is_none();
+        let unavailable: Vec<String> = catalogue
+            .kinds
+            .iter()
+            .filter_map(|kind| kind.unavailable.clone())
+            .collect();
         let body = match self.applications() {
             Some((_, targets)) => {
                 let options: Vec<(String, String)> =
@@ -261,6 +308,65 @@ impl Render for GameDialog {
             }
             None => body,
         };
+        let starting = self.starting;
+        let rows = pictures.into_iter().enumerate().map(|(at, option)| {
+            let name = match option.name {
+                OptionName::Target(name) => name,
+                OptionName::TestPattern => tr::voice::share_game_test_pattern(),
+            };
+            let choice = option.choice;
+            Button::new(("game-picture", at))
+                .ghost()
+                .w_full()
+                .justify_start()
+                .label(name)
+                .disabled(starting)
+                .on_click(cx.listener(move |dialog, _, window, cx| {
+                    dialog.capture(choice.clone(), window, cx)
+                }))
+        });
+        let rows: Vec<Button> = rows.collect();
+        let body = body
+            .when(!rows.is_empty(), |body| {
+                body.child(
+                    v_flex()
+                        .id("game-pictures")
+                        .role(Role::List)
+                        .aria_label(tr::voice::share_game_heading())
+                        .max_h(px(320.))
+                        .overflow_y_scroll()
+                        .p_1()
+                        .gap_0p5()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .children(rows),
+                )
+            })
+            .children(
+                unavailable
+                    .into_iter()
+                    .map(|reason| div().text_xs().text_color(muted).child(reason)),
+            )
+            .when(window_audio, |body| {
+                body.child(
+                    Checkbox::new("game-picture-audio")
+                        .label(tr::voice::share_game_audio())
+                        .checked(self.with_audio)
+                        .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
+                            dialog.with_audio = *checked;
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(silent, |body| {
+                body.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(tr::voice::share_game_no_audio()),
+                )
+            });
         body.children(self.error.clone().map(|error| {
             div()
                 .id("game-error")

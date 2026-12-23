@@ -3219,33 +3219,46 @@ desktop's; In a browser, below, says where the web build differs.
   `--example calls` opens it, requires the screens named by their place and the window by its name,
   declines it by Escape with nothing shared, and then shares from it.
 - **Games and their sound.** The share control is the TypeScript client's `ShareControl`: once a
-  call is joined, `calls::live` asks the capture helper what it can capture, and until it answers
-  the control is a disabled Screen share loading…; then it shares the screen alone, or, where the
-  helper can capture something to go with a share (`game_capture::Catalogue::offers_games`), opens a
-  menu of the screen or a game. The helper is the Electron shell's own
-  (`client/packages/desktop/native/capture`, MPL, no libobs on Linux), which the app runs from
-  beside its executable or `ASPEN_CAPTURE` and links nothing of: `calls::capture` speaks its line
-  protocol (one JSON request per line, each answered on its own line), reads past a line that is no
-  reply, logs its error output under the `capture` source of the log file, starts only what its last
-  listing offered (`game_capture::Offered`), and lets one owner, the share's
-  `calls::capture::Sound`, answer its offers or stop it, the capture stopping when that owner is
-  dropped and the owner told when the capture ends by itself or the helper exits. On Linux a game is
-  shared as the shell shares one (`calls::game`, `GameCaptureDialog`): the dialog lists the
-  applications playing sound, read again every `AUDIO_REFRESH` and chosen as `AudioChoice` decides,
-  and its button opens the portal's picker for the picture, shared as motion; once it is picked the
-  sound goes beside it, asked of the engine as an outside sender
-  (`voice_client::outside::OutsideSender`, `Engine::start_outside`) that holds the capture
-  connection, whose first offer starts the helper's `startAudio` and later ones its `answer`. The
-  dialog closes once the sound started and shows the helper's reason when it could not, the share
-  then stopped whole, as stopping, the voice server refusing either, or the helper's end stops it.
-  `--example capture` drives all of it against the real helper and a PipeWire daemon of the driver's
-  own, which a player plays a tone into, and requires the far side to receive the picture and hear
-  the tone. The game capture the Electron shell has on Windows and macOS, a window's or an
-  application's picture the helper captures through libobs and sends on the capture connection, is
-  the shell's alone. On macOS this app shares a game as on Linux, its picture from
-  ScreenCaptureKit's picker as motion, with the sound of an application the helper hears where it
-  offers one; the bundle carries no helper yet, so without `ASPEN_CAPTURE` the control shares the
-  screen alone.
+  call is joined, `calls::live` asks the capture helper what it can capture, quietly (on macOS the
+  helper then only checks Screen Recording's permission, raising no prompt, and lists
+  ScreenCaptureKit with no applications and its reason as `unavailable`), and until it answers the
+  control is a disabled Screen share loading…; then it shares the screen alone, or, where the helper
+  can capture something to go with a share (`game_capture::Catalogue::offers_games`), opens a menu
+  of the screen or a game. The helper is the Electron shell's own
+  (`client/packages/desktop/native/capture`, MPL), which the app runs from beside its executable (in
+  the macOS bundle, its libobs plugins in the bundle's `PlugIns`) or from `ASPEN_CAPTURE`, and links
+  nothing of: `calls::capture` speaks its line protocol (one JSON request per line, each answered on
+  its own line), reads past a line that is no reply, logs its error output under the `capture`
+  source of the log file, starts only what its last listing offered (`game_capture::Offered`), and
+  lets one owner, the share's `calls::capture::Capture`, answer its offers or stop it, the capture
+  stopping when that owner is dropped and the owner told when the capture ends by itself or the
+  helper exits. The game dialog (`calls::game`, `GameCaptureDialog`) lists again, not quietly, so
+  the system's prompt comes when someone asks to share a game. It offers two ways, as the helper
+  allows:
+  - **A picture the helper captures** through libobs (macOS's applications through ScreenCaptureKit,
+    Windows's windows, and in a development build the `ASPEN_TEST_MEDIA` clip, looped with its
+    sound): each is a row, offered once as `Catalogue::picture_options` decides, with a checkbox for
+    its own sound where its kind has one, and started as `game_capture::CaptureChoice` says, both
+    held to the TypeScript client by `spec/game_capture_vectors.json`. Pressing a row shares it at
+    once (`Calls::start_game_capture`): the engine is given an outside sender
+    (`voice_client::outside::OutsideSender`, `Engine::start_outside`) that holds the capture
+    connection, whose first offer starts the helper's `start` and later ones its `answer`, so the
+    helper sends the encoded picture and its sound itself, on a connection of its own. The app has
+    no picture of what it sends, so its own tile watches the voice server's copy, as the TypeScript
+    client's `localScreen` does.
+  - **One application's sound beside the app's own picture** (Linux, where the helper captures no
+    picture): the dialog lists the applications playing sound, read again every `AUDIO_REFRESH` and
+    chosen as `AudioChoice` decides, and its button opens the portal's picker for the picture,
+    shared as motion; once it is picked the sound goes beside it through the same outside sender,
+    whose first offer starts the helper's `startAudio`. On macOS without a helper the control shares
+    the screen alone.
+
+  The dialog closes once the capture started and shows the helper's reason when it could not, the
+  share then stopped whole, as stopping, the voice server refusing either, or the helper's end stops
+  it. `--example capture` drives the second against the real helper and a PipeWire daemon of the
+  driver's own, which a player plays a tone into, and requires the far side to receive the picture
+  and hear the tone.
+
 - **The rest of the platform.** `aspen_client_io::call` gives the engine its HTTP and WebSockets on
   the runtime, TLS, and timeouts the app's own requests use (the engine's HTTP follows no redirect),
   the session token, asked of the account's `Client` on the UI thread (`CallCredentials`, whose

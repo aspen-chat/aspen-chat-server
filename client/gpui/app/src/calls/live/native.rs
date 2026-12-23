@@ -6,6 +6,7 @@
 use super::*;
 use crate::calls::source_picker::{self, Offered, Picker};
 use crate::sounds::{CallSpeaker, loop_on, notification_output, start_loop};
+use aspen_client_core::game_capture::CaptureChoice;
 use aspen_client_webrtc::{ScreenChoice, ScreenContent, ShareState, Shareable, SourceId};
 use futures::channel::oneshot;
 use voice_client::outside::Outside;
@@ -588,6 +589,52 @@ impl Calls {
         answer
     }
 
+    /// Shares a game the capture helper captures as a picture (`GameCaptureDialog`'s windows
+    /// and applications, or the development clip): `choice`, with its own sound when
+    /// `with_audio` and it has one, sent by the helper on the capture connection, as the
+    /// TypeScript client's `startExternalScreenShare` sends `gameCaptureShare`. There is no
+    /// picker, so it is shared at once. The answer is told once the helper answered the capture
+    /// connection's first offer, or with its reason when it could not start (the share then
+    /// stopped whole); it is dropped unanswered when there is no call to share into, a share is
+    /// under way, or the share stops first.
+    pub fn start_game_capture(
+        &mut self,
+        choice: CaptureChoice,
+        with_audio: bool,
+        cx: &mut Context<Self>,
+    ) -> oneshot::Receiver<Result<(), String>> {
+        let (told, answer) = oneshot::channel();
+        if self.sharing() != Sharing::No {
+            return answer;
+        }
+        let (Some(engine), Some(ends)) = (&self.engine, &self.own.capture_ends) else {
+            return answer;
+        };
+        let sources = if with_audio && choice.has_audio() {
+            vec![MediaSource::Screen, MediaSource::ScreenAudio]
+        } else {
+            vec![MediaSource::Screen]
+        };
+        self.own.share_serial += 1;
+        let serial = self.own.share_serial;
+        let ends = ends.clone();
+        let sender = super::super::capture::Capture::new(
+            super::super::capture::helper(cx),
+            super::super::capture::Asked::Picture { choice, with_audio },
+            told,
+            Arc::new(move || {
+                let _ = ends.unbounded_send(serial);
+            }),
+        );
+        let refused = self.refused(MediaSource::Screen);
+        if engine.share_outside(sources, Outside(Arc::new(sender)), refused) {
+            self.share_failure = None;
+        }
+        self.follow_video(cx);
+        cx.notify();
+        answer
+    }
+
     /// Asks the capture helper what it can capture, once a call is joined, for the share
     /// control to offer a game when it can (`ShareControl`'s listing); without a helper the
     /// screen alone is offered at once.
@@ -599,7 +646,7 @@ impl Calls {
         }
         self.games = Games::Asked(ShareOffer::Listing);
         cx.spawn(async move |calls, cx| {
-            let offer = match helper.kinds().await {
+            let offer = match helper.kinds(true).await {
                 Ok(catalogue) if catalogue.offers_games(cfg!(debug_assertions)) => ShareOffer::Menu,
                 Ok(_) => ShareOffer::Screen,
                 Err(error) => {
@@ -632,10 +679,12 @@ impl Calls {
             return;
         };
         let ends = ends.clone();
-        let sender = super::super::capture::Sound::new(
+        let sender = super::super::capture::Capture::new(
             super::super::capture::helper(cx),
-            sound.kind,
-            &sound.settings,
+            super::super::capture::Asked::Sound {
+                kind: sound.kind,
+                settings: sound.settings,
+            },
             game.told,
             Arc::new(move || {
                 let _ = ends.unbounded_send(serial);

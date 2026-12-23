@@ -8,17 +8,20 @@
 //! with one line on its output (`game_capture::Reply`); a line there that is no reply is logged
 //! and passed over. Its error output, its own lines and its libraries', goes to the app's log
 //! under [`LOG_TARGET`]. Only what its last listing offered may be started
-//! (`game_capture::Offered`), and one capture runs at a time, owned by the [`Sound`] that started
-//! it: only that owner answers the capture connection's later offers or stops it, it stops when
-//! the owner is dropped, and it is told when the capture ends without being asked to, by an
-//! `ended` line or by the helper exiting. Closing its input ends the helper, which happens
-//! when the app exits.
+//! (`game_capture::Offered`), and one capture runs at a time, owned by the [`Capture`] that
+//! started it: only that owner answers the capture connection's later offers or stops it, it
+//! stops when the owner is dropped, and it is told when the capture ends without being asked
+//! to, by an `ended` line or by the helper exiting. Closing its input ends the helper, which
+//! happens when the app exits.
 //!
-//! On Linux the helper captures one application's sound from PipeWire (`startAudio`) while the
-//! picture is the app's own screen share; it captures no picture there (`pictures: false`). The
-//! Windows and macOS picture path (`start`, with libobs bundled beside it) is the shell's alone.
+//! A capture is a picture (`start`: libobs's capture of a window or an application, or in a
+//! development build the test clip, with its sound when asked), which the helper captures on
+//! macOS, and on Linux in a build with its `libobs` feature; or one application's sound alone
+//! (`startAudio`, from PipeWire on Linux), beside a picture the app shares itself. On macOS the
+//! helper ships in the app's bundle with OBS's modules in its `Contents/PlugIns`, which every
+//! request names.
 
-use aspen_client_core::game_capture::{Catalogue, Offered, Reply};
+use aspen_client_core::game_capture::{CaptureChoice, Catalogue, Offered, Reply};
 use futures::channel::oneshot;
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -96,14 +99,28 @@ impl Helper {
     /// The helper this install has: `ASPEN_CAPTURE`, or `aspen-capture` beside the app's
     /// executable; one that is not there is no helper.
     pub fn installed() -> Helper {
-        let path = std::env::var_os(HELPER_VARIABLE)
+        Helper::at(Helper::installed_path())
+    }
+
+    /// Where OBS's modules are, for the requests to name, where the app bundle has them.
+    fn plugins(&self) -> Option<String> {
+        #[cfg(target_os = "macos")]
+        {
+            let plugins = bundled_plugins(self.0.path.as_deref()?)?;
+            Some(plugins.to_string_lossy().into_owned())
+        }
+        #[cfg(not(target_os = "macos"))]
+        None
+    }
+
+    fn installed_path() -> Option<PathBuf> {
+        std::env::var_os(HELPER_VARIABLE)
             .map(PathBuf::from)
             .or_else(|| {
                 let app = std::env::current_exe().ok()?;
                 Some(app.with_file_name(format!("aspen-capture{}", std::env::consts::EXE_SUFFIX)))
             })
-            .filter(|path| path.is_file());
-        Helper::at(path)
+            .filter(|path| path.is_file())
     }
 
     /// The helper at `path`, or none.
@@ -138,11 +155,16 @@ impl Helper {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// What the helper can capture now, which is then all it may be asked to start.
-    pub async fn kinds(&self) -> Result<Catalogue, String> {
-        let listed = self
-            .request(serde_json::json!({ "type": "kinds" }))?
-            .await?;
+    /// What the helper can capture now, which is then all it may be asked to start. A `quiet`
+    /// listing asks the system for no permission it has not given (macOS's Screen Recording,
+    /// whose prompt listing applications would raise), so it can be made with nobody asking to
+    /// share: a kind it cannot list says why (`CaptureKind::unavailable`).
+    pub async fn kinds(&self, quiet: bool) -> Result<Catalogue, String> {
+        let mut request = serde_json::json!({ "type": "kinds", "quiet": quiet });
+        if let Some(plugins) = self.plugins() {
+            request["pluginDir"] = plugins.into();
+        }
+        let listed = self.request(request)?.await?;
         let Reply::Kinds {
             kinds,
             application_audio,
@@ -159,34 +181,24 @@ impl Helper {
         Ok(catalogue)
     }
 
-    /// Captures one application's sound alone, the sound kind `kind` with `settings` (the
-    /// listed application's, as JSON), sent on the capture connection `offer` opens; answers
-    /// with the connection's answer. The capture is `token`'s from the moment it is asked for,
-    /// so a stop that comes before the answer stops it too.
-    async fn start_audio(
+    /// Starts `asked`, sent on the capture connection `offer` opens; answers with the
+    /// connection's answer. The capture is `token`'s from the moment it is asked for, so a stop
+    /// that comes before the answer stops it too.
+    async fn start_capture(
         &self,
         token: u64,
         ended: Ended,
-        kind: &str,
-        settings: &str,
+        asked: &Asked,
         offer: &str,
     ) -> Result<String, String> {
-        let asked = {
+        let request = {
             let mut state = self.state();
-            if !state.offered.audio(kind) {
-                return Err(format!("capture of a kind not offered ({kind})"));
-            }
+            asked.offered(&state.offered)?;
             state.owner = Some(Owner { token, ended });
             drop(state);
-            self.request(serde_json::json!({
-                "type": "startAudio",
-                "options": {
-                    "audio": { "kind": kind, "settings": settings },
-                    "offer": offer,
-                },
-            }))
+            self.request(asked.request(offer, self.plugins()))
         };
-        let started = match asked {
+        let started = match request {
             Ok(reply) => reply.await,
             Err(error) => Err(error),
         };
@@ -425,44 +437,114 @@ fn test_media() -> Option<String> {
     }
 }
 
-/// One application's sound for a share, sent by the helper on the capture connection: the
-/// call engine's sender outside the platform's WebRTC (`voice_client::outside`), as the shell's
-/// `applicationAudioShare` is the web engine's. The first offer starts the capture
-/// (`startAudio`), each later one is answered by it, and stopping, or dropping this, ends it.
-pub struct Sound {
+/// Where OBS's modules are, named in every request: the app bundle's `Contents/PlugIns` beside
+/// the helper's `Contents/MacOS`, as the Electron shell's `bundledMacPlugins` finds them. A helper
+/// run from elsewhere (`ASPEN_CAPTURE`, a development build) finds its own, which its build names.
+#[cfg(target_os = "macos")]
+fn bundled_plugins(helper: &std::path::Path) -> Option<PathBuf> {
+    let plugins = helper.parent()?.parent()?.join("PlugIns");
+    plugins
+        .join("mac-capture.plugin")
+        .is_dir()
+        .then_some(plugins)
+}
+
+/// What a [`Capture`] asks the helper to start.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Asked {
+    /// A picture: `choice`, with its own sound when `with_audio` and it has one.
+    Picture {
+        choice: CaptureChoice,
+        with_audio: bool,
+    },
+    /// One application's sound alone: the sound kind `kind` with the listed application's
+    /// `settings`.
+    Sound {
+        kind: String,
+        settings: serde_json::Value,
+    },
+}
+
+impl Asked {
+    /// Whether the last listing offered it, with the reason when it did not.
+    fn offered(&self, offered: &Offered) -> Result<(), String> {
+        let (yes, kind) = match self {
+            Asked::Picture { choice, with_audio } => {
+                let start = choice.start(*with_audio);
+                let audio = start
+                    .get("audio")
+                    .and_then(|audio| audio["kind"].as_str().map(str::to_owned));
+                (
+                    offered.start(&choice.kind, start["settings"].as_str(), audio.as_deref()),
+                    &choice.kind,
+                )
+            }
+            Asked::Sound { kind, .. } => (offered.audio(kind), kind),
+        };
+        if yes {
+            Ok(())
+        } else {
+            Err(format!("capture of a kind not offered ({kind})"))
+        }
+    }
+
+    /// The request that starts it, answering `offer`, with OBS's modules at `plugins` where
+    /// the app names them.
+    fn request(&self, offer: &str, plugins: Option<String>) -> serde_json::Value {
+        match self {
+            Asked::Picture { choice, with_audio } => {
+                let mut options = choice.start(*with_audio);
+                options.insert("offer".to_owned(), offer.into());
+                if let Some(plugins) = plugins {
+                    options.insert("pluginDir".to_owned(), plugins.into());
+                }
+                serde_json::json!({ "type": "start", "options": options })
+            }
+            Asked::Sound { kind, settings } => serde_json::json!({
+                "type": "startAudio",
+                "options": {
+                    "audio": { "kind": kind, "settings": settings.to_string() },
+                    "offer": offer,
+                },
+            }),
+        }
+    }
+}
+
+/// A capture for a share, sent by the helper on the capture connection: the call engine's
+/// sender outside the platform's WebRTC (`voice_client::outside`), as the shell's
+/// `gameCaptureShare` and `applicationAudioShare` are the web engine's. The first offer starts
+/// the capture (`start` or `startAudio`), each later one is answered by it, and stopping, or
+/// dropping this, ends it.
+pub struct Capture {
     helper: Helper,
     token: u64,
-    kind: String,
-    /// The application's settings as the listing gave them, as JSON.
-    settings: String,
+    asked: Asked,
     ended: Ended,
     /// Told whether the first offer was answered, once.
     started: Mutex<Option<oneshot::Sender<Result<(), String>>>>,
     /// Whether the first offer has been asked for.
-    asked: Mutex<bool>,
+    first_asked: Mutex<bool>,
 }
 
-impl Sound {
-    /// A sender of the application `settings` names, of the listed sound kind `kind`. `started`
-    /// hears whether the first offer was answered, with the helper's reason when it was not,
-    /// and is dropped unanswered when the sender stops first; `ended` is told when the capture
-    /// ends without being asked to.
+impl Capture {
+    /// A sender of `asked`. `started` hears whether the first offer was answered, with the
+    /// helper's reason when it was not, and is dropped unanswered when the sender stops first;
+    /// `ended` is told when the capture ends without being asked to.
     pub fn new(
         helper: Helper,
-        kind: String,
-        settings: &serde_json::Value,
+        asked: Asked,
         started: oneshot::Sender<Result<(), String>>,
         ended: Ended,
-    ) -> Sound {
+    ) -> Capture {
         static TOKENS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        Sound {
+        Capture {
             helper,
             token: TOKENS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            kind,
-            settings: settings.to_string(),
+            asked,
             ended,
             started: Mutex::new(Some(started)),
-            asked: Mutex::new(false),
+            first_asked: Mutex::new(false),
         }
     }
 
@@ -479,11 +561,11 @@ impl Sound {
 }
 
 #[async_trait::async_trait]
-impl OutsideSender for Sound {
+impl OutsideSender for Capture {
     async fn answer(&self, offer: CaptureOffer) -> Result<String, String> {
         let first = !std::mem::replace(
             &mut *self
-                .asked
+                .first_asked
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
             true,
@@ -493,13 +575,7 @@ impl OutsideSender for Sound {
         }
         let answered = self
             .helper
-            .start_audio(
-                self.token,
-                self.ended.clone(),
-                &self.kind,
-                &self.settings,
-                &offer.sdp,
-            )
+            .start_capture(self.token, self.ended.clone(), &self.asked, &offer.sdp)
             .await;
         self.tell_started(answered.as_ref().map(|_| ()).map_err(Clone::clone));
         answered
@@ -514,7 +590,7 @@ impl OutsideSender for Sound {
     }
 }
 
-impl Drop for Sound {
+impl Drop for Capture {
     fn drop(&mut self) {
         self.helper.stop(self.token);
     }
