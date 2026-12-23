@@ -5,19 +5,30 @@ import assert from "node:assert/strict";
 import { mirrored } from "../audit.mjs";
 import { launch } from "../driver.mjs";
 
-/** The ids of the elements written to while `act` runs, each once. */
+/** The elements written to while `act` runs, each once, as its id, role, and name or text, with
+ *  what each write changed: an attribute or text from what it was, or children added or taken. */
 async function written(app, act) {
   await app.page.evaluate(() => {
-    window.written = new Set();
+    window.written = new Map();
     window.observer = new MutationObserver((records) => {
-      for (const { target } of records) {
+      for (const { type, target, attributeName, oldValue } of records) {
         const element = target.nodeType === Node.TEXT_NODE ? target.parentElement : target;
-        window.written.add(element?.id ?? "");
+        const change = {
+          attributes: () => {
+            const now = element.getAttribute(attributeName);
+            return `${attributeName} ${JSON.stringify(oldValue)} to ${JSON.stringify(now)}`;
+          },
+          characterData: () => `text ${JSON.stringify(oldValue)} to ${JSON.stringify(target.data)}`,
+          childList: () => "children",
+        }[type]();
+        window.written.set(element, [...(window.written.get(element) ?? []), change]);
       }
     });
     window.observer.observe(document.querySelector("[data-accesskit]"), {
       attributes: true,
+      attributeOldValue: true,
       characterData: true,
+      characterDataOldValue: true,
       childList: true,
       subtree: true,
     });
@@ -25,7 +36,11 @@ async function written(app, act) {
   await act();
   return app.page.evaluate(() => {
     window.observer.disconnect();
-    return [...window.written];
+    return [...window.written].map(([element, changes]) => {
+      const role = element?.getAttribute("role") ?? element?.localName;
+      const said = element?.getAttribute("aria-label") ?? element?.textContent?.slice(0, 60);
+      return `${element?.id} (${role} ${JSON.stringify(said)}): ${changes.join("; ")}`;
+    });
   });
 }
 
@@ -94,6 +109,25 @@ async function opened_in_slices(app) {
   assert.ok(rows >= PAGE, `${rows} rows were written of a page of ${PAGE}`);
 }
 
+/** How long someone signed in before this scenario (the run's other account, as registering signs
+ *  it in, or as an earlier scenario does) may still be online: presence outlives a last request or
+ *  connection by a minute (`user:{uuid}:online`), and the channel's count follows within ten
+ *  seconds (`channelOnline`). */
+const OTHERS_GONE_MS = 120_000;
+
+/** Waits until the caller is the only one online, as the channel's header and its member list
+ *  both say, so that nobody going offline is written to the tree while it is watched. */
+async function alone(app) {
+  await app.until(
+    async () => {
+      const tree = await app.tree();
+      return tree.all("1 online").length > 0 && tree.all("Online — 1", "Heading").length > 0;
+    },
+    "the caller to be the only one online",
+    OTHERS_GONE_MS,
+  );
+}
+
 /** The messages a channel opens with (`MESSAGE_PAGE_SIZE`), fewer than the channel has. */
 const PAGE = 50;
 
@@ -123,6 +157,7 @@ export default async function mirroring({ open, signed_in }) {
 
   await opened_in_slices(app);
 
+  await alone(app);
   await app.click(/^Message/, "MultilineTextInput");
   await app.page.keyboard.type("a");
   await app.page.waitForTimeout(500);
