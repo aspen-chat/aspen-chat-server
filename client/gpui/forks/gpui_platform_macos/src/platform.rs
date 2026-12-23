@@ -211,6 +211,9 @@ pub(crate) struct MacPlatformState {
     /// Mirrors `[NSCursor setHiddenUntilMouseMoves:]` state, which AppKit doesn't expose.
     cursor_visible: Arc<AtomicBool>,
     system_notifications: crate::system_notifications::SystemNotificationState,
+    /// Aspen fork: the system's Text size, followed while the app runs; `None` headless, where
+    /// text keeps its size, as it does on Linux.
+    text_size: Option<crate::text_size::TextSize>,
 }
 
 /// The activation policy that stands for a windowing mode: an app is headless while it has no
@@ -283,6 +286,11 @@ impl MacPlatform {
             keyboard_mapper,
             cursor_visible: Arc::new(AtomicBool::new(true)),
             system_notifications: crate::system_notifications::SystemNotificationState::new(),
+            text_size: (!headless)
+                .then(|| {
+                    crate::text_size::TextSize::follow(crate::text_size::UNIVERSAL_ACCESS, marker)
+                })
+                .flatten(),
         });
         Self(state, marker)
     }
@@ -1104,6 +1112,23 @@ impl Platform for MacPlatform {
 
     fn on_keyboard_layout_change(&self, callback: Box<dyn FnMut()>) {
         self.0.lock().on_keyboard_layout_change = Some(callback);
+    }
+
+    /// Aspen fork: the system's Text size (`text_size`), 1 headless.
+    fn text_scale_factor(&self) -> f32 {
+        self.0
+            .lock()
+            .text_size
+            .as_ref()
+            .map_or(1., |text_size| text_size.factor())
+    }
+
+    /// Aspen fork: called with the platform unlocked, from the main queue, so the callback may ask
+    /// `text_scale_factor`.
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        if let Some(text_size) = &self.0.lock().text_size {
+            text_size.on_change(callback);
+        }
     }
 
     fn on_app_menu_action(&self, callback: Box<dyn FnMut(&dyn Action)>) {

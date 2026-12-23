@@ -8,8 +8,9 @@
 //! GNOME's Large Text and its text scaling set it, and on KDE Plasma `kde-gtk-config` writes it,
 //! read through the GTK portal. Under X11 the desktop folds the same setting into `Xft.dpi`, which
 //! GPUI draws the whole window at, so the factor here stays 1. In a browser it is the text size its
-//! reader chose, which the page's root font size follows. macOS and Windows report none: the factor
-//! is 1 there.
+//! reader chose, which the page's root font size follows. On macOS it is Accessibility's Text size,
+//! each notch's factor being the body size Apple's own apps give it over the default's (the
+//! `gpui_platform_macos` fork's `text_size`). Windows reports none: the factor is 1 there.
 
 use gpui_kit::*;
 
