@@ -18,7 +18,7 @@ use crate::manage::bans::{BanFields, ban_terms_line, open_bulk_ban, when};
 use crate::manage::{failed, hint};
 use crate::named_menu::NamedDropdownMenu as _;
 use crate::navigate::Navigate;
-use crate::profile_card::{self, Place, badge};
+use crate::profile_card::{self, DrawExtra, Extra, ProfileCard, badge};
 use crate::theme::ActiveTokens as _;
 use crate::waiting;
 use aspen_client_api::UserBanRequestReason;
@@ -114,7 +114,7 @@ impl Users {
                         Rc::new(move |entry, _, cx| {
                             users
                                 .upgrade()
-                                .map(|users| users.read(cx).name_cell(entry, cx))
+                                .map(|held| held.read(cx).name_cell(users.clone(), entry, cx))
                                 .unwrap_or_else(|| Cell::text(entry.name.clone()))
                         })
                     },
@@ -271,9 +271,9 @@ impl Users {
             .into_any_element()
     }
 
-    /// A person's picture and name, which open their card, with their handle beneath and a
-    /// bot marked.
-    fn name_cell(&self, entry: &AdminUserEntry, cx: &App) -> Cell {
+    /// A person's picture and name, which open their card with what the caller may do to them
+    /// beneath the rest ([`Users::card_extra`]), with their handle beneath and a bot marked.
+    fn name_cell(&self, users: WeakEntity<Users>, entry: &AdminUserEntry, cx: &App) -> Cell {
         let tokens = cx.tokens();
         let name = name_of(entry);
         let handle = match &entry.home_domain {
@@ -297,7 +297,8 @@ impl Users {
                 .focus_visible(|name| name.underline())
                 .on_click(move |event, window, cx| {
                     let at = profile_card::at_click(event);
-                    profile_card::open(&sync, user, Place::default(), at, window, cx)
+                    let extra = Users::card_extra(users.clone(), user);
+                    profile_card::open_with_extra(&sync, user, at, extra, window, cx)
                 })
                 .child(avatar(&name, entry.icon, AvatarSize::Sm, &self.sync, cx))
                 .child(
@@ -324,8 +325,62 @@ impl Users {
                                 .text_color(tokens.ink_muted)
                                 .child(handle),
                         ),
-                ),
+                )
+                .test_support(),
         )
+    }
+
+    /// What the caller may do to someone across the deployment, on a plane at the end of their
+    /// card (`UserCardName`'s `actions`): under "On this server", their deployment roles and, for
+    /// those who may act on users or while only the banned are listed, the row's actions. It is
+    /// drawn from the person's row as it stands, so the card and the row show one state, and it
+    /// goes once a read of the directory leaves them out.
+    fn card_extra(users: WeakEntity<Users>, user: UserId) -> Extra {
+        let draw = {
+            let users = users.clone();
+            Rc::new(move |_: &mut Window, cx: &mut App| {
+                let users = users.upgrade()?;
+                let this = users.read(cx);
+                let entry = this
+                    .directory
+                    .read(cx)
+                    .row(|entry| entry.id == user)?
+                    .clone();
+                let acts = this.banned_only
+                    || has(&this.sync, DeploymentPermission::ModerateCommunities)
+                    || has(&this.sync, DeploymentPermission::BanUsers)
+                    || has(&this.sync, DeploymentPermission::ManageDeploymentSettings);
+                Some(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.tokens().ink_muted)
+                                .child(tr::admin::on_this_server()),
+                        )
+                        .child(Users::roles_cell(&users, &entry, cx))
+                        .when(acts, |plane| {
+                            plane.child(Users::actions_cell(&users, &entry, cx))
+                        })
+                        .into_any_element(),
+                )
+            }) as DrawExtra
+        };
+        // The directory is told of every change to a row's roles, ban, and errors; `Users` of
+        // the roles' read.
+        let follow = Rc::new(move |cx: &mut Context<ProfileCard>| {
+            let Some(users) = users.upgrade() else {
+                return Vec::new();
+            };
+            let directory = users.read(cx).directory.clone();
+            vec![
+                cx.observe(&users, |_, _, cx| cx.notify()),
+                cx.observe(&directory, |_, _, cx| cx.notify()),
+            ]
+        });
+        Extra { draw, follow }
     }
 
     /// The deployment roles someone holds, highest first, and, for those who may change them, a

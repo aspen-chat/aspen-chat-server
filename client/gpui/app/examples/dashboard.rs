@@ -10,14 +10,15 @@
 //! member's community, deletes a message in it, and reads the DM, so the moderation log has an
 //! entry of each kind. Then the administrator's window opens the dashboard from the rail, shows
 //! each tab, finds the member in the user directory, lists their DMs, bans them from the deployment
-//! and lifts the ban, finds their community and counts what banning it would reach, turns on
-//! developer mode in Settings, and reads the moderation log, its community, channel, message, and
-//! DM each named, and copies an entry's id by the ID wizard's button. The window of the account
-//! holding no role offers no dashboard. Then the administrator bans by join time from the users
-//! directory, over a window typed between two times, after one typed backwards is refused, the
-//! directory read again once it ends; and last opens the member's DM from their list of DMs, which
-//! the administrator's own DM list does not take in. The deployment must allow registration without
-//! an invite. A development build only, since the address is plain HTTP at this machine.
+//! and lifts the ban, then does both again from the plane at the end of their card, finds their
+//! community and counts what banning it would reach, turns on developer mode in Settings, and reads
+//! the moderation log, its community, channel, message, and DM each named, and copies an entry's id
+//! by the ID wizard's button. The window of the account holding no role offers no dashboard. Then
+//! the administrator bans by join time from the users directory, over a window typed between two
+//! times, after one typed backwards is refused, the directory read again once it ends; and last
+//! opens the member's DM from their list of DMs, which the administrator's own DM list does not
+//! take in. The deployment must allow registration without an invite. A development build only,
+//! since the address is plain HTTP at this machine.
 
 #[path = "support/mod.rs"]
 #[allow(
@@ -51,7 +52,8 @@ use support::admin::{
     shows,
 };
 use support::drive::{
-    find_with_role, linger, reveal_in, reveal_in_settings, save, sign_in_at, type_into, within,
+    click_within, find_with_role, linger, reveal_in, reveal_in_settings, save, shows_within,
+    sign_in_at, type_into, within,
 };
 
 /// What the moderation log is made to hold.
@@ -182,6 +184,56 @@ fn users(
         lifted.is_err_and(|error| error.is(ProblemCode::NotFound)),
         "the ban was lifted"
     );
+    card(cx, window, admin, member, directory);
+}
+
+/// Opens the member's card from their row, whose plane at its end offers what the row does, and
+/// bans them and lifts the ban from there, the plane following the row's state throughout.
+fn card(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    admin: &Person,
+    member: &Person,
+    directory: &Path,
+) {
+    const PLANE: &str = "card-extra";
+    press_label(cx, window, &tr::admin::open_card(&member.name));
+    let ban = tr::deployments::ban_label(&member.name);
+    shows_within(cx, window, PLANE, &ban);
+    shows_within(
+        cx,
+        window,
+        PLANE,
+        &tr::admin::user_dms_heading(&member.name),
+    );
+    shows_within(
+        cx,
+        window,
+        PLANE,
+        &tr::admin::deployment_role_of(&member.name),
+    );
+    save(cx, window, directory, "user-card");
+
+    click_within(cx, window, PLANE, &ban);
+    shows(cx, window, &tr::members::ban_now());
+    press_label(cx, window, &tr::members::ban_now());
+    let lift = tr::deployments::lift_ban_label(&member.name);
+    shows_within(cx, window, PLANE, &lift);
+    block_on(admin.client.call(operations::read_user_ban(&member.id)))
+        .expect("the deployment holds the ban made from the card");
+    save(cx, window, directory, "user-card-banned");
+
+    click_within(cx, window, PLANE, &lift);
+    shows_within(cx, window, PLANE, &ban);
+    let lifted = block_on(admin.client.call(operations::read_user_ban(&member.id)));
+    assert!(
+        lifted.is_err_and(|error| error.is(ProblemCode::NotFound)),
+        "the ban made from the card was lifted"
+    );
+    support::drive::press(cx, window, "escape");
+    settle(cx, window, "the card closed", |window| {
+        window.find_all_by_role(Role::Dialog).is_empty()
+    });
 }
 
 /// Finds the member's community in the community directory, opens it as a moderator, and bans it,

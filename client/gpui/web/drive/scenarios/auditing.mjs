@@ -200,6 +200,21 @@ export default async function auditing({ name, operator, open, signed_in }) {
         `${tab} to open`,
       );
       await audit(dashboard, `dashboard-${tab}`);
+      if (tab === "users") {
+        // A person's card from the directory, with what the caller may do to them on its end:
+        // their deployment roles, which the caller may change, beside the row's.
+        const roles = async () => (await dashboard.tree()).all(/^Deployment roles of /, "Button");
+        const in_rows = (await roles()).length;
+        await dashboard.click(/^Open .*'s profile$/, "Button");
+        await dashboard.find(/^Profile of /);
+        await dashboard.until(
+          async () => (await roles()).length > in_rows,
+          "the card's plane of what the caller may do",
+        );
+        await audit(dashboard, "dashboard-user-card");
+        await dashboard.page.keyboard.press("Escape");
+        await dashboard.gone(/^Profile of /);
+      }
     }
     assert.deepEqual(dashboard.errors, []);
   } else {

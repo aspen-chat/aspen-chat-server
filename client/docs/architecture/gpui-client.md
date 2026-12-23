@@ -1507,9 +1507,12 @@ report opened or closed, redraws it (`Topic::Admin`, `Topic::Reports`).
 - **The directories** (`admin::directory`): users and communities, searched after a pause in typing,
   sorted by the column headings (announced as sorted through the fork's `aria_sort`), and paged by
   offset, as the deployment's directories are. A user's row lists their DMs and bans them from the
-  deployment or lifts the ban; a community's row counts what banning it would reach, then hides or
-  erases it after a second confirmation (`Sync::take_down_community`, which forgets it from the
-  store).
+  deployment or lifts the ban. Their name opens their card with the same on a plane at its end,
+  under "On this server", as `UserCardName` gives `ProfilePopover` its `extra`
+  (`profile_card::open_with_extra`): their deployment roles and the row's actions, drawn from the
+  row as it stands, so card and row show one state, and gone once a read of the directory leaves
+  them out. A community's row counts what banning it would reach, then hides or erases it after a
+  second confirmation (`Sync::take_down_community`, which forgets it from the store).
 - **Reports** (`admin::reports`): open, resolved, and dismissed cases, a page at a time
   (`Sync::report_cases`, joined by `core::admin::joined_cases`), read again on `reportsChanged`.
   Each shows what was reported: the message, drawn with its text as a message is and the names of

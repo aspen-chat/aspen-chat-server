@@ -94,7 +94,42 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show(sync, user, place, Beside::Below(at), window, cx);
+    show(sync, user, place, Beside::Below(at), None, window, cx);
+}
+
+/// More a card shows beneath the rest, on a plane of its own (`ProfileCard`'s `extra`), as the
+/// dashboard's Users directory shows what the caller may do to the person across the deployment.
+#[derive(Clone)]
+pub struct Extra {
+    pub draw: DrawExtra,
+    pub follow: FollowExtra,
+}
+
+/// Draws what [`Extra`]'s plane holds afresh with the card, or nothing, which leaves the plane
+/// out.
+pub type DrawExtra = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>;
+
+/// Has the card drawn again whenever what [`Extra`]'s `draw` reads changes.
+pub type FollowExtra = Rc<dyn Fn(&mut Context<ProfileCard>) -> Vec<Subscription>>;
+
+/// Shows `user`'s card as [`open`] does, with `extra` beneath the rest.
+pub fn open_with_extra(
+    sync: &Sync,
+    user: UserId,
+    at: Bounds<Pixels>,
+    extra: Extra,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    show(
+        sync,
+        user,
+        Place::default(),
+        Beside::Below(at),
+        Some(extra),
+        window,
+        cx,
+    );
 }
 
 /// Shows `user`'s card as known at `place` at the end of `row`, centred on it, as a person's
@@ -107,7 +142,7 @@ pub fn open_beside_row(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show(sync, user, place, Beside::End(row), window, cx);
+    show(sync, user, place, Beside::End(row), None, window, cx);
 }
 
 /// Where a card shows, beside what opened it.
@@ -124,6 +159,7 @@ fn show(
     user: UserId,
     place: Place,
     beside: Beside,
+    extra: Option<Extra>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -132,7 +168,7 @@ fn show(
     }
     sync.read_presence(user);
     let io = Reach::of(window, cx).map(|(_, io)| io);
-    let card = cx.new(|cx| ProfileCard::new(sync.clone(), io, user, place, window, cx));
+    let card = cx.new(|cx| ProfileCard::new(sync.clone(), io, user, place, extra, window, cx));
     let sync = sync.clone();
     let form = card.clone();
     // The nickname field saves on Enter.
@@ -366,6 +402,7 @@ pub struct ProfileCard {
     /// The caller's own nickname, on their own card in a community.
     nickname: Option<Entity<NicknameForm>>,
     clearing: Work,
+    extra: Option<DrawExtra>,
     _events: Vec<Subscription>,
 }
 
@@ -384,6 +421,7 @@ impl ProfileCard {
         io: Option<Io>,
         user: UserId,
         place: Place,
+        extra: Option<Extra>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -392,10 +430,13 @@ impl ProfileCard {
             .community
             .filter(|_| mine)
             .map(|community| cx.new(|cx| NicknameForm::new(sync.clone(), community, window, cx)));
-        let events = nickname
+        let mut events: Vec<Subscription> = nickname
             .iter()
             .map(|form| cx.observe(form, |_, _, cx| cx.notify()))
             .collect();
+        if let Some(extra) = &extra {
+            events.extend((extra.follow)(cx));
+        }
         let mut card = ProfileCard {
             sync,
             io,
@@ -409,6 +450,7 @@ impl ProfileCard {
             roles: Work::default(),
             nickname,
             clearing: Work::default(),
+            extra: extra.map(|extra| extra.draw),
             _events: events,
         };
         card.load_member(window, cx);
@@ -740,7 +782,7 @@ pub(crate) fn badge(id: impl Into<ElementId>, text: String, cx: &App) -> impl In
 }
 
 impl Render for ProfileCard {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = cx.tokens();
         let community = self.place.community;
         let Some(user) = self.sync.store().user(self.user).cloned() else {
@@ -1121,6 +1163,11 @@ impl Render for ProfileCard {
                     },
                 )
         });
+        let extra = self
+            .extra
+            .clone()
+            .and_then(|draw| draw(window, cx))
+            .map(|extra| plane(cx).id("card-extra").child(extra));
         v_flex()
             .id("profile-card")
             .gap_2()
@@ -1129,6 +1176,7 @@ impl Render for ProfileCard {
             .children(roles)
             .children(nickname_form)
             .children(actions)
+            .children(extra)
             .when(crate::copy_id::on(&self.sync), |card| {
                 let bot = self
                     .sync
