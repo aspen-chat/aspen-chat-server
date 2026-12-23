@@ -108,7 +108,11 @@ bar, through ScreenCaptureKit (`obs/mac.rs`).
   and the output's audio encoder takes the libobs mix the source plays into. With the dialog's sound
   checkbox off, the output has no audio encoder and none of it is sent.
 - **It captures only with the Screen & System Audio Recording permission**, granted to Aspen in
-  System Settings, Privacy & Security. The helper's errors say so.
+  System Settings, Privacy & Security. The helper's errors say so. Asking ScreenCaptureKit for the
+  applications raises the system's prompt for the permission when it has not been given, so a quiet
+  listing asks it only once `CGPreflightScreenCaptureAccess` says the permission is given, and
+  otherwise lists `screen_capture` with no applications and the reason; a listing that is not quiet
+  asks, so the prompt comes when someone asks to share a game. The test pattern needs no permission.
 - libobs draws through its OpenGL module (`libobs-opengl`); its Metal one is experimental.
 
 ## When the game quits

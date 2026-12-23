@@ -113,6 +113,7 @@ unsafe fn registered(
 pub fn capture_kinds(
     plugin_dir_override: Option<&String>,
     data_dir_override: Option<&String>,
+    quiet: bool,
 ) -> Result<Vec<CaptureKind>> {
     ensure_started(
         &plugin_dir(plugin_dir_override),
@@ -141,28 +142,48 @@ pub fn capture_kinds(
                 })
             }
         };
+        let (targets, unavailable) = unsafe { targets_of(&id, entry.property, quiet)? };
         kinds.push(CaptureKind {
             kind: entry.kind.to_string(),
             property: entry.property.to_string(),
-            targets: unsafe { targets_of(&id, entry.property)? },
+            targets,
             audio,
+            unavailable,
         });
     }
     Ok(kinds)
 }
 
-/// What a kind can be pointed at. On macOS, the applications ScreenCaptureKit lists with a
-/// window (`super::mac`), which are what `screen_capture`'s own application list holds, less
-/// those with nothing to share.
+/// What a kind can be pointed at, or why nothing can be listed. On macOS, the applications
+/// ScreenCaptureKit lists with a window (`super::mac`), which are what `screen_capture`'s own
+/// application list holds, less those with nothing to share. ScreenCaptureKit lists nothing
+/// without the Screen Recording permission, and asking it raises the system's prompt for it, so
+/// a `quiet` listing asks it only once the permission is given; without it, or when
+/// ScreenCaptureKit will not list, the kind is listed with no applications and the reason, and
+/// the rest of the listing (the test clip) stands.
 #[cfg(target_os = "macos")]
-unsafe fn targets_of(_: &CStr, _: &str) -> Result<Vec<CaptureTarget>> {
-    super::mac::applications()
+unsafe fn targets_of(
+    _: &CStr,
+    _: &str,
+    quiet: bool,
+) -> Result<(Vec<CaptureTarget>, Option<String>)> {
+    if quiet && !super::mac::may_record_screen() {
+        return Ok((Vec::new(), Some(super::mac::needs_permission())));
+    }
+    Ok(match super::mac::applications() {
+        Ok(applications) => (applications, None),
+        Err(reason) => (Vec::new(), Some(reason)),
+    })
 }
 
-/// What a kind can be pointed at: the items of its window list.
+/// What a kind can be pointed at: the items of its window list, which asks no permission.
 #[cfg(not(target_os = "macos"))]
-unsafe fn targets_of(id: &CStr, property: &str) -> Result<Vec<CaptureTarget>> {
-    unsafe { window_targets(id, property) }
+unsafe fn targets_of(
+    id: &CStr,
+    property: &str,
+    _quiet: bool,
+) -> Result<(Vec<CaptureTarget>, Option<String>)> {
+    Ok((unsafe { window_targets(id, property)? }, None))
 }
 
 /// Asks a throwaway source of `id` for the items of its window list property.

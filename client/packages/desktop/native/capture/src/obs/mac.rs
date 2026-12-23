@@ -51,9 +51,28 @@ fn describe(error: *mut NSError) -> String {
     let text = unsafe { Retained::retain(error) }
         .map(|error| error.localizedDescription().to_string())
         .unwrap_or_else(|| "ScreenCaptureKit gave no reason".to_string());
-    format!(
-        "{text} (sharing a game or an application needs the Screen & System Audio Recording permission, granted to Aspen in System Settings, Privacy & Security)"
-    )
+    format!("{text} ({PERMISSION})")
+}
+
+const PERMISSION: &str = "sharing a game or an application needs the Screen & System Audio Recording permission, granted to Aspen in System Settings, Privacy & Security";
+
+/// Why applications are not listed while the Screen Recording permission is not given.
+pub(super) fn needs_permission() -> String {
+    let mut reason = PERMISSION.to_owned();
+    reason[..1].make_ascii_uppercase();
+    reason + "."
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    /// Whether this process's app may record the screen, asking nobody (macOS 10.15 and later).
+    fn CGPreflightScreenCaptureAccess() -> bool;
+}
+
+/// Whether the Screen Recording permission is given, which ScreenCaptureKit needs; asks nobody,
+/// so no prompt is raised.
+pub(super) fn may_record_screen() -> bool {
+    unsafe { CGPreflightScreenCaptureAccess() }
 }
 
 /// An application window as this module reads it.

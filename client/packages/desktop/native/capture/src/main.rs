@@ -62,6 +62,10 @@ pub struct CaptureKind {
     pub targets: Vec<CaptureTarget>,
     /// The audio source that captures the window's application, when this platform has one.
     pub audio: Option<AudioKind>,
+    /// Why `targets` could not be listed, when they could not: on macOS, the Screen Recording
+    /// permission, which a quiet listing does not ask for and ScreenCaptureKit needs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
 }
 
 /// An audio source and how it is pointed at an application: through `property`, which takes
@@ -176,12 +180,16 @@ struct Catalogue {
     application_audio: Option<AudioKind>,
 }
 
-fn catalogue(plugin_dir: Option<&String>, data_dir: Option<&String>) -> Result<Catalogue> {
+fn catalogue(
+    plugin_dir: Option<&String>,
+    data_dir: Option<&String>,
+    quiet: bool,
+) -> Result<Catalogue> {
     #[cfg(obs)]
-    let kinds = obs::capture_kinds(plugin_dir, data_dir)?;
+    let kinds = obs::capture_kinds(plugin_dir, data_dir, quiet)?;
     #[cfg(not(obs))]
     let kinds = {
-        let _ = (plugin_dir, data_dir);
+        let _ = (plugin_dir, data_dir, quiet);
         Vec::new()
     };
     let application_audio = APPLICATION_AUDIO.and_then(|kind| {
@@ -281,6 +289,12 @@ enum Request {
         plugin_dir: Option<String>,
         #[serde(default)]
         data_dir: Option<String>,
+        /// Lists without asking the person for a permission the system has not given (macOS's
+        /// Screen Recording, whose prompt ScreenCaptureKit raises), for a listing nobody asked
+        /// for, such as the one a call makes as it is joined; a kind it cannot list then says
+        /// why. Absent, the listing asks, as a person asking to share a game expects.
+        #[serde(default)]
+        quiet: bool,
     },
     Start {
         id: u64,
@@ -453,7 +467,8 @@ fn main() {
                 id,
                 plugin_dir,
                 data_dir,
-            } => match catalogue(plugin_dir.as_ref(), data_dir.as_ref()) {
+                quiet,
+            } => match catalogue(plugin_dir.as_ref(), data_dir.as_ref(), quiet) {
                 Ok(catalogue) => Reply::Kinds {
                     id,
                     kinds: catalogue.kinds,
@@ -552,6 +567,7 @@ mod tests {
             id,
             plugin_dir,
             data_dir,
+            quiet,
         }) = serde_json::from_str::<Request>(line)
         else {
             panic!("a listing");
@@ -559,6 +575,32 @@ mod tests {
         assert_eq!(id, 3);
         assert_eq!(plugin_dir.as_deref(), Some("C:/obs/plugins"));
         assert_eq!(data_dir.as_deref(), Some("C:/obs/data"));
+        assert!(
+            !quiet,
+            "a listing that does not say may ask for a permission"
+        );
+        let Ok(Request::Kinds { quiet, .. }) =
+            serde_json::from_str::<Request>(r#"{"type":"kinds","id":4,"quiet":true}"#)
+        else {
+            panic!("a quiet listing");
+        };
+        assert!(quiet);
+    }
+
+    #[test]
+    fn a_kind_says_why_it_lists_nothing_only_when_it_cannot() {
+        let kind = |unavailable: Option<&str>| {
+            serde_json::to_value(CaptureKind {
+                kind: "screen_capture".to_owned(),
+                property: "application".to_owned(),
+                targets: Vec::new(),
+                audio: None,
+                unavailable: unavailable.map(str::to_owned),
+            })
+            .unwrap()
+        };
+        assert!(kind(None).get("unavailable").is_none());
+        assert_eq!(kind(Some("no permission"))["unavailable"], "no permission");
     }
 
     #[test]

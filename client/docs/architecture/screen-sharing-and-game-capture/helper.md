@@ -37,6 +37,12 @@ time.
 A `start` or `startAudio` stops any capture already running first. One whose capture does not start
 closes the connection it answered.
 
+A `kinds` with `quiet` asks the person for no permission the system has not given, for a listing
+nobody asked for, such as the one a call makes as it is joined: on macOS it lists applications only
+once the app may record the screen (below), and otherwise lists the kind with none and says why in
+its `unavailable`. A kind whose targets cannot be listed, quiet or not, is listed with none and that
+reason, and the rest of the listing (the test pattern) stands.
+
 ## How the shell runs it
 
 `packages/desktop/src/main/gameCapture.ts`:

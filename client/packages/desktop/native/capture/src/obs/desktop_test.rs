@@ -71,7 +71,7 @@ fn open(program: &str, executable: &str, kind: &str) -> (std::process::Child, St
         .spawn()
         .unwrap_or_else(|_| panic!("{program} starts"));
     std::thread::sleep(Duration::from_secs(2));
-    let kinds = capture_kinds(Some(&plugin_dir), Some(&data_dir)).expect("a listing");
+    let kinds = capture_kinds(Some(&plugin_dir), Some(&data_dir), false).expect("a listing");
     let target = kinds
         .iter()
         .find(|listed| listed.kind == kind)
