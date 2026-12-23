@@ -21,7 +21,7 @@
 //! (`files::on_the_bar`).
 
 use super::pages::{Pages, TILES_PER_PAGE};
-use super::participants::{mark, ringed};
+use super::participants::{Ring, mark, ringed};
 #[cfg(calls)]
 use super::video::Picture;
 use crate::avatar::{AvatarSize, avatar};
@@ -924,7 +924,6 @@ fn tile(
         .gap_1()
         .rounded_lg()
         .bg(tokens.surface_raised)
-        .child(speaking_ring(participant.speaking, px(1.), px(0.), cx))
         .child(
             v_flex()
                 .flex_1()
@@ -936,6 +935,7 @@ fn tile(
                     avatar(&name, icon, AvatarSize::Lg, sync, cx),
                     participant.speaking,
                     &name,
+                    Ring::Tile,
                     cx,
                 ))
                 .child(marks(sync, participant, name.clone(), false, cx)),
@@ -1124,7 +1124,7 @@ fn sized<E: Styled>(tile: E, fills: bool) -> E {
     }
 }
 
-/// The ring a tile wears while its person speaks, `width` wide and `inset` within the tile's
+/// The ring a camera's picture wears while its person speaks, `width` wide and `inset` within its
 /// outer edge (less than nothing to lie over its border); it fades in and out as they start and
 /// stop (`transition-shadow`).
 fn speaking_ring(speaking: bool, width: Pixels, inset: Pixels, cx: &App) -> AnyElement {

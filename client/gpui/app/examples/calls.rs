@@ -205,6 +205,40 @@ fn camera_tile_shaped(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name
     .unwrap();
 }
 
+/// Checks that while `name` speaks their tile rings their avatar, 4 pixels wide and 2 from it
+/// (`TileAvatar`'s `ring-4 ring-offset-2`), and not the whole tile.
+fn speaking_tile_ringed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    settle(cx, window, |window| {
+        in_scope(window, "voice-tiles", &tr::voice::speaking(name)).is_some()
+    });
+    cx.update_window(window, |_, window, _| {
+        let ring = in_scope(window, "voice-tiles", &tr::voice::speaking(name))
+            .expect("the speaking ring")
+            .bounds();
+        let tile = window
+            .find_all_by_label(name)
+            .into_iter()
+            .find(|element| {
+                element.role() == Some(Role::ListItem) && within(element, "voice-tiles")
+            })
+            .expect("the speaker's tile")
+            .bounds();
+        // A large avatar is 48 pixels across.
+        let ringed = px(48. + 2. * (4. + 2.));
+        assert!(
+            (ring.size.width - ringed).abs() <= px(0.5)
+                && (ring.size.height - ringed).abs() <= px(0.5),
+            "the speaking ring is {:?}, not {ringed:?} about the avatar",
+            ring.size
+        );
+        assert!(
+            ring.size.width < tile.size.width && ring.size.height < tile.size.height,
+            "the ring {ring:?} is not within the tile {tile:?}"
+        );
+    })
+    .unwrap();
+}
+
 /// Where one pane shows at a time, the channel list holding the call bar is not beside the call,
 /// so the bar shows under the call from the moment the channel is pressed, and the call screen
 /// leaves Leave Call to it: `name` joins Lounge in a window of their own too narrow for both.
@@ -466,6 +500,7 @@ fn main() {
         other_heard.get()
     );
     sidebar_shows(&mut cx, window, &tr::voice::speaking(&first));
+    speaking_tile_ringed(&mut cx, window, &second);
     {
         let seen = other_state.0.lock().unwrap();
         assert_eq!(seen.status, CallStatus::Connected);

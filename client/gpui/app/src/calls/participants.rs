@@ -92,11 +92,30 @@ pub fn speaking_color(cx: &App) -> Rgba {
     }
 }
 
+/// How wide a speaking ring is, and the gap between it and the picture.
+#[derive(Debug, Clone, Copy)]
+pub enum Ring {
+    /// A row of the sidebar's (`ring-2 ring-offset-1`).
+    Row,
+    /// A tile of the call screen's (`ring-4 ring-offset-2`).
+    Tile,
+}
+
+impl Ring {
+    fn width_and_gap(self) -> (Pixels, Pixels) {
+        match self {
+            Ring::Row => (px(2.), px(1.)),
+            Ring::Tile => (px(4.), px(2.)),
+        }
+    }
+}
+
 /// A person's picture, ringed while they speak, the ring fading in and out as they start and
 /// stop (`transition-shadow`); the ring's room is kept while they do not, so nothing moves as it
 /// comes and goes.
-pub fn ringed(picture: AnyElement, speaking: bool, name: &str, cx: &App) -> AnyElement {
+pub fn ringed(picture: AnyElement, speaking: bool, name: &str, ring: Ring, cx: &App) -> AnyElement {
     let color = speaking_color(cx);
+    let (width, gap) = ring.width_and_gap();
     let label = speaking.then(|| tr::voice::speaking(name));
     motion::transitioned(
         "ring-fade",
@@ -107,8 +126,8 @@ pub fn ringed(picture: AnyElement, speaking: bool, name: &str, cx: &App) -> AnyE
                 .id("ring")
                 .flex_none()
                 .rounded_full()
-                .border_2()
-                .p(px(1.))
+                .border(width)
+                .p(gap)
                 .border_color(Rgba {
                     a: color.a * lit,
                     ..color
@@ -188,6 +207,7 @@ fn row(
             avatar(&name, icon, AvatarSize::Sm, sync, cx),
             participant.speaking,
             &name,
+            Ring::Row,
             cx,
         ))
         .child(
