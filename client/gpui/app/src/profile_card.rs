@@ -14,7 +14,7 @@
 //! list opens it at the row's end instead ([`open_beside_row`]).
 
 use crate::avatar::{AvatarSize, avatar};
-use crate::dialogs::Enter;
+use crate::dialogs::{Enter, PlanesDialog as _, plane, plane_surface};
 use crate::failure::failure_text;
 use crate::fonts::Tracking as _;
 use crate::home::Home;
@@ -137,16 +137,22 @@ fn show(
     let form = card.clone();
     // The nickname field saves on Enter.
     let enter = Enter::InFields;
-    crate::unsaved::open(&form, enter, window, cx, move |dialog, _, _| {
+    crate::unsaved::open(&form, enter, window, cx, move |dialog, window, cx| {
         let name = called(&sync, user, place.community).unwrap_or_else(tr::unknown_user);
-        let dialog = dialog.w(px(360.));
+        // An 18rem popover of planes on the plain ground, padded 0.5rem, headed by the person's
+        // name within it rather than a title row (`ProfileCard.tsx`, `ProfilePopover`).
+        let dialog = dialog
+            .w(window.rem_size() * 18.)
+            .p_2()
+            .holds_planes(cx)
+            .close_button(false);
         let dialog = match beside {
             Beside::Below(at) => dialog.beside(at),
             Beside::End(row) => dialog.beside_end(row),
         };
         dialog
             .entrance(DialogEntrance::FadeSlide)
-            .title(tr::profile::card_label(&name))
+            .accessibility_label(tr::profile::card_label(&name))
             .child(card.clone())
     });
 }
@@ -572,7 +578,7 @@ impl ProfileCard {
         let Some(held) = held else {
             // Read once the membership's read answers; until then, what is held stands in.
             return Some(
-                v_flex()
+                plane_surface(v_flex(), cx)
                     .gap_1()
                     .child(heading)
                     .child(
@@ -665,7 +671,7 @@ impl ProfileCard {
                 })
         });
         Some(
-            v_flex()
+            plane_surface(v_flex(), cx)
                 .id("card-roles")
                 .role(Role::Group)
                 .aria_label(tr::profile::roles())
@@ -789,8 +795,7 @@ impl Render for ProfileCard {
             })
             .unwrap_or_default();
         let status = user.online_status;
-        let who = v_flex()
-            .gap_2()
+        let who = plane(cx)
             .child(
                 h_flex()
                     .items_start()
@@ -930,16 +935,17 @@ impl Render for ProfileCard {
                 cx,
             ));
         let bio = user.bio.clone().map(|bio| {
-            v_flex()
+            plane_surface(v_flex(), cx)
                 .gap_1()
-                .p_2()
-                .rounded_md()
-                .bg(tokens.surface_sunken)
                 .child(section_heading("card-bio-heading", tr::profile::bio(), cx))
                 .child(div().text_sm().child(bio))
         });
         let roles = self.roles(&name, cx);
-        let nickname_form = self.nickname.clone().filter(|form| form.read(cx).shown());
+        let nickname_form = self
+            .nickname
+            .clone()
+            .filter(|form| form.read(cx).shown())
+            .map(|form| plane(cx).child(form));
         // What blocking does here; someone blocked only on another deployment may be blocked
         // here too.
         let blocked = self.sync.store().blocked(self.user);
@@ -1117,7 +1123,7 @@ impl Render for ProfileCard {
         });
         v_flex()
             .id("profile-card")
-            .gap_3()
+            .gap_2()
             .child(who)
             .children(bio)
             .children(roles)

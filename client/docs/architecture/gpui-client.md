@@ -2354,7 +2354,11 @@ call's notice cannot be caused by a request, so `core::notices`' tests hold its 
   the row stays uncovered, so pressing it again is a press outside, which closes the card. It is a
   dialog shown beside its opener (the `gpui-component` fork's `Dialog::beside`), which dims nothing,
   closes on a press outside without passing the press on, and keeps the focus, so it opens alike
-  from inside another dialog.
+  from inside another dialog. As `ProfileCard.tsx` lays it out, it is 18rem wide and padded 0.5rem,
+  its parts (who they are, the bio, the roles, the caller's nickname form) planes on the plain
+  ground, with no title row and no close button: Escape and a press outside close it, the person's
+  name heads it within the first plane, and the dialog is named "Profile of" them for assistive
+  technology alone (`Dialog::accessibility_label`).
 - **A person's menu** (`app::person_menu`, `UserMenuItems` in `UserMenu.tsx`) opens on a right
   click, Shift+F10, or the Menu key on every `name_button`, `picture_button`, and `person_chip`, and
   after a call's own items on a participant, named Actions for them. It offers what the card does,

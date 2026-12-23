@@ -466,7 +466,7 @@ fn card_from_a_message(
     capitals(cx, window, "card-roles-heading", &tr::profile::roles());
     save(cx, window, directory, "card-message");
     // The picture is as wide as the card less its dots, which stand beside it, the names
-    // beneath it.
+    // beneath it: some 210 pixels down in an 18rem card.
     let menu = tr::user_menu::label(NICKNAME);
     cx.update_window(window, |_, window, _| {
         let dots = window.find_by_label(&menu).bounds();
@@ -477,7 +477,7 @@ fn card_from_a_message(
             .expect("the card's heading")
             .bounds();
         assert!(
-            heading.top() - dots.top() > px(250.),
+            heading.top() - dots.top() > px(200.),
             "the picture above the names is not as wide as the card: dots at {dots:?}, \
              names at {heading:?}"
         );

@@ -1393,6 +1393,9 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
     menu opened, as the web client's popover does. `Dialog::beside_end` shows one at the end of what
     opened it, centred on it, or at its start where there is no room at its end, as a list row's
     card does (`placement="end"`). 1.0.0 places every dialog in the window's middle over a dim.
+  - `Dialog::accessibility_label` names a dialog for assistive technology without drawing a title,
+    for one whose contents head themselves, as a person's card is headed by their name within it.
+    1.0.0 names a dialog only by the title it draws.
   - `Dialog::bottom_sheet` shows a dialog as a sheet across the window's bottom
     (`dialog/bottom_sheet.rs`), as tall as what it holds up to most of the window, clear of the
     system bars and the on-screen keyboard, with a handle in place of its title, which still names
