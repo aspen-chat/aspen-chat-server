@@ -17,7 +17,7 @@ use crate::layout::BesideLarge as _;
 use crate::manage::{failed, hint, labelled};
 use crate::named_menu::{NamedDropdownMenu as _, dropdown};
 use crate::security::reauth::with_reauth;
-use crate::security::{code_field, field, section};
+use crate::security::{field, one_time_code_field, section};
 use crate::settings::choice;
 use crate::settings_search::{Reveal, Setting, Surface, anchor};
 use crate::theme::ActiveTokens as _;
@@ -692,7 +692,7 @@ impl EmailPanel {
         let tokens = cx.tokens();
         section("email-verify", tr::email::verify_heading(), cx)
             .child(hint(tr::email::verify_prompt(&address), cx))
-            .child(code_field(
+            .child(one_time_code_field(
                 "email-code-error",
                 tr::email::code_label(),
                 &self.code,

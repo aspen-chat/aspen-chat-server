@@ -135,6 +135,7 @@ fn main() {
     save(&mut cx, first, &directory, "enrollment-authenticator");
     let (code, used_step) = totp(&secret, None);
     fill(&mut cx, first, &tr::security::confirm_code_label(), &code);
+    typed_spaced(&mut cx, first, &tr::security::confirm_code_label(), &code);
     click_button(&mut cx, first, &tr::security::turn_on());
     let recovery: Vec<String> = settle_for(&mut cx, first, |window| {
         let codes: Vec<String> = window
@@ -159,6 +160,7 @@ fn main() {
     save(&mut cx, first, &directory, "verification");
     let code = mail.code(&address, 6);
     fill(&mut cx, first, &tr::email::code_label(), &code);
+    typed_spaced(&mut cx, first, &tr::email::code_label(), &code);
     click_button(&mut cx, first, &tr::email::verify());
     wait(&mut cx, first, |window| {
         window.try_find_by_label(&tr::settings::title()).is_some()
@@ -577,6 +579,85 @@ fn click_button(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &st
         click(window, &button, cx);
     })
     .unwrap();
+}
+
+/// Fails unless `code`, typed into the field labelled `label`, takes the room `tracking-widest`
+/// gives it, as the TypeScript client's one-time codes do: its ink on the screen is nearer its
+/// width spaced, a tenth of the field's text (a medium field's, 1rem) after each character but the
+/// last, than unspaced.
+fn typed_spaced(cx: &mut HeadlessAppContext, window: AnyWindowHandle, label: &str, code: &str) {
+    wait(cx, window, |window| {
+        window
+            .find_all_by_label(label)
+            .iter()
+            .any(|field| field.value() == Some(code))
+    });
+    let (field, scale, spaced, unspaced) = cx
+        .update_window(window, |_, window, cx| {
+            // The caret, drawn past the last character while the field is focused and blinking,
+            // would be measured as ink.
+            window.blur(cx);
+            let field = window
+                .find_all_by_label(label)
+                .into_iter()
+                .find(|field| field.value() == Some(code))
+                .expect("the field typed into")
+                .bounds();
+            let size = rems(1.).to_pixels(window.rem_size());
+            let width = |letter: f32| {
+                let run = TextRun {
+                    len: code.len(),
+                    font: aspen_gpui::fonts::code(cx),
+                    spacing: RunSpacing {
+                        letter,
+                        ..RunSpacing::default()
+                    },
+                    ..TextRun::default()
+                };
+                window
+                    .text_system()
+                    .shape_line(code.to_owned().into(), size, &[run], None)
+                    .width
+            };
+            let trailing = size * 0.1;
+            (
+                field,
+                window.scale_factor(),
+                f32::from(width(0.1) - trailing),
+                f32::from(width(0.)),
+            )
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let shot = cx.capture_screenshot(window).unwrap();
+    // The field's bounds are its line of text, whose first character starts at its left: only
+    // the right is drawn in from, to take the ground there.
+    let device = |at: Pixels| (f32::from(at) * scale) as u32;
+    let edge = (3. * scale) as u32;
+    let (left, right) = (
+        device(field.left()),
+        (device(field.right()) - edge).min(shot.width()),
+    );
+    let (top, bottom) = (
+        device(field.top()) + edge,
+        (device(field.bottom()) - edge).min(shot.height()),
+    );
+    let ground = shot.get_pixel(right - 1, (top + bottom) / 2).0;
+    let columns: Vec<u32> = (left..right)
+        .filter(|&x| {
+            (top..bottom).any(|y| {
+                let pixel = shot.get_pixel(x, y).0;
+                (0..3).any(|c| pixel[c].abs_diff(ground[c]) > 64)
+            })
+        })
+        .collect();
+    let ink = (columns[columns.len() - 1] - columns[0] + 1) as f32 / scale;
+    println!("{label}: {code:?} drawn {ink}px wide, {spaced}px spaced, {unspaced}px unspaced");
+    assert!(
+        (ink - spaced).abs() < (ink - unspaced).abs(),
+        "{code:?} in {label:?} is drawn {ink}px wide, nearer {unspaced}px unspaced than \
+         {spaced}px spaced"
+    );
 }
 
 /// Fails unless the device link's code shown, `code`, takes the room `tracking-widest` gives it: a

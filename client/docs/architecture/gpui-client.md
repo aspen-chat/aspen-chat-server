@@ -179,9 +179,10 @@ the other's files or both run the same vectors.
   documents and newsletter, which is a size down (`text-sm`) as well. Letters are spaced where the
   TypeScript client's Tailwind spaces them (`fonts::Tracking`, over the gpui fork's
   `Styled::letter_spacing`): `tracking-widest` in the one-time codes typed and shown (an
-  authenticator's code, the code mailed to reset a password, a device link's code), and
-  `tracking-wide` in its small labels and headings (the member list's and the channel list's
-  headings, the activity filters' toggle, a profile card's headings, and the Bot and System badges).
+  authenticator's code, as signing in or setting it up, the code mailed to verify an address or
+  reset a password, a device link's code), and `tracking-wide` in its small labels and headings (the
+  member list's and the channel list's headings, the activity filters' toggle, a profile card's
+  headings, and the Bot and System badges).
 
 - **The reader's fonts** ([fonts.md](fonts.md), The user's own fonts), on Linux, FreeBSD, and macOS,
   and in a browser, where GPUI's text system reads faces from memory. Settings' Fonts

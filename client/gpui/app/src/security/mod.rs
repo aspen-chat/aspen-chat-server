@@ -901,6 +901,7 @@ impl SecurityPanel {
                         tr::security::confirm_code_label().into(),
                         Input::new(&setup.code)
                             .code_font(cx)
+                            .tracking_widest()
                             .aria_label(tr::security::confirm_code_label()),
                     ))
                     .children(failed("security-totp-error", setup.error.clone(), cx))
