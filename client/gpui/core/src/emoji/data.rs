@@ -142,6 +142,8 @@ pub fn language_for(choice: &str, platform: &[String]) -> EmojiLanguage {
 /// One language's names of the picker's categories and emoji.
 #[derive(Debug)]
 pub struct Names {
+    /// The heading of the emoji the reader picks most ([`super::frequent`]).
+    pub frequent: String,
     /// Each category's heading, in the order of [`Category::ALL`].
     pub headings: Vec<String>,
     /// Each emoji's names, by its place in [`all`]; the last is the fullest.
@@ -166,6 +168,10 @@ pub fn names(language: EmojiLanguage) -> &'static Names {
             .expect("the build script deflated what it wrote");
         let text = String::from_utf8(bytes).expect("the names are UTF-8");
         let mut lines = text.lines();
+        let frequent = lines
+            .next()
+            .expect("the build script writes the most used emoji's heading")
+            .to_owned();
         let headings = lines
             .by_ref()
             .take(Category::ALL.len())
@@ -174,7 +180,11 @@ pub fn names(language: EmojiLanguage) -> &'static Names {
         let emoji = lines
             .map(|line| line.split('\u{1f}').map(str::to_owned).collect())
             .collect();
-        Names { headings, emoji }
+        Names {
+            frequent,
+            headings,
+            emoji,
+        }
     })
 }
 

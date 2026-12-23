@@ -24,6 +24,9 @@ const CATEGORIES: [(&str, &str); 8] = [
     ("flags", "Flags"),
 ];
 
+/// The key of the heading of the emoji the reader picks most (`Categories.SUGGESTED`).
+const FREQUENT: &str = "suggested";
+
 /// The skin tones a variation is found by, lightest first (`SkinTones` in the picker).
 const TONES: [&str; 5] = ["1f3fb", "1f3fc", "1f3fd", "1f3fe", "1f3ff"];
 
@@ -87,7 +90,7 @@ fn read(path: &Path) -> (Vec<Emoji>, String) {
     let data: serde_json::Value =
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut blob = String::new();
-    for (key, _) in CATEGORIES {
+    for key in std::iter::once(FREQUENT).chain(CATEGORIES.map(|(key, _)| key)) {
         let heading = data["categories"][key]["name"]
             .as_str()
             .unwrap_or_else(|| panic!("{}: no heading for {key}", path.display()));
@@ -162,7 +165,8 @@ pub fn generate(manifest: &Path, out: &Path) -> Vec<PathBuf> {
     writeln!(
         rust,
         "/// Each language the picker names emoji in, by the tag `emojiData.ts` gives it, and its\n\
-         /// headings and names, deflated: a line per category, then a line per emoji of [`EMOJI`],\n\
+         /// headings and names, deflated: a line for the most used emoji's heading, a line per\n\
+         /// category, then a line per emoji of [`EMOJI`],\n\
          /// its names separated by U+001F.\n\
          pub(super) static LANGUAGES: &[(&str, &[u8])] = &["
     )

@@ -1212,7 +1212,13 @@ alone), nor a decoder of H.264 (Media Foundation, as decided), and the phones pl
   hands its pick to a callback as a `PickedEmoji`, a Unicode emoji or a custom one by id;
   `core::emoji::data` names any glyph in any of its tones for assistive technology (`name_of`). The
   skin tone chosen is kept for the run: the TypeScript client's picker keeps its own in its own
-  storage, not among the preferences either client reads.
+  storage, not among the preferences either client reads. Its first section is the emoji picked most
+  on this device (Frequently Used, headed in the picker's data's words), kept as
+  `emoji-picker-react` keeps them (`core::emoji::frequent`): under its key, `epr_suggested`, the
+  fourteen picked most recently, each in the tone it was picked in and counted, shown the most
+  picked first, and drawn in the chosen tone while one is; a custom emoji is among them only in the
+  picker of its community. The section, and its button, show only while it holds something, as every
+  section of this picker does.
 - **A message being edited** (`composer::editor::MessageEditor`) is written in the box's own field
   (`composer::field::Field`, the text, tags and custom emoji as picks, the emoticons, the suggestion
   list, and the emoji keyboard, which opens below the editor), so it decodes and offers what the box

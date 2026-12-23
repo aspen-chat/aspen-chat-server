@@ -110,10 +110,19 @@ fn main() {
     linger(&mut cx, window, Duration::from_millis(500));
     save(&mut cx, window, &directory, "emoji-keyboard");
     search_ringed_in_accent(&mut cx, window, "at rest");
+    assert_eq!(
+        frequently_used(&mut cx, window),
+        None,
+        "nothing is picked yet, so no section of the emoji picked most"
+    );
     click_label(&mut cx, window, ":aspen:");
     settle(&mut cx, window, |window| {
         box_value(window, "general") == ":aspen:"
     });
+    assert_eq!(
+        frequently_used(&mut cx, window),
+        Some(vec![":aspen:".to_owned()])
+    );
     let rocket = data::name_of("🚀", i18n::shown().emoji).expect("the rocket has a name");
     type_into(&mut cx, window, &tr::emoji_search(), "rocket");
     settle(&mut cx, window, |window| {
@@ -136,6 +145,22 @@ fn main() {
     press(&mut cx, window, "enter");
     screen.wait_empty(&mut cx, window);
     assert_eq!(newest(1)[0].content, format!("{custom}🚀"));
+
+    // Opened again, the keyboard begins with what was picked, the most recent first of those
+    // picked as often.
+    click_label(&mut cx, window, &tr::emoji::insert());
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::emoji::keyboard()).is_some()
+    });
+    assert_eq!(
+        frequently_used(&mut cx, window),
+        Some(vec![rocket.to_owned(), ":aspen:".to_owned()])
+    );
+    save(&mut cx, window, &directory, "emoji-keyboard-frequent");
+    press(&mut cx, window, "escape");
+    settle(&mut cx, window, |window| {
+        window.try_find_by_label(&tr::emoji::keyboard()).is_none()
+    });
 
     // The clock chooses a time; the bar says it, Send reads Schedule, and Enter schedules.
     let before = io.now_ms();
@@ -494,6 +519,41 @@ fn typed_keys(at: chrono::NaiveDateTime) -> Vec<String> {
 fn keyboard_open(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool {
     cx.update_window(window, |_, window, _| {
         window.try_find_by_label(&tr::emoji::keyboard()).is_some()
+    })
+    .unwrap()
+}
+
+/// The names of the emoji in the first row of the picker's section of those picked most
+/// (`emoji-picker-react`'s Frequently Used), in order; `None` while it has none.
+fn frequently_used(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Option<Vec<String>> {
+    settle(cx, window, |_| true);
+    cx.update_window(window, |_, window, _| {
+        // The picker capitalizes each word of the heading the data gives.
+        let heading = data::names(i18n::shown().emoji).frequent.to_lowercase();
+        let row = window
+            .find_all_by_role(Role::Group)
+            .into_iter()
+            .find(|group| {
+                group
+                    .label()
+                    .is_some_and(|label| label.to_lowercase() == heading)
+            })?
+            .bounds();
+        let mut emoji: Vec<_> = window
+            .find_all_by_role(Role::ListBoxOption)
+            .into_iter()
+            .filter(|option| row.contains(&option.bounds().center()))
+            .collect();
+        emoji.sort_by(|a, b| {
+            let (a, b) = (a.bounds().left(), b.bounds().left());
+            a.partial_cmp(&b).expect("a place on the window")
+        });
+        Some(
+            emoji
+                .iter()
+                .map(|option| option.label().unwrap_or_default().to_owned())
+                .collect(),
+        )
     })
     .unwrap()
 }

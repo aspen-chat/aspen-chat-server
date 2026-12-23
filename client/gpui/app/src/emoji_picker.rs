@@ -1,8 +1,9 @@
 //! The emoji picker (`EmojiPicker.tsx`, over `emoji-picker-react`): every unicode emoji by
 //! category, named in the reader's language (`core::emoji::data`), a search of those names, skin
 //! tones, and a community's own emoji in a section of their own ahead of the rest (none in a
-//! DM). It fills the width it is given with as many whole 40-pixel emoji as fit, a heading
-//! above each category, and draws only the rows in view.
+//! DM), after the emoji this device picked most, in a section of their own first
+//! (`core::emoji::frequent`). It fills the width it is given with as many whole 40-pixel emoji
+//! as fit, a heading above each category, and draws only the rows in view.
 //!
 //! It is shown three ways ([`Placement`]). Docked below a message box as its emoji keyboard
 //! (`composer::keyboard`), it stays for as many picks as are made and leaves its search
@@ -24,6 +25,7 @@ use crate::icons::Icon;
 use crate::layout::touch_only;
 use crate::theme::ActiveTokens as _;
 use aspen_client_core::emoji::data::{self, Category, Names, SkinTone, picker_finds};
+use aspen_client_core::emoji::frequent::{self, Frequent};
 use aspen_client_core::i18n::{self, tr};
 use aspen_client_core::sync::Sync;
 use aspen_wire::{CommunityId, CustomEmojiId};
@@ -104,7 +106,37 @@ impl Global for ChosenTone {}
 enum Pickable {
     /// By its place in `data::all()`.
     Unicode(usize),
+    /// A unicode emoji picked before, by its place in `data::all()`, as `glyph`, the tone it was
+    /// picked in, which it is drawn in while the chosen tone is none.
+    Picked {
+        at: usize,
+        glyph: &'static str,
+    },
     Custom(CustomEmojiId),
+}
+
+impl Pickable {
+    /// The emoji it is drawn as, and picked as, while `tone` is chosen.
+    fn shown(self, tone: SkinTone) -> Frequent {
+        match self {
+            Pickable::Custom(id) => Frequent::Custom(id),
+            Pickable::Unicode(at) => Frequent::Unicode {
+                at,
+                glyph: data::all()[at].in_tone(tone),
+            },
+            Pickable::Picked { at, glyph } => Frequent::Unicode {
+                at,
+                glyph: match tone {
+                    SkinTone::Neutral => glyph,
+                    SkinTone::Light
+                    | SkinTone::MediumLight
+                    | SkinTone::Medium
+                    | SkinTone::MediumDark
+                    | SkinTone::Dark => data::all()[at].in_tone(tone),
+                },
+            },
+        }
+    }
 }
 
 /// A category and the emoji shown in it.
@@ -117,6 +149,7 @@ struct Section {
 /// Which emoji a section holds.
 #[derive(Debug, Clone, Copy)]
 enum Kind {
+    Frequent,
     Community,
     Unicode(Category),
 }
@@ -125,6 +158,7 @@ impl Kind {
     /// What its button is drawn as: `emoji-picker-react`'s line drawing of each, in Phosphor's.
     fn icon(self) -> Icon {
         match self {
+            Kind::Frequent => Icon::Clock,
             Kind::Community => Icon::SmileySticker,
             Kind::Unicode(category) => match category {
                 Category::SmileysPeople => Icon::Smiley,
@@ -225,8 +259,9 @@ impl EmojiPicker {
             .unwrap_or_default()
     }
 
-    /// The sections shown: the community's emoji, then each category, each holding what the
-    /// search finds (everything, with none), and those it leaves empty left out.
+    /// The sections shown: the emoji picked most, the community's emoji, then each category, each
+    /// holding what the search finds (everything, with none), and those it leaves empty left out.
+    /// A custom emoji picked before is among those picked most only while it is the community's.
     fn sections(&mut self, names: &Names, cx: &App) -> Vec<Section> {
         let search = self.search.read(cx).value().trim().to_lowercase();
         let found = match &self.found {
@@ -241,11 +276,36 @@ impl EmojiPicker {
         };
         let mut sections = Vec::new();
         let store = self.sync.store();
-        if let Some(community) = self.community {
-            let cells: Vec<Pickable> = store
-                .custom_emoji(community)
-                .into_iter()
-                .filter(|emoji| search.is_empty() || emoji.name.to_lowercase().contains(&search))
+        let community: Vec<_> = self
+            .community
+            .map(|community| store.custom_emoji(community))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|emoji| search.is_empty() || emoji.name.to_lowercase().contains(&search))
+            .collect();
+        let storage = self.sync.preferences().storage();
+        let picked: Vec<Pickable> = frequent::read(&*storage)
+            .into_iter()
+            .filter_map(|picked| match picked {
+                Frequent::Unicode { at, glyph } => (search.is_empty()
+                    || picker_finds(&names.emoji[at], &search))
+                .then_some(Pickable::Picked { at, glyph }),
+                Frequent::Custom(id) => community
+                    .iter()
+                    .any(|emoji| emoji.id == id)
+                    .then_some(Pickable::Custom(id)),
+            })
+            .collect();
+        if !picked.is_empty() {
+            sections.push(Section {
+                kind: Kind::Frequent,
+                heading: capitalized(&names.frequent),
+                cells: picked,
+            });
+        }
+        if self.community.is_some() {
+            let cells: Vec<Pickable> = community
+                .iter()
                 .map(|emoji| Pickable::Custom(emoji.id))
                 .collect();
             if !cells.is_empty() {
@@ -292,16 +352,21 @@ impl EmojiPicker {
         lines
     }
 
-    /// What a pick of `cell` hands on: its glyph in the chosen tone, or the custom emoji.
+    /// What a pick of `cell` hands on: its glyph as drawn in the chosen tone, or the custom emoji.
     fn picked(cell: Pickable, tone: SkinTone) -> PickedEmoji {
-        match cell {
-            Pickable::Unicode(at) => PickedEmoji::Unicode(data::all()[at].in_tone(tone).to_owned()),
-            Pickable::Custom(id) => PickedEmoji::Custom(id),
+        match cell.shown(tone) {
+            Frequent::Unicode { glyph, .. } => PickedEmoji::Unicode(glyph.to_owned()),
+            Frequent::Custom(id) => PickedEmoji::Custom(id),
         }
     }
 
+    /// Hands on a pick of `cell`, and counts it among the emoji picked most, as drawn, as
+    /// `emoji-picker-react` counts a click.
     fn pick(&mut self, cell: Pickable, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = Self::picked(cell, Self::tone(cx));
+        let tone = Self::tone(cx);
+        let picked = Self::picked(cell, tone);
+        frequent::record(&*self.sync.preferences().storage(), cell.shown(tone));
+        cx.notify();
         let on_pick = self.on_pick.clone();
         // Handed on once this update is done, since the holder may let the picker go.
         window.defer(cx, move |window, cx| on_pick(picked, window, cx));
@@ -387,17 +452,17 @@ impl EmojiPicker {
                         .map(|(offset, cell)| {
                             let place = before[section] + start + offset;
                             let chosen = self.active == Some(place);
-                            let (label, shown) = match *cell {
-                                Pickable::Unicode(at) => (
+                            let (label, shown) = match cell.shown(tone) {
+                                Frequent::Unicode { at, glyph } => (
                                     names.emoji[at].last().cloned().unwrap_or_default(),
                                     div()
                                         .font(fonts::emoji_unscaled(cx))
                                         .text_size(GLYPH)
                                         .line_height(CELL)
-                                        .child(data::all()[at].in_tone(tone))
+                                        .child(glyph)
                                         .into_any_element(),
                                 ),
-                                Pickable::Custom(id) => {
+                                Frequent::Custom(id) => {
                                     let glyph =
                                         Glyph::of(id, self.community, &store, &self.sync, loopback);
                                     (
@@ -440,6 +505,7 @@ impl EmojiPicker {
                     })
                     .h(CELL)
                     .children(cells)
+                    .test_support()
                     .into_any_element()
             }
         }
