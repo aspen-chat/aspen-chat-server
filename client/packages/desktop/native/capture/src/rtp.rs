@@ -83,6 +83,11 @@ const BITRATE_UPDATE_INTERVAL: Duration = Duration::from_millis(1500);
 const SHARP_FALL: f64 = 0.9;
 /// How often str0m reports the path's statistics, which the capture's report reads.
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
+/// How often each stream's sender report goes out: the picture's every second by str0m's own
+/// default, and the sound's as often rather than str0m's five seconds. A receiver cannot place
+/// the sound against the picture until both have reported, and until then the voice server has
+/// no capture time for the sound to forward, so a share's first seconds play out of sync.
+const SENDER_REPORT_INTERVAL: Duration = Duration::from_secs(1);
 /// The longest the network thread waits for a packet before str0m's timers are run again. It
 /// otherwise waits until str0m's next timer (`State::next`), its pacer's among them; a frame
 /// written meanwhile on the capture's thread may bring that sooner, which the network thread
@@ -236,6 +241,8 @@ pub fn connect(offer: &str) -> Result<String, String> {
         .enable_opus(true, false)
         .enable_bwe(Some(Bitrate::kbps(INITIAL_BITRATE_KBPS)))
         .set_stats_interval(Some(STATS_INTERVAL))
+        .set_rtcp_report_interval_audio(SENDER_REPORT_INTERVAL)
+        .set_rtcp_report_interval_video(SENDER_REPORT_INTERVAL)
         .build(Instant::now());
     let candidate = Candidate::host(local, "udp").map_err(|e| format!("candidate: {e}"))?;
     rtc.add_local_candidate(candidate);
