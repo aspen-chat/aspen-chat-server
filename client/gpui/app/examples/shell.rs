@@ -62,6 +62,7 @@ fn attributions() -> &'static [u8] {
             )
             .expect("reading the helpers the desktop app ships"),
             zypak: cfg!(target_os = "linux"),
+            obs: cfg!(target_os = "macos"),
         },
     )
     .expect("listing what the desktop app ships");

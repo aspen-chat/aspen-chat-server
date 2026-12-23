@@ -34,6 +34,9 @@ fn main() {
             beside: &beside,
             // The Linux Flatpak runs the browser helper through it (`desktop/linux`).
             zypak: os == "linux",
+            // The macOS bundle carries OBS Studio's release beside its capture helper
+            // (`desktop/macos/bundle.py`).
+            obs: os == "macos",
         },
     )
     .unwrap_or_else(|error| panic!("listing what the app ships: {error}"));

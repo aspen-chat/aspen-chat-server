@@ -1,0 +1,262 @@
+{
+  "description": "What the desktop apps ship from OBS Studio's release: libobs and its modules, and the libraries its release carries beside them or built into them, at the release `version` names, which client/packages/desktop/scripts/fetch-libobs.mjs fetches (OBS_VERSION, which the TypeScript client's attributions check). `systems` names the releases (as Rust's target_os) whose files the app ships each in: Windows's, which the Electron app's installer carries, and macOS's, which its dmgs and the GPUI client's bundle carry (the closure of the capture helper's modules, fetch-libobs.mjs's macClosure). `bundled` is a library whose version is whatever the release carries; `sources` the archives of client/packages/desktop/sources.json that hold what a copyleft licence obliges Aspen to offer. Each text is a file of texts/. The TypeScript client's attributions read it through native.ts, and the GPUI client's through aspen_attributions::collect.",
+  "version": "32.2.2",
+  "libraries": [
+    {
+      "name": "OBS Studio (libobs and its modules)",
+      "license": "GPL-2.0-or-later",
+      "url": "https://obsproject.com",
+      "texts": ["obs-studio-COPYING"],
+      "bundled": false,
+      "systems": ["windows", "macos"],
+      "sources": ["OBS-Studio-32.2.2-Sources.tar.gz", "obs-deps-2026-07-15.tar.gz"]
+    },
+    {
+      "name": "libcaption",
+      "note": "Built into libobs (obs.dll, libobs.framework), from OBS Studio's own source (deps/libcaption).",
+      "license": "MIT",
+      "url": "https://github.com/szatmary/libcaption",
+      "texts": ["libcaption-LICENSE.txt"],
+      "bundled": true,
+      "systems": ["windows", "macos"]
+    },
+    {
+      "name": "Intel Video Processing Library (libvpl)",
+      "note": "Built into the Quick Sync encoder module and its test program (obs-qsv11, obs-qsv-test.exe).",
+      "license": "MIT",
+      "url": "https://github.com/intel/libvpl",
+      "texts": ["libvpl-LICENSE"],
+      "bundled": true,
+      "systems": ["windows"]
+    },
+    {
+      "name": "Microsoft Detours",
+      "note": "Built into the game capture hook (graphics-hook64.dll).",
+      "license": "MIT",
+      "url": "https://github.com/microsoft/Detours",
+      "texts": ["detours-LICENSE.md"],
+      "bundled": true,
+      "systems": ["windows"]
+    },
+    {
+      "name": "FFmpeg",
+      "note": "Built with --enable-gpl --enable-version3 (obs-deps' 99-ffmpeg.ps1, and its macOS script).",
+      "license": "GPL-3.0-or-later",
+      "url": "https://ffmpeg.org",
+      "texts": ["ffmpeg-LICENSE.md", "ffmpeg-COPYING.GPLv3"],
+      "bundled": true,
+      "systems": ["windows", "macos"],
+      "sources": [
+        "ffmpeg-38b88335f99e76ed89ff3c93f877fdefce736c13.tar.gz",
+        "obs-deps-2026-07-15.tar.gz"
+      ]
+    },
+    {
+      "name": "LAME",
+      "note": "Built into FFmpeg's libraries (--enable-libmp3lame).",
+      "license": "LGPL-2.0-or-later",
+      "url": "https://lame.sourceforge.io",
+      "texts": ["lame-COPYING"],
+      "bundled": true,
+      "systems": ["windows", "macos"],
+      "sources": ["lame-3.100.tar.gz", "obs-deps-2026-07-15.tar.gz"]
+    },
+    {
+      "name": "libvpx",
+      "note": "Built into FFmpeg's libraries (--enable-libvpx), as is each library after it up to x264 that its systems name.",
+      "license": "BSD-3-Clause",
+      "url": "https://www.webmproject.org/code/",
+      "texts": ["libvpx-LICENSE", "libvpx-PATENTS"],
+      "bundled": true,
+      "systems": ["windows", "macos"]
+    },
+    {
+      "name": "AOM AV1 codec library (libaom)",
+      "note": "--enable-libaom.",
+      "license": "BSD-2-Clause",
+      "url": "https://aomedia.googlesource.com/aom/",
+      "texts": ["aom-LICENSE", "aom-PATENTS"],
+      "bundled": true,
+      "systems": ["windows", "macos"]
+    },
+    {
+      "name": "SVT-AV1",
+      "note": "--enable-libsvtav1, on Windows alone.",
+      "license": "BSD-3-Clause-Clear",
+      "url": "https://gitlab.com/AOMediaCodec/SVT-AV1",
+      "texts": ["svt-av1-LICENSE.md", "svt-av1-PATENTS.md"],
+      "bundled": true,
+      "systems": ["windows"]
+    },
+    {
+      "name": "Opus",
+      "note": "--enable-libopus.",
+      "license": "BSD-3-Clause",
+      "url": "https://opus-codec.org",
+      "texts": ["opus-COPYING"],
+      "bundled": true,
+      "systems": ["windows", "macos"]
+    },
+    {
+      "name": "libvorbis",
+      "note": "--enable-libvorbis.",
+      "license": "BSD-3-Clause",
+      "url": "https://xiph.org/vorbis/",
+      "texts": ["libvorbis-COPYING"],
+      "bundled": true,
+      "systems": ["windows", "macos"]
+    },
+    {
+      "name": "libogg",
+      "note": "Built with libvorbis and libtheora.",
+      "license": "BSD-3-Clause",
+      "url": "https://xiph.org/ogg/",
+      "texts": ["libogg-COPYING"],
+      "bundled": true,
+      "systems": ["windows", "macos"]
+    },
+    {
+      "name": "libtheora",
+      "note": "--enable-libtheora.",
+      "license": "BSD-3-Clause",
+      "url": "https://www.theora.org",
+      "texts": ["libtheora-COPYING", "libtheora-LICENSE"],
+      "bundled": true,
+      "systems": ["windows", "macos"]
+    },
+    {
+      "name": "NVIDIA codec headers (nv-codec-headers)",
+      "note": "FFmpeg's NVENC encoders, and the NVENC module and its test program, are built from them; each header carries its own notice.",
+      "license": "MIT",
+      "url": "https://github.com/FFmpeg/nv-codec-headers",
+      "texts": ["nv-codec-headers-dynlink_loader.h", "nv-codec-headers-nvEncodeAPI.h"],
+      "bundled": true,
+      "systems": ["windows"]
+    },
+    {
+      "name": "AMD Advanced Media Framework (AMF)",
+      "note": "FFmpeg's AMF encoders, and their test program, are built from its headers.",
+      "license": "MIT",
+      "url": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF",
+      "texts": ["amf-LICENSE.txt"],
+      "bundled": true,
+      "systems": ["windows"]
+    },
+    {
+      "name": "x264",
+      "license": "GPL-2.0-or-later",
+      "url": "https://www.videolan.org/developers/x264.html",
+      "texts": ["x264-COPYING"],
+      "bundled": true,
+      "systems": ["windows", "macos"],
+      "sources": [
+        "x264-eaa68fad9e5d201d42fde51665f2d137ae96baf0.tar.gz",
+        "obs-deps-2026-07-15.tar.gz"
+      ]
+    },
+    {
+      "name": "libcurl",
+      "note": "Windows's release alone carries it.",
+      "license": "curl",
+      "url": "https://curl.se",
+      "texts": ["curl-COPYING"],
+      "bundled": true,
+      "systems": ["windows"]
+    },
+    {
+      "name": "libdatachannel",
+      "note": "The WebRTC output module's (obs-webrtc), which only the Windows build ships.",
+      "license": "MPL-2.0",
+      "url": "https://github.com/paullouisageneau/libdatachannel",
+      "texts": ["libdatachannel-LICENSE"],
+      "bundled": true,
+      "systems": ["windows"],
+      "sources": [
+        "libdatachannel-4e4f4892dccb2a57fe3a490d0c9d958de4244e74.tar.gz",
+        "obs-deps-2026-07-15.tar.gz"
+      ]
+    },
+    {
+      "name": "libjuice",
+      "note": "Built into libdatachannel's library, as the submodule its source names.",
+      "license": "MPL-2.0",
+      "url": "https://github.com/paullouisageneau/libjuice",
+      "texts": ["libjuice-LICENSE"],
+      "bundled": true,
+      "systems": ["windows"],
+      "sources": ["libjuice-5948a4162d37bc213d6051b67ee2876ccc5a99a6.tar.gz"]
+    },
+    {
+      "name": "libsrtp",
+      "note": "Built into libdatachannel's library, as are usrsctp and plog.",
+      "license": "BSD-3-Clause",
+      "url": "https://github.com/cisco/libsrtp",
+      "texts": ["libsrtp-LICENSE"],
+      "bundled": true,
+      "systems": ["windows"]
+    },
+    {
+      "name": "usrsctp",
+      "note": "As libsrtp.",
+      "license": "BSD-3-Clause",
+      "url": "https://github.com/sctplab/usrsctp",
+      "texts": ["usrsctp-LICENSE.md"],
+      "bundled": true,
+      "systems": ["windows"]
+    },
+    {
+      "name": "plog",
+      "note": "As libsrtp.",
+      "license": "MIT",
+      "url": "https://github.com/SergiusTheBest/plog",
+      "texts": ["plog-LICENSE"],
+      "bundled": true,
+      "systems": ["windows"]
+    },
+    {
+      "name": "librist",
+      "license": "BSD-2-Clause",
+      "url": "https://code.videolan.org/rist/librist",
+      "texts": ["librist-COPYING"],
+      "bundled": true,
+      "systems": ["windows", "macos"]
+    },
+    {
+      "name": "SRT",
+      "license": "MPL-2.0",
+      "url": "https://github.com/Haivision/srt",
+      "texts": ["srt-LICENSE"],
+      "bundled": true,
+      "systems": ["windows", "macos"],
+      "sources": ["srt-1.5.2.zip", "obs-deps-2026-07-15.tar.gz"]
+    },
+    {
+      "name": "Mbed TLS",
+      "note": "Built into SRT's, librist's, and libdatachannel's libraries on Windows; its own libraries on macOS.",
+      "license": "Apache-2.0 OR GPL-2.0-or-later",
+      "url": "https://www.trustedfirmware.org/projects/mbed-tls/",
+      "texts": ["mbedtls-LICENSE"],
+      "bundled": true,
+      "systems": ["windows", "macos"]
+    },
+    {
+      "name": "pthreads-win32",
+      "note": "Kept in OBS Studio's own source (deps/w32-pthreads).",
+      "license": "LGPL-2.1-or-later",
+      "url": "https://sourceware.org/pthreads-win32/",
+      "texts": ["pthreads-win32-COPYING", "pthreads-win32-COPYING.LIB"],
+      "bundled": true,
+      "systems": ["windows"],
+      "sources": ["OBS-Studio-32.2.2-Sources.tar.gz"]
+    },
+    {
+      "name": "zlib",
+      "note": "macOS's libraries link the system's.",
+      "license": "Zlib",
+      "url": "https://zlib.net",
+      "texts": ["zlib-LICENSE"],
+      "bundled": true,
+      "systems": ["windows"]
+    }
+  ]
+}

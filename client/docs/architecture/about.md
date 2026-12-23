@@ -13,7 +13,7 @@ with its licence.
 | Attributions list               | `virtual:attributions` (`Attributions`, `attributionTypes.ts`) |
 | Build info                      | `virtual:build-info` (`BuildInfo`)                             |
 | Vite plugin making both modules | `packages/app/attributions/plugin.ts`                          |
-| What no package manager records | `attributions/native.ts`                                       |
+| What no package manager records | `attributions/native.ts`, `attributions/obs.json`              |
 | Licence texts                   | `attributions/texts/`, `attributions/spdx/`                    |
 
 ## About Aspen
@@ -126,15 +126,19 @@ Identical texts are kept once.
 
 ### What no package manager records
 
-`attributions/native.ts` lists these: the libraries shipped from OBS Studio, tied to `OBS_VERSION`
+`attributions/native.ts` lists these: the libraries shipped from OBS Studio, which it reads from
+`attributions/obs.json` (the GPUI client's attributions read the same file), tied to `OBS_VERSION`
 in `fetch-libobs.mjs`, so the build stops when that moves, the FFmpeg Electron ships beside
 Chromium, tied to the Electron installed, and the libraries the Flatpak carries from its base app,
 tied to the base app's commit `sources.json` pins (`flatpak.md`). Among them are the libraries built
 into OBS Studio's own files: those obs-deps' scripts at the release's tag build each DLL with
 (FFmpeg's `--enable-lib…` options, libdatachannel's submodules, Mbed TLS for SRT, librist, and
-libdatachannel), and what OBS Studio's own source compiles in (libcaption, libvpl, Detours). On a
-new release, each is found again there and confirmed in the binaries: an encoder FFmpeg registers by
-the library's name (`libvpx-vp9`), or the library's strings.
+libdatachannel), and what OBS Studio's own source compiles in (libcaption, libvpl, Detours).
+`obs.json` names the releases whose files carry each (`systems`): Windows's, which the installer
+ships, and macOS's, the closure of the capture helper's modules `fetch-libobs.mjs --mac` copies into
+the dmgs and the GPUI client's bundle. The Electron app's list is of them all. On a new release,
+each is found again there and confirmed in the binaries: an encoder FFmpeg registers by the
+library's name (`libvpx-vp9`), or the library's strings.
 
 Their texts in `attributions/texts/` are taken from each project's source at that version. They are
 kept exactly as published (`.prettierignore`).

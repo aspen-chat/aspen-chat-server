@@ -89,6 +89,21 @@ pub struct Package {
     /// than among its texts.
     #[serde(default)]
     pub chromium: bool,
+    /// The release whose files carry it (`OBS Studio 32.2.2`), for a library whose version is
+    /// whatever that release carries, and so has no `version` of its own.
+    #[serde(default)]
+    pub bundled_in: Option<String>,
+    /// Where Aspen offers its source, as a copyleft licence obliges it to: the archives the
+    /// downloads site mirrors (`client/packages/desktop/sources.json`).
+    #[serde(default)]
+    pub sources: Vec<SourceArchive>,
+}
+
+/// An archive of a package's source the downloads site mirrors.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceArchive {
+    pub file: String,
+    pub url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +162,12 @@ mod tests {
                     }],
                     standard_text: false,
                     chromium: false,
+                    bundled_in: Some("OBS Studio 32.2.2".to_owned()),
+                    sources: vec![SourceArchive {
+                        file: "serde-1.0.0.tar.gz".to_owned(),
+                        url: "https://downloads.aspen-chat.com/sources/serde-1.0.0.tar.gz"
+                            .to_owned(),
+                    }],
                 }],
             }],
             texts: vec!["Permission is hereby granted".repeat(100)],

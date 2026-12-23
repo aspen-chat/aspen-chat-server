@@ -2834,22 +2834,27 @@ once it is and as it arrives after. A headless window is not active until a driv
   them and that the list credits them), with, on Linux, Cisco's licence of the OpenH264 build the
   app offers to download and zypak, which the Flatpak starts the browser helper through. The helpers
   are those `desktop/helpers.json` names for the target's system, which the Linux packaging reads
-  too: the browser helper everywhere, and on Linux the capture helper, whose crates come from its
-  own workspace's lockfile, so the build reads that workspace's metadata as well (offline;
-  `cargo fetch --locked` there first). A test of `aspen-desktop`
-  (`the_attributions_list_every_crate_of_each_helper_shipped`) fails when a shipped helper's crate
-  is missing from the list. A package it cannot attribute fails the build. The list is packed with
-  deflate and included in the binary, unpacked only when the page opens. A build whose helpers link
-  CEF (`cef-dll-sys`) lists Chromium among them as the Electron app lists it, with no version or
-  texts: its notices are CEF's `CREDITS.html`, too long for the page, which the packages lay out as
-  `LICENSES.chromium.html` (`aspen_attributions::CHROMIUM_NOTICES`, the name the catalogue's
-  `about.chromiumNotices` gives the reader) beside the executable on Linux and among the bundle's
-  resources on macOS (`chromium_notices_from_executable`, which `about::Shipped` carries). Its
-  entry's Open Chromium's notices opens that file in the system's browser, and where this copy lacks
-  it a dialog says so in the TypeScript client's words. A development build finds CEF's file beside
-  its executable, where Cargo leaves it, under CEF's own name. Where the app links WebRTC, it and
-  every library built into it are listed from the `notices.json` `scripts/webrtc_build.py` writes
-  beside the library, which it holds to what the library was compiled from
+  too: the browser helper everywhere, and on Linux and macOS the capture helper, whose crates come
+  from its own workspace's lockfile, so the build reads that workspace's metadata as well (offline;
+  `cargo fetch --locked` there first). The macOS bundle carries OBS Studio's release beside the
+  capture helper, so its list holds what that release's files carry, as `attributions/obs.json`
+  (which the TypeScript client's attributions read too) names them for macOS: each library a release
+  carries named with the release (`bundled_in`), not a version of its own, and each copyleft one
+  with the archives of its source the downloads site mirrors (`sources.json`), shown in its texts'
+  dialog; a library or archive the list names that is not there fails the build. A test of
+  `aspen-desktop` (`the_attributions_list_every_crate_of_each_helper_shipped`) fails when a shipped
+  helper's crate is missing from the list. A package it cannot attribute fails the build. The list
+  is packed with deflate and included in the binary, unpacked only when the page opens. A build
+  whose helpers link CEF (`cef-dll-sys`) lists Chromium among them as the Electron app lists it,
+  with no version or texts: its notices are CEF's `CREDITS.html`, too long for the page, which the
+  packages lay out as `LICENSES.chromium.html` (`aspen_attributions::CHROMIUM_NOTICES`, the name the
+  catalogue's `about.chromiumNotices` gives the reader) beside the executable on Linux and among the
+  bundle's resources on macOS (`chromium_notices_from_executable`, which `about::Shipped` carries).
+  Its entry's Open Chromium's notices opens that file in the system's browser, and where this copy
+  lacks it a dialog says so in the TypeScript client's words. A development build finds CEF's file
+  beside its executable, where Cargo leaves it, under CEF's own name. Where the app links WebRTC, it
+  and every library built into it are listed from the `notices.json` `scripts/webrtc_build.py`
+  writes beside the library, which it holds to what the library was compiled from
   (`docs/development/webrtc-build.md`); both build scripts find the library through
   `webrtc/library.rs`, and one packaged without its notices fails a build that requires WebRTC
   (`ASPEN_WEBRTC_REQUIRED`) and warns in any other. Started with `--attributions` alone, the desktop

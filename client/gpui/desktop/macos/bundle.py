@@ -81,6 +81,8 @@ DESKTOP_PACKAGE = CLIENT / "packages/desktop"
 # `fetch-libobs.mjs --mac` lays it out for each architecture.
 CAPTURE = DESKTOP_PACKAGE / "native/capture"
 LIBOBS = DESKTOP_PACKAGE / "native/libobs-mac"
+# What the attributions list of OBS Studio's release, which must be the release fetched.
+OBS_LIST = CLIENT / "packages/app/attributions/obs.json"
 # The architectures OBS Studio releases for macOS, by `platform.machine()`, named as Electron and
 # `fetch-libobs.mjs` name them.
 OBS_ARCHITECTURES = {"arm64": "arm64", "x86_64": "x64"}
@@ -311,6 +313,12 @@ def fetched_obs() -> Path:
         sys.exit(
             f"{fetched} holds no libobs: run `node packages/desktop/scripts/fetch-libobs.mjs --mac`"
             " in client/"
+        )
+    release = (LIBOBS / "VERSION").read_text().strip()
+    listed = json.loads(OBS_LIST.read_text())["version"]
+    if release != listed:
+        sys.exit(
+            f"{LIBOBS} holds OBS Studio {release}, but {OBS_LIST} attributes {listed}: fetch again"
         )
     return fetched
 

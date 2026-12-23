@@ -8,7 +8,7 @@
 
 use crate::helpers::Helper;
 use crate::license_files::license_files;
-use crate::{Attributions, LicenseFile, Package, Part, PartKind};
+use crate::{Attributions, LicenseFile, Package, Part, PartKind, SourceArchive};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -22,6 +22,10 @@ const CRATE_DEPTH: usize = 3;
 /// (`client/packages/app/attributions/native.ts`, which `scripts/check_lockstep.py zypak` holds
 /// this to).
 const ZYPAK_VERSION: &str = "693a71c5ffa8";
+
+/// What the desktop apps ship from OBS Studio's release, from the repository's root: one list the
+/// TypeScript client's attributions read too (`native.ts`).
+pub const OBS_LIST: &str = "client/packages/app/attributions/obs.json";
 
 /// What the notices beside the library call WebRTC itself, as its own licence generator does.
 const WEBRTC: &str = "webrtc";
@@ -37,6 +41,12 @@ struct Places {
     repository: PathBuf,
     /// The standard licence texts both clients share (`client/packages/app/attributions/spdx`).
     spdx: PathBuf,
+    /// The licence texts both clients keep for what no package manager records
+    /// (`client/packages/app/attributions/texts`), each named for its library first.
+    native_texts: PathBuf,
+    /// The Electron app's packaging (`client/packages/desktop`): the source archives the
+    /// downloads site mirrors (`sources.json`) and where it is (`downloads.json`).
+    desktop: PathBuf,
 }
 
 impl Places {
@@ -45,6 +55,8 @@ impl Places {
         let repository = workspace.join("../..");
         Places {
             spdx: repository.join("client/packages/app/attributions/spdx"),
+            native_texts: repository.join("client/packages/app/attributions/texts"),
+            desktop: repository.join("client/packages/desktop"),
             workspace,
             repository,
         }
@@ -74,6 +86,9 @@ pub struct Shipped<'a> {
     /// Whether a package of the build (the Linux Flatpak) carries zypak, from the Electron app's
     /// Flatpak base app, which its browser helper runs through.
     pub zypak: bool,
+    /// Whether the build carries OBS Studio's release for its capture helper (the macOS bundle,
+    /// `desktop/macos/bundle.py`), whose files [`OBS_LIST`] lists by `target_os`.
+    pub obs: bool,
 }
 
 /// What the build script tells Cargo, to run it again when what it read changes.
@@ -140,7 +155,12 @@ pub fn list(
     desktop.dedup_by(|a, b| (&a.name, &a.version) == (&b.name, &b.version));
     // A helper that links CEF ships Chromium, whose notices ship beside the app.
     let chromium = desktop.iter().any(|found| found.name == CEF_CRATE);
-    if !desktop.is_empty() {
+    let mut obs = if shipped.obs {
+        obs_packages(&places, shipped.target_os, &mut texts, &mut read)?
+    } else {
+        Vec::new()
+    };
+    if !desktop.is_empty() || !obs.is_empty() {
         parts.push((PartKind::Desktop, desktop));
     }
     let mut webrtc = match shipped.webrtc {
@@ -156,8 +176,12 @@ pub fn list(
                 .collect::<Result<Vec<_>, _>>()?;
             match kind {
                 PartKind::App => packages.append(&mut webrtc),
-                PartKind::Desktop if chromium => packages.push(chromium_package()),
-                PartKind::Desktop => {}
+                PartKind::Desktop => {
+                    if chromium {
+                        packages.push(chromium_package());
+                    }
+                    packages.append(&mut obs);
+                }
             }
             packages.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
             Ok(Part { kind, packages })
@@ -432,6 +456,8 @@ fn chromium_package() -> Package {
         texts: Vec::new(),
         standard_text: false,
         chromium: true,
+        bundled_in: None,
+        sources: Vec::new(),
     }
 }
 
@@ -484,16 +510,169 @@ fn webrtc_packages(
                 name: library.name,
                 standard_text: false,
                 chromium: false,
+                bundled_in: None,
+                sources: Vec::new(),
             })
         })
         .collect()
 }
 
+/// [`OBS_LIST`] as its file has it.
+#[derive(Deserialize)]
+struct ObsList {
+    /// The OBS Studio release the list is of.
+    version: String,
+    libraries: Vec<ObsLibrary>,
+}
+
+#[derive(Deserialize)]
+struct ObsLibrary {
+    name: String,
+    license: String,
+    url: String,
+    /// Files of [`Places::native_texts`].
+    texts: Vec<String>,
+    /// Whether its version is whatever the release carries.
+    bundled: bool,
+    /// The releases, by `target_os`, whose files carry it.
+    systems: Vec<String>,
+    /// Archives of `sources.json`'s `obs` group.
+    #[serde(default)]
+    sources: Vec<String>,
+}
+
+/// A group of the source archives the downloads site mirrors (`sources.json`).
+#[derive(Deserialize)]
+struct SourceGroup {
+    version: String,
+    archives: Vec<SourceFile>,
+}
+
+#[derive(Deserialize)]
+struct SourceFile {
+    file: String,
+}
+
+#[derive(Deserialize)]
+struct Downloads {
+    url: String,
+}
+
+/// What OBS Studio's release for `target_os` carries, as [`OBS_LIST`] lists it, each with its
+/// texts and the archives of its source, which must be of the release `sources.json` lists. A
+/// list that names nothing of `target_os`, a text that is not there, or a source archive the
+/// downloads site does not mirror fails, so the page cannot leave out what ships.
+fn obs_packages(
+    places: &Places,
+    target_os: &str,
+    texts: &mut Texts,
+    read: &mut Vec<PathBuf>,
+) -> Result<Vec<Package>, String> {
+    let path = places.repository.join(OBS_LIST);
+    let list: ObsList = serde_json::from_value(read_json(&path, read)?)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let sources_path = places.desktop.join("sources.json");
+    let groups: HashMap<String, SourceGroup> =
+        serde_json::from_value(read_json(&sources_path, read)?)
+            .map_err(|error| format!("{}: {error}", sources_path.display()))?;
+    let downloads_path = places.desktop.join("downloads.json");
+    let downloads: Downloads = serde_json::from_value(read_json(&downloads_path, read)?)
+        .map_err(|error| format!("{}: {error}", downloads_path.display()))?;
+    let group = groups
+        .get("obs")
+        .ok_or(format!("{} has no obs group", sources_path.display()))?;
+    if group.version != list.version {
+        return Err(format!(
+            "{} lists the sources of OBS Studio {}, but {} lists OBS Studio {}",
+            sources_path.display(),
+            group.version,
+            path.display(),
+            list.version
+        ));
+    }
+    let release = format!("OBS Studio {}", list.version);
+    let mut packages = Vec::new();
+    for library in list.libraries {
+        if !library.systems.iter().any(|system| system == target_os) {
+            continue;
+        }
+        let kept = library
+            .texts
+            .iter()
+            .map(|file| {
+                let text = places.native_texts.join(file);
+                read.push(text.clone());
+                let body = std::fs::read(&text)
+                    .map_err(|error| format!("{}: {}: {error}", library.name, text.display()))?;
+                Ok(LicenseFile {
+                    file: file.clone(),
+                    text: texts.add(&String::from_utf8_lossy(&body)),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        if kept.is_empty() {
+            return Err(format!(
+                "{}: {} names no text",
+                path.display(),
+                library.name
+            ));
+        }
+        let sources = library
+            .sources
+            .iter()
+            .map(|file| {
+                if !group.archives.iter().any(|archive| archive.file == *file) {
+                    return Err(format!(
+                        "{} names {file} as {}'s source, which {} does not list",
+                        path.display(),
+                        library.name,
+                        sources_path.display()
+                    ));
+                }
+                Ok(SourceArchive {
+                    file: file.clone(),
+                    url: format!("{}/sources/{}", downloads.url, uri_component(file)),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        packages.push(Package {
+            version: (!library.bundled).then(|| list.version.clone()),
+            bundled_in: library.bundled.then(|| release.clone()),
+            name: library.name,
+            license: library.license,
+            url: Some(library.url),
+            texts: kept,
+            standard_text: false,
+            chromium: false,
+            sources,
+        });
+    }
+    if packages.is_empty() {
+        return Err(format!(
+            "{} lists nothing {target_os}'s release carries",
+            path.display()
+        ));
+    }
+    Ok(packages)
+}
+
+/// `text` as a URL's path segment, encoded as JavaScript's `encodeURIComponent` encodes it, as
+/// the TypeScript client's attributions write the same addresses.
+fn uri_component(text: &str) -> String {
+    let mut encoded = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 /// zypak, with its licence as the Electron app's attributions keep it.
 fn zypak(places: &Places, read: &mut Vec<PathBuf>) -> Found {
-    let dir = places
-        .repository
-        .join("client/packages/app/attributions/texts");
+    let dir = places.native_texts.clone();
     read.push(dir.join("zypak-LICENSE"));
     Found {
         name: "zypak".to_owned(),
@@ -682,6 +861,8 @@ fn attribute(found: Found, places: &Places, texts: &mut Texts) -> Result<Package
         texts: kept,
         standard_text,
         chromium: false,
+        bundled_in: None,
+        sources: Vec::new(),
     })
 }
 
@@ -767,6 +948,54 @@ mod tests {
         assert!(list(opus).is_err(), "a list without WebRTC is damaged");
         assert!(list(&format!(r#"{webrtc}, {{"name": "opus", "text": ""}}"#)).is_err());
         std::fs::remove_file(&path).expect("the file was just written");
+    }
+
+    #[test]
+    fn a_path_segment_is_encoded_as_javascript_encodes_it() {
+        assert_eq!(uri_component("srt-1.5.2.zip"), "srt-1.5.2.zip");
+        assert_eq!(
+            uri_component("libunity_7.1.4+19.04.orig.tar.gz"),
+            "libunity_7.1.4%2B19.04.orig.tar.gz"
+        );
+        assert_eq!(uri_component("a b/é"), "a%20b%2F%C3%A9");
+    }
+
+    #[test]
+    fn each_release_of_obs_studio_is_listed_with_its_texts_and_sources() {
+        let places = Places::new(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+        for os in ["macos", "windows"] {
+            let mut texts = Texts::default();
+            let listed = obs_packages(&places, os, &mut texts, &mut Vec::new())
+                .unwrap_or_else(|error| panic!("{os}: {error}"));
+            let obs = listed
+                .iter()
+                .find(|package| package.name.starts_with("OBS Studio"))
+                .expect("libobs itself");
+            assert!(obs.version.is_some() && obs.bundled_in.is_none());
+            assert!(!obs.sources.is_empty(), "GPL obliges its source");
+            for package in &listed {
+                assert!(!package.texts.is_empty(), "{} has its texts", package.name);
+                assert_eq!(
+                    package.version.is_none(),
+                    package.bundled_in.is_some(),
+                    "{} has a version or a release",
+                    package.name
+                );
+            }
+        }
+        let mac = |name: &str| {
+            obs_packages(&places, "macos", &mut Texts::default(), &mut Vec::new())
+                .expect("the list reads")
+                .iter()
+                .any(|package| package.name == name)
+        };
+        // The macOS release's FFmpeg links x264; Detours is the Windows hook's.
+        assert!(mac("x264") && mac("FFmpeg"));
+        assert!(!mac("Microsoft Detours"));
+        assert!(
+            obs_packages(&places, "linux", &mut Texts::default(), &mut Vec::new()).is_err(),
+            "no Linux build carries OBS's release"
+        );
     }
 
     #[test]

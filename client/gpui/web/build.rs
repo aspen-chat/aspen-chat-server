@@ -36,6 +36,7 @@ fn main() {
             openh264: false,
             beside: &[],
             zypak: false,
+            obs: false,
             webrtc: None,
         },
     )
@@ -97,6 +98,7 @@ fn holds_the_workers(page: &Attributions, workspace: &Path) {
             openh264: false,
             beside: &[],
             zypak: false,
+            obs: false,
             webrtc: None,
         },
     )

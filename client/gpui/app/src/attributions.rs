@@ -1,6 +1,7 @@
 //! The Open Source Attributions page (`AttributionsScreen`, `client/docs/architecture/about.md`):
-//! every package this build ships, grouped by part, each with its version, licence, and website,
-//! and its licence texts in a dialog of their own when asked for. A filter narrows every part by
+//! every package this build ships, grouped by part, each with its version (or the release that
+//! carries it), licence, and website, and its licence texts in a dialog of their own when asked
+//! for, beside the archives of its source where Aspen offers them. A filter narrows every part by
 //! name or licence. The list is what the binary's build script wrote ([`crate::about::Shipped`]),
 //! unpacked, and in a browser fetched, when the page opens, since its texts together are megabytes.
 
@@ -183,6 +184,18 @@ fn open_texts(
                 .when(held.standard_text, |column| {
                     column.child(hint(tr::about::standard_text(), cx))
                 })
+                .when(!held.sources.is_empty(), |column| {
+                    column.child(h_flex().flex_wrap().gap_x_3().children(
+                        held.sources.iter().enumerate().map(|(at, source)| {
+                            let url = source.url.clone();
+                            Button::new(("license-source", at))
+                                .link()
+                                .small()
+                                .label(tr::about::source_archive(&source.file))
+                                .on_click(move |_, _, cx| cx.open_url(&url))
+                        }),
+                    ))
+                })
                 .children(held.texts.iter().enumerate().map(|(at, file)| {
                     v_flex()
                         .gap_1()
@@ -287,6 +300,7 @@ impl AttributionsPage {
                     held.license.clone()
                 };
                 let url = held.url.clone();
+                let bundled_in = held.bundled_in.clone();
                 let texts = list.clone();
                 h_flex()
                     .id(("attribution", at))
@@ -302,7 +316,20 @@ impl AttributionsPage {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().truncate().child(named))
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .gap_2()
+                                    .items_baseline()
+                                    .child(div().min_w_0().truncate().child(named))
+                                    .children(bundled_in.map(|release| {
+                                        div()
+                                            .flex_none()
+                                            .text_xs()
+                                            .text_color(tokens.ink_muted)
+                                            .child(tr::about::bundled_in(&release))
+                                    })),
+                            )
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -413,6 +440,8 @@ mod tests {
             texts: Vec::new(),
             standard_text: false,
             chromium: false,
+            bundled_in: None,
+            sources: Vec::new(),
         }
     }
 
