@@ -210,10 +210,11 @@ impl Home {
             .collect()
     }
 
-    /// The rail key of the community shown, while one is.
+    /// The rail key of the community shown, while one is: none while the DMs, a personal page, or
+    /// the dashboard is, whose own entry is current then.
     fn current_key(&self) -> Option<String> {
         self.community
-            .filter(|_| !self.dms && self.personal.is_none())
+            .filter(|_| !self.dms && self.personal.is_none() && self.admin.is_none())
             .map(|community| key_of(self.shown.as_deref(), community))
     }
 

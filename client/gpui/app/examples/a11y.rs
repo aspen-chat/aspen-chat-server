@@ -408,12 +408,44 @@ fn dashboard(
             .into_iter()
             .find(|element| support::drive::within(element, "rail-admin"))
     };
-    settle(cx, window, |window| tile(window).is_some());
+    // The communities on the rail said to be the one shown, as a screen reader hears it.
+    let current_communities = |window: &Window| {
+        window
+            .find_all_by_role(Role::Link)
+            .into_iter()
+            .filter(|link| {
+                support::drive::within(link, "rail-list") && link.selected() == Some(true)
+            })
+            .count()
+    };
+    // From a community, which the rail marks as the one shown until the dashboard opens.
+    settle(cx, window, |window| {
+        tile(window).is_some()
+            && window
+                .find_all_by_role(Role::Link)
+                .iter()
+                .any(|link| support::drive::within(link, "rail-list"))
+    });
+    cx.update_window(window, |_, window, cx| {
+        let community = window
+            .find_all_by_role(Role::Link)
+            .into_iter()
+            .find(|link| support::drive::within(link, "rail-list"))
+            .unwrap();
+        support::drive::click(window, &community, cx);
+    })
+    .unwrap();
+    settle(cx, window, |window| current_communities(window) == 1);
     cx.update_window(window, |_, window, cx| {
         let tile = tile(window).unwrap();
         support::drive::click(window, &tile, cx);
     })
     .unwrap();
+    // The dashboard is what the rail says is shown, and no community beside it (`RailPage`).
+    settle(cx, window, |window| {
+        tile(window).is_some_and(|tile| tile.selected() == Some(true))
+            && current_communities(window) == 0
+    });
     for (tab, screen, shown) in [
         (
             tr::admin::users(),
