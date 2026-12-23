@@ -118,6 +118,18 @@ async fn community_online(
         .await
 }
 
+/// Who of `community` is online: a reading this server began at or after `since`, or a new one.
+async fn community_online_since(
+    state: &GlobalServerContext,
+    community: CommunityId,
+    since: std::time::Instant,
+) -> crate::Result<Arc<CommunityOnline>> {
+    state
+        .community_online
+        .get_or_work_since(community, since, || read_community_online(state, community))
+        .await
+}
+
 /// Who of `community` is online, read anew and kept for the requests that follow.
 async fn renew_community_online(
     state: &GlobalServerContext,
