@@ -228,9 +228,8 @@ fn decorated_by_app(cx: &mut HeadlessAppContext, window: AnyWindowHandle, drawn:
 /// gone where the reader keeps the desktop's title bar and the desktop draws it; where the
 /// desktop draws none (GNOME, or a compositor that leaves decorating to the app), the strip is
 /// drawn whatever the choice, as Chromium draws a frame of its own for the Electron app there.
-/// A dialog's backdrop starts below the strip, and a menu or a popover drawn over the strip takes a
-/// press on it, which moves no window. A tooltip never does: none is hoverable, so the pointer
-/// leaving its trigger for it takes it away.
+/// A dialog's backdrop starts below the strip, and a menu, a popover, or a tooltip drawn over the
+/// strip takes a press on it, which moves no window.
 fn title_strip(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: &Path) {
     // A headless window starts as one the desktop decorates.
     assert_eq!(
@@ -443,6 +442,74 @@ fn title_strip(cx: &mut HeadlessAppContext, window: AnyWindowHandle, directory: 
         window
             .try_find_by_label(&tr::profile::pick_status_emoji())
             .is_none()
+    });
+
+    // A tooltip reaching over the strip takes a press there too: the DMs' New message, whose
+    // button heads the sidebar just below the strip, in a window too short for its tooltip
+    // above or below it, which is then kept inside the window over the strip. The pointer
+    // leaving the button for the tooltip leaves it shown for its grace period, in which the
+    // tooltip is pressed.
+    click_label(cx, window, &tr::dms::label());
+    let new_message = tr::dms::new_message();
+    shows(cx, window, &new_message);
+    let away = |button: Bounds<Pixels>| point(button.left() - px(200.), button.center().y);
+    let tooltip_over_strip = |window: &mut Window| {
+        let strip = window.try_find(aspen_gpui::title_bar::STRIP_ID)?.bounds();
+        let shared = strip.intersect(&window.try_find("tooltip-popup")?.bounds());
+        (shared.size.height > px(4.)).then(|| shared.center())
+    };
+    let mut over = None;
+    for height in (100..=240).rev().step_by(10) {
+        cx.simulate_window_resize(window, size(px(1100.), px(height as f32)));
+        shows(cx, window, &new_message);
+        let button = cx
+            .update_window(window, |_, window, _| {
+                window.find_by_label(&new_message).bounds()
+            })
+            .unwrap();
+        for at in [away(button), button.center()] {
+            cx.update_window(window, |_, window, cx| window.pointer_move(at, None, cx))
+                .unwrap();
+            settle(cx, window, |_| true);
+        }
+        // Longer than a tooltip waits, on the clock it waits on.
+        cx.advance_clock(Duration::from_secs(2));
+        settle(cx, window, |window| {
+            window.try_find("tooltip-popup").is_some()
+        });
+        over = cx
+            .update_window(window, |_, window, _| tooltip_over_strip(window))
+            .unwrap()
+            .map(|at| (at, button));
+        if over.is_some() {
+            break;
+        }
+        cx.update_window(window, |_, window, cx| {
+            window.pointer_move(away(button), None, cx)
+        })
+        .unwrap();
+        cx.advance_clock(Duration::from_secs(2));
+        settle(cx, window, |window| {
+            window.try_find("tooltip-popup").is_none()
+        });
+    }
+    let (at, button) = over.expect("New message's tooltip over the strip in no window height");
+    save(cx, window, directory, "title-strip-tooltip-over");
+    let moves = cx.window_moves_started(window);
+    press_with_drift(cx, window, at);
+    assert_eq!(
+        cx.window_moves_started(window),
+        moves,
+        "a press on the tooltip over the strip moved the window"
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_move(away(button), None, cx)
+    })
+    .unwrap();
+    cx.advance_clock(Duration::from_secs(2));
+    cx.simulate_window_resize(window, support::drive::WINDOW);
+    settle(cx, window, |window| {
+        window.try_find("tooltip-popup").is_none()
     });
     decorated_by_app(cx, window, false);
 }

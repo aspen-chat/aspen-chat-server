@@ -7,9 +7,9 @@ use std::{
 
 use gpui::{
     Action, AnyElement, AnyView, App, AppContext, AvailableSpace, Bounds, Context, ElementId,
-    GlobalElementId, IntoElement, MouseButton, ParentElement, Pixels, Render, SharedString, Size,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder, px,
-    size,
+    GlobalElementId, IntoElement, MouseButton, ParentElement, Pixels, Rems, Render, SharedString,
+    Size, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder,
+    px, rems, size,
 };
 pub use gpui_base::TooltipDefaults;
 use gpui_base::{
@@ -23,6 +23,10 @@ use crate::{
     kbd::Kbd,
     text::Text,
 };
+
+/// Aspen fork: the room a tooltip keeps around its bubble, off its trigger and the window's edges,
+/// which lets a press through to what lies beneath (`gpui_base::TooltipOverlay::content_room`).
+pub(crate) const ROOM: Rems = rems(0.75);
 
 pub(crate) fn init(_cx: &mut App) {
     // No app-level init needed — TooltipOverlay is per-window via Root.
@@ -116,7 +120,7 @@ impl Render for Tooltip {
             BaseTooltip::new("tooltip-popup")
                 .h_flex()
                 .font_family(cx.theme().font_family.clone())
-                .m_3()
+                .m(ROOM)
                 .bg(cx.theme().tokens.popover)
                 .text_color(cx.theme().popover_foreground)
                 .bg(cx.theme().tokens.popover)

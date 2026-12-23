@@ -2856,10 +2856,10 @@ once it is and as it arrives after. A headless window is not active until a driv
   gets the strip whatever the choice, as Chromium draws a frame of its own for the Electron app
   there. The strip is hidden from assistive technology, window buttons and all (see Accessibility).
   The kit's overlays start below it (the `gpui-component` fork's `set_title_bar_height`), so a
-  dialog leaves it undimmed, and a menu or a popover drawn over it takes a press there, which moves
-  no window; `--example shell` checks them, and each choice with the desktop drawing its decorations
-  or none. It is 32 pixels tall at the normal zoom and never under 28 on screen. Settings'
-  Appearance offers the choice on Linux.
+  dialog leaves it undimmed, and a menu, a popover, or a tooltip drawn over it takes a press there,
+  which moves no window; `--example shell` checks them, and each choice with the desktop drawing its
+  decorations or none. It is 32 pixels tall at the normal zoom and never under 28 on screen.
+  Settings' Appearance offers the choice on Linux.
 - **The zoom** (`app::zoom`, as [Preferences](preferences.md) describes the Electron app's): the
   whole window drawn larger or smaller as a browser zooms a page, through the `gpui` fork's
   `Window::set_zoom`, which draws at the display's scale times the zoom so the layout reflows and

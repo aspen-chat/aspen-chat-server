@@ -951,13 +951,19 @@ rm Cargo.lock
   over every dialog the window ever opened, so after some ninety a dialog is drawn over the popups
   opened from it. A popover's trigger and a text field answer a finger near them (the `gpui` fork's
   `touch_control`), and a `Positioner` keeps its popup out from under what the system draws over the
-  window's edges, as a status bar; upstream keeps it within the window alone. What a navigation key
-  focuses is brought into view by the `gpui` fork's `RevealFocus` (above), whatever kind of element
-  it is and whatever scrolls around it (`src/reveal_tab_focus.rs`); upstream's request is its own,
-  which only its controls give their bounds to and only `ScrollBounce`, `VirtualList`, and a parent
-  bound to a `Scrollbar` answer, so a focusable `div` is never brought into view and a `div` that
-  scrolls never moves for one. A test's `ElementSnapshot::focused_itself` tells focus on the element
-  from focus on something within it, and `ElementSnapshot::busy` reads whether it says it is busy.
+  window's edges, as a status bar; upstream keeps it within the window alone. A tooltip takes a
+  press on what it draws, as an occluding popup does, but not on the room it keeps around it
+  (`TooltipOverlay::content_room`, which `gpui-component` sets to its tooltip's margin) nor over its
+  own trigger (`Positioner::occlude_beside_trigger`), so a press on one drawn over the app's title
+  strip moves no window; upstream's tooltip takes no press, which falls through to whatever lies
+  under it. The tooltip's bubble is `test_support`, found by its id in a driver. What a navigation
+  key focuses is brought into view by the `gpui` fork's `RevealFocus` (above), whatever kind of
+  element it is and whatever scrolls around it (`src/reveal_tab_focus.rs`); upstream's request is
+  its own, which only its controls give their bounds to and only `ScrollBounce`, `VirtualList`, and
+  a parent bound to a `Scrollbar` answer, so a focusable `div` is never brought into view and a
+  `div` that scrolls never moves for one. A test's `ElementSnapshot::focused_itself` tells focus on
+  the element from focus on something within it, and `ElementSnapshot::busy` reads whether it says
+  it is busy.
 
   Its manifest has a `[workspace]` table and patches in the `gpui`, `gpui_renderer_wgpu`,
   `cosmic-text`, and `harfrust` forks, so its tests run on the text system the client builds, all
@@ -968,7 +974,8 @@ rm Cargo.lock
 - **Upstream's own fix:** none. Drop this fork if gpui-base draws and reports selections by cluster,
   moves its arrows by the paragraph, lets a popover be named or be a menu's, and lets a context menu
   tell a control's right click and a selection apart, and moves its popups in from the side they
-  open on and out as they close, or if the client moves off gpui-kit.
+  open on and out as they close, and keeps a press on a tooltip in it, or if the client moves off
+  gpui-kit.
 
 ### Running its tests
 
@@ -1333,6 +1340,9 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
     left. A dialog's overlay also ends where a touch screen's keyboard covers the window
     (`window_border::dialog_paddings`, from `Window::insets`' `ime`), dimming what can be seen and
     no more, as the web client's modals do. 1.0.0 lays its overlays over the whole window.
+  - A tooltip's margin is one constant (`tooltip::ROOM`) that `Root` gives its tooltip overlay as
+    the room a press passes through (gpui-base's `TooltipOverlay::content_room`, above), so a press
+    on a tooltip's bubble is the tooltip's and one beside it is what lies beneath.
   - A dropdown or context menu opened from the keyboard (Enter or Space on its trigger, Shift+F10,
     the Menu key) opens on its first item (`PopupMenu::select_first_item`), as WAI-ARIA's menu
     button pattern and the web client's menus do, so Enter at once chooses it; one opened by the

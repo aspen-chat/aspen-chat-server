@@ -5,9 +5,9 @@
 //! tooltips, and menus.
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Decorations, Display, Edges, Element, GlobalElementId,
-    Half as _, HitboxBehavior, InspectorElementId, LayoutId, ParentElement, Pixels, Point,
-    Position, Size, Style, Window, point, px,
+    AbsoluteLength, Anchor, AnyElement, App, Bounds, Decorations, Display, Edges, Element,
+    GlobalElementId, Half as _, HitboxBehavior, InspectorElementId, LayoutId, ParentElement,
+    Pixels, Point, Position, Size, Style, Window, point, px,
 };
 
 use crate::{
@@ -85,6 +85,9 @@ pub struct Positioner {
     margin: Pixels,
     boundary: Option<Bounds<Pixels>>,
     occlude: bool,
+    /// Aspen fork: the room kept around what the popup draws, which a popup that spares its
+    /// trigger leaves to what lies beneath; see [`Positioner::occlude_beside_trigger`].
+    spares_trigger: Option<AbsoluteLength>,
     /// Aspen fork: see [`Positioner::arrives`].
     arrival: Option<gpui::ElementId>,
     /// Aspen fork: see [`Positioner::departs`].
@@ -113,6 +116,7 @@ impl Positioner {
             margin: px(4.),
             boundary: None,
             occlude: false,
+            spares_trigger: None,
             arrival: None,
             departure: None,
             children: Vec::new(),
@@ -133,6 +137,7 @@ impl Positioner {
             margin: px(4.),
             boundary: None,
             occlude: false,
+            spares_trigger: None,
             arrival: None,
             departure: None,
             children: Vec::new(),
@@ -203,12 +208,25 @@ impl Positioner {
 
     /// Blocks the mouse over the positioned popup.
     ///
-    /// Off by default, because a tooltip that swallowed the pointer would
-    /// un-hover the very trigger keeping it open. An interactive surface — a
-    /// popover, a menu, a dropdown — wants it on: what the surface covers is
-    /// the surface's, not the panel underneath.
+    /// Off by default. An interactive surface — a popover, a menu, a dropdown —
+    /// wants it on: what the surface covers is the surface's, not the panel
+    /// underneath. A tooltip wants [`Positioner::occlude_beside_trigger`].
     pub fn occlude(mut self) -> Self {
         self.occlude = true;
+        self
+    }
+
+    /// Aspen fork: [`Positioner::occlude`], over what the popup draws alone: its bounds less
+    /// `room` on every side, the room its content keeps around itself (a tooltip's margin), and
+    /// less the trigger it is placed beside ([`Positioner::side`]), as a tooltip clamped over it in
+    /// a small window lies. A pointer there still hovers the trigger, which keeps the tooltip
+    /// open, where blocking it would hide the tooltip and show it again, over and over. Everywhere
+    /// else a press on what the popup draws is the popup's, as a press on a page's tooltip is,
+    /// never what lies beneath, such as a title bar that would move the window. A popup placed at
+    /// a corner spares nothing but `room`.
+    pub fn occlude_beside_trigger(mut self, room: impl Into<AbsoluteLength>) -> Self {
+        self.occlude = true;
+        self.spares_trigger = Some(room.into());
         self
     }
 
@@ -241,6 +259,37 @@ impl Positioner {
         self.departure = Some(departure);
         self
     }
+}
+
+/// Aspen fork: `bounds` less what of it `hole` covers, as up to four bounds: the bands above and
+/// below the hole across the whole of `bounds`, and those beside it between them; none of an
+/// empty `bounds`.
+fn outside(bounds: Bounds<Pixels>, hole: Option<Bounds<Pixels>>) -> Vec<Bounds<Pixels>> {
+    if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+        return Vec::new();
+    }
+    let hole = match hole.map(|hole| hole.intersect(&bounds)) {
+        Some(hole) if hole.size.width > px(0.) && hole.size.height > px(0.) => hole,
+        Some(_) | None => return vec![bounds],
+    };
+    let band = |left: Pixels, top: Pixels, right: Pixels, bottom: Pixels| {
+        (right > left && bottom > top)
+            .then(|| Bounds::from_corners(point(left, top), point(right, bottom)))
+    };
+    [
+        band(bounds.left(), bounds.top(), bounds.right(), hole.top()),
+        band(
+            bounds.left(),
+            hole.bottom(),
+            bounds.right(),
+            bounds.bottom(),
+        ),
+        band(bounds.left(), hole.top(), hole.left(), hole.bottom()),
+        band(hole.right(), hole.top(), bounds.right(), hole.bottom()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// `margin` grown so that it also keeps clear of what lies outside
@@ -561,7 +610,23 @@ impl Element for Positioner {
         // Ahead of the children so it blocks what is behind the popup without
         // blocking the popup's own content.
         if self.occlude && departing.is_none() {
-            window.insert_hitbox(position.bounds, HitboxBehavior::BlockMouse);
+            let (drawn, spared) = match self.spares_trigger {
+                Some(room) => {
+                    let room = room.to_pixels(window.rem_size());
+                    let drawn = Bounds::from_corners(
+                        position.bounds.origin + point(room, room),
+                        position.bounds.bottom_right() - point(room, room),
+                    );
+                    match strategy {
+                        Strategy::Side { trigger_bounds, .. } => (drawn, Some(trigger_bounds)),
+                        Strategy::Corner { .. } => (drawn, None),
+                    }
+                }
+                None => (position.bounds, None),
+            };
+            for part in outside(drawn, spared) {
+                window.insert_hitbox(part, HitboxBehavior::BlockMouse);
+            }
         }
 
         let offset = position.bounds.origin - bounds.origin;

@@ -1,13 +1,15 @@
 use std::{rc::Rc, time::Duration};
 
 use gpui::{
-    AnyElement, AnyTooltip, AnyView, App, AppContext as _, Bounds, Context, Div, ElementId,
-    EmptyView, Global, InteractiveElement, IntoElement, ParentElement, Pixels, Render, RenderOnce,
-    Role, Stateful, StatefulInteractiveElement, Styled, Task, Window, canvas, deferred, div,
-    prelude::FluentBuilder as _, px,
+    AbsoluteLength, AnyElement, AnyTooltip, AnyView, App, AppContext as _, Bounds, Context, Div,
+    ElementId, EmptyView, Global, InteractiveElement, IntoElement, ParentElement, Pixels, Render,
+    RenderOnce, Role, Stateful, StatefulInteractiveElement, Styled, Task, Window, canvas, deferred,
+    div, prelude::FluentBuilder as _, px,
 };
 
-use crate::{Departure, Placement, Positioner, beyond_window::ExtendBeyondWindow as _};
+use crate::{
+    Departure, Placement, Positioner, TestSupportExt as _, beyond_window::ExtendBeyondWindow as _,
+};
 
 const TOOLTIP_PRIORITY: usize = 200;
 const WINDOW_MARGIN: Pixels = px(4.);
@@ -46,7 +48,8 @@ impl ParentElement for Tooltip {
 
 impl RenderOnce for Tooltip {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.base
+        // Aspen fork: found by its id in a driver.
+        self.base.test_support()
     }
 }
 
@@ -215,6 +218,8 @@ pub struct TooltipOverlay {
     /// this overlay shows one, so a native `.tooltip()` around the trigger
     /// does not show as well.
     native_placeholder: Option<AnyView>,
+    /// Aspen fork: see [`TooltipOverlay::content_room`].
+    content_room: AbsoluteLength,
 }
 
 impl TooltipOverlay {
@@ -233,7 +238,15 @@ impl TooltipOverlay {
             hide_task: None,
             renderer: Rc::new(|view, _, _, _| div().child(view).into_any_element()),
             native_placeholder: None,
+            content_room: px(0.).into(),
         }
+    }
+
+    /// Aspen fork: the room the renderer's tooltips keep around what they draw, as a margin, which
+    /// takes no press ([`TooltipPositioner::content_room`]). None by default.
+    pub fn content_room(mut self, room: impl Into<AbsoluteLength>) -> Self {
+        self.content_room = room.into();
+        self
     }
 
     pub fn render_with(
@@ -381,6 +394,7 @@ impl Render for TooltipOverlay {
             );
             return deferred(
                 TooltipPositioner::new(content.trigger_bounds)
+                    .content_room(self.content_room)
                     .departs(departure)
                     .offset(content.offset)
                     .when_some(content.preferred_placement, |this, placement| {
@@ -416,6 +430,7 @@ impl Render for TooltipOverlay {
             div()
                 .child(
                     TooltipPositioner::new(content.trigger_bounds)
+                        .content_room(self.content_room)
                         .arrives(ElementId::NamedInteger(
                             "tooltip-arrival".into(),
                             self.arrival_epoch as u64,
@@ -453,7 +468,19 @@ pub struct TooltipPositioner(Positioner);
 
 impl TooltipPositioner {
     pub fn new(trigger_bounds: Bounds<Pixels>) -> Self {
-        Self(Positioner::side(trigger_bounds).margin(WINDOW_MARGIN))
+        // Aspen fork: a press on the tooltip is the tooltip's.
+        Self(
+            Positioner::side(trigger_bounds)
+                .margin(WINDOW_MARGIN)
+                .occlude_beside_trigger(px(0.)),
+        )
+    }
+
+    /// Aspen fork: the room the tooltip keeps around what it draws, as a margin, which takes no
+    /// press; see [`Positioner::occlude_beside_trigger`].
+    pub fn content_room(mut self, room: impl Into<AbsoluteLength>) -> Self {
+        self.0 = self.0.occlude_beside_trigger(room);
+        self
     }
 
     /// Aspen fork: see [`Positioner::arrives`].
@@ -813,5 +840,104 @@ mod tests {
                 });
             });
         }
+    }
+
+    /// Aspen fork: a press on a tooltip is the tooltip's, never what lies beneath it, as a title
+    /// bar that would move the window, but for the room it keeps around what it draws, and what
+    /// of it lies over its trigger, which the pointer still hovers there.
+    #[gpui::test]
+    fn a_press_on_a_tooltip_stays_in_it_but_over_its_trigger(cx: &mut gpui::TestAppContext) {
+        use gpui::{Modifiers, MouseButton};
+        use std::cell::Cell;
+
+        const ROOM: Pixels = px(8.);
+        struct Content(Rc<Cell<Option<Bounds<Pixels>>>>);
+        impl Render for Content {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let measured = self.0.clone();
+                div().child(
+                    gpui::canvas(
+                        move |bounds, _, _| measured.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .m(ROOM)
+                    .w(px(80.))
+                    .h(px(24.)),
+                )
+            }
+        }
+
+        struct Harness(gpui::Entity<TooltipOverlay>, Rc<Cell<usize>>);
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let pressed = self.1.clone();
+                div()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("beneath")
+                            .absolute()
+                            .size_full()
+                            .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                                pressed.set(pressed.get() + 1)
+                            }),
+                    )
+                    .child(self.0.clone())
+            }
+        }
+
+        let pressed = Rc::new(Cell::new(0));
+        let (harness, cx) = cx.add_window_view({
+            let pressed = pressed.clone();
+            move |_, cx| {
+                Harness(
+                    cx.new(|_| TooltipOverlay::new().content_room(ROOM)),
+                    pressed,
+                )
+            }
+        });
+        let overlay = cx.update(|_, cx| harness.read(cx).0.clone());
+        cx.simulate_resize(size(px(500.), px(400.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let measured = Rc::new(Cell::new(None));
+        let show = |trigger: Bounds<Pixels>, cx: &mut gpui::VisualTestContext| {
+            let output = measured.clone();
+            let request = TooltipRequest::new(trigger, move |_, cx| {
+                cx.new(|_| Content(output.clone())).into()
+            })
+            .with_placement(Placement::Top)
+            .with_show_delay(Duration::ZERO);
+            cx.update(|window, cx| {
+                overlay.update(cx, |overlay, cx| overlay.request_show(request, window, cx));
+                window.draw(cx).clear(cx);
+            });
+            measured.get().expect("the tooltip was not drawn")
+        };
+        let reaches_beneath = |at: gpui::Point<Pixels>, cx: &mut gpui::VisualTestContext| {
+            let before = pressed.get();
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            pressed.get() > before
+        };
+
+        // Above its trigger, with room there.
+        let trigger = bounds(200., 100., 40., 20.);
+        let tooltip = show(trigger, cx);
+        assert!(tooltip.bottom() <= trigger.top(), "{tooltip:?}");
+        assert!(!reaches_beneath(tooltip.center(), cx));
+        assert!(reaches_beneath(trigger.center(), cx));
+        let room = point(tooltip.left() - ROOM / 2., tooltip.center().y);
+        assert!(reaches_beneath(room, cx));
+
+        // A trigger as tall as the window leaves it room on neither side, so it lies over it.
+        let trigger = bounds(200., 0., 40., 400.);
+        let tooltip = show(trigger, cx);
+        assert!(tooltip.left() < trigger.left() && tooltip.right() > trigger.right());
+        let y = tooltip.center().y;
+        assert!(reaches_beneath(point(trigger.center().x, y), cx));
+        let beside = point((tooltip.left() + trigger.left()) / 2., y);
+        assert!(!reaches_beneath(beside, cx));
     }
 }
