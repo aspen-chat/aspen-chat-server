@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Builds the GPUI client's macOS app, `Aspen GPUI.app`: `aspen-desktop` and the browser helper
-`aspen-browser` by cargo, then the bundle around them, which carries the app's identity, its icon,
-and its claim on `aspen://` links.
+"""Builds the GPUI client's macOS app, `Aspen GPUI.app`: `aspen-desktop`, the browser helper
+`aspen-browser`, and the capture helper `aspen-capture` by cargo, then the bundle around them,
+which carries the app's identity, its icon, its claim on `aspen://` links, and OBS Studio's libobs.
 
     python3 client/gpui/desktop/macos/bundle.py [--release] [--runtime-shaders]
 
@@ -24,6 +24,23 @@ Dock: the helper apps are background-only (`LSUIElement`), and the browser says 
 framework and the executables are copied as APFS clones (`cp -c`), which take no room until changed.
 Each is signed ad hoc, from the inside out.
 
+The capture helper (`client/packages/desktop/native/capture`, the Electron app's own, always built
+for release, which names no path of the machine it was built on) is `Contents/MacOS/aspen-capture`,
+beside the app's executable, where the app looks for it, and the libobs it links is OBS Studio's own
+release for this Mac's architecture as `fetch-libobs.mjs --mac` lays it out
+(`client/packages/desktop/native/libobs-mac/<arm64|x64>`), laid out as OBS Studio's own bundle and
+the Electron app's have it: its libraries in `Contents/Frameworks` and its modules in
+`Contents/PlugIns`, since OBS's modules find their libraries at `@executable_path/../Frameworks`.
+Those files keep the OBS Project's signatures: they are copied with `ditto` and never signed again,
+and the build fails unless each one in the bundle, once signed, is the one fetched, and unless the
+bundled helper, asked quietly (raising no Screen Recording prompt), lists ScreenCaptureKit's capture
+from them. Only the helper is signed here. A Developer ID signature would take the hardened runtime,
+under which the helper could load another team's libraries only with
+`com.apple.security.cs.disable-library-validation`, as the Electron app's
+`build/entitlements.mac.plist` grants it; an ad hoc signature without the hardened runtime validates
+no library. The bundle carries x264 and FFmpeg built with GPL options, whose sources the
+distribution must offer, as the Electron app's dmg does (`docs/development/distribution.md`).
+
 The fallback faces the app draws what its own faces lack with, and credits on its attributions
 page, are in `Contents/Resources/fonts`, where the app looks for them in a bundle and the bundle's
 signature seals them as resources (`../fallback_fonts.py`). Once the bundle is signed its app is
@@ -41,8 +58,10 @@ builds where Xcode's Metal Toolchain is missing (the `runtime-shaders` feature).
 """
 
 import argparse
+import hashlib
 import json
 import os
+import platform
 import plistlib
 import shutil
 import subprocess
@@ -57,6 +76,14 @@ import release_tag  # noqa: E402
 DESKTOP = Path(__file__).resolve().parent.parent
 WORKSPACE = DESKTOP.parent
 CLIENT = WORKSPACE.parent
+DESKTOP_PACKAGE = CLIENT / "packages/desktop"
+# The capture helper's crate, a Cargo workspace of its own, and the OBS Studio release it links, as
+# `fetch-libobs.mjs --mac` lays it out for each architecture.
+CAPTURE = DESKTOP_PACKAGE / "native/capture"
+LIBOBS = DESKTOP_PACKAGE / "native/libobs-mac"
+# The architectures OBS Studio releases for macOS, by `platform.machine()`, named as Electron and
+# `fetch-libobs.mjs` name them.
+OBS_ARCHITECTURES = {"arm64": "arm64", "x86_64": "x64"}
 # The Electron app's macOS icon, which `client/scripts/export_icons.py` draws on macOS's grid.
 ICON = CLIENT / "packages/desktop/build/icon-mac.png"
 # The app's own languages, whose names the system's panels and menu items are shown in.
@@ -68,6 +95,10 @@ NAME = "Aspen GPUI"
 IDENTIFIER = "com.aspen-chat.client.gpui"
 EXECUTABLE = "aspen-desktop"
 BROWSER = "aspen-browser"
+CAPTURE_HELPER = "aspen-capture"
+# The capture kind ScreenCaptureKit's module (`mac-capture`) registers, which the bundled helper
+# must list.
+SCREEN_CAPTURE_KIND = "screen_capture"
 # CEF's framework, and the helper apps its macOS layout names, each `<browser> <variant>.app`.
 FRAMEWORK = "Chromium Embedded Framework.framework"
 HELPERS = ("Helper", "Helper (GPU)", "Helper (Renderer)", "Helper (Plugin)", "Helper (Alerts)")
@@ -143,6 +174,26 @@ def build(release: bool, runtime_shaders: bool) -> Built:
     if cef is None:
         sys.exit(f"cargo named no CEF distribution holding {FRAMEWORK}")
     return Built(executables[EXECUTABLE], executables[BROWSER], version, cef)
+
+
+def build_capture_helper() -> Path:
+    """Builds the capture helper for release, for this Mac's architecture, and answers where cargo
+    wrote it."""
+    command = ["cargo", "build", "--locked", "--release", "--bin", CAPTURE_HELPER]
+    command += ["--message-format", "json-render-diagnostics"]
+    env = {**os.environ, "MACOSX_DEPLOYMENT_TARGET": MINIMUM_MACOS}
+    built = subprocess.run(
+        command, cwd=CAPTURE, env=env, stdout=subprocess.PIPE, text=True, check=True
+    )
+    for line in built.stdout.splitlines():
+        message = json.loads(line)
+        if (
+            message.get("reason") == "compiler-artifact"
+            and message["target"]["name"] == CAPTURE_HELPER
+            and message.get("executable")
+        ):
+            return Path(message["executable"])
+    sys.exit(f"cargo built no {CAPTURE_HELPER}")
 
 
 def info(version: str) -> dict:
@@ -249,6 +300,75 @@ def browser(frameworks: Path, built: Built) -> None:
     sign(bundle)
 
 
+def fetched_obs() -> Path:
+    """OBS Studio's release for this Mac's architecture, as `fetch-libobs.mjs --mac` laid it out."""
+    machine = platform.machine()
+    arch = OBS_ARCHITECTURES.get(machine)
+    if arch is None:
+        sys.exit(f"OBS Studio has no macOS release for {machine}")
+    fetched = LIBOBS / arch
+    if not (fetched / "Frameworks/libobs.framework").is_dir():
+        sys.exit(
+            f"{fetched} holds no libobs: run `node packages/desktop/scripts/fetch-libobs.mjs --mac`"
+            " in client/"
+        )
+    return fetched
+
+
+def obs(contents: Path, fetched: Path) -> None:
+    """Lays OBS's libraries and modules into the bundle's `Frameworks` and `PlugIns`, as fetched."""
+    for directory in ("Frameworks", "PlugIns"):
+        subprocess.run(["ditto", fetched / directory, contents / directory], check=True)
+
+
+def fingerprint(path: Path) -> str:
+    """What one entry is, to compare a copy with its original by: where a symbolic link points (a
+    framework's `Versions/Current`), or a file's contents."""
+    if path.is_symlink():
+        return f"link:{os.readlink(path)}"
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def check_obs(contents: Path, fetched: Path) -> int:
+    """Fails unless every file of OBS's fetched release is in the bundle as fetched, so each keeps
+    the OBS Project's signature; answers how many there are."""
+    entries = 0
+    for directory in ("Frameworks", "PlugIns"):
+        for original in sorted((fetched / directory).rglob("*")):
+            if original.is_dir() and not original.is_symlink():
+                continue
+            entry = original.relative_to(fetched)
+            copy = contents / entry
+            if not (copy.exists() or copy.is_symlink()):
+                sys.exit(f"the bundle lacks OBS's {entry}")
+            if fingerprint(copy) != fingerprint(original):
+                sys.exit(f"the bundle's {entry} is not the one fetched: something rewrote it")
+            entries += 1
+    return entries
+
+
+def check_capture(helper: Path, plugins: Path) -> None:
+    """Fails unless the bundled capture helper loads OBS from the bundle and lists
+    ScreenCaptureKit's capture. The listing is quiet, so it asks nothing of Screen Recording."""
+    request = {"type": "kinds", "id": 1, "quiet": True, "pluginDir": str(plugins)}
+    answered = subprocess.run(
+        [helper],
+        input=json.dumps(request) + "\n",
+        stdout=subprocess.PIPE,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+    replies = [json.loads(line) for line in answered.stdout.splitlines() if line.strip()]
+    reply = next((reply for reply in replies if reply.get("id") == 1), None)
+    if reply is None or reply.get("type") != "kinds":
+        sys.exit(f"the bundled capture helper did not list what it captures: {answered.stdout}")
+    if not reply.get("pictures"):
+        sys.exit("the bundled capture helper captures no pictures: it was built without libobs")
+    if not any(kind.get("kind") == SCREEN_CAPTURE_KIND for kind in reply.get("kinds", [])):
+        sys.exit(f"the bundled capture helper lists no {SCREEN_CAPTURE_KIND}: {reply}")
+
+
 def icon(out: Path) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         iconset = Path(scratch) / "AppIcon.iconset"
@@ -284,7 +404,9 @@ def main() -> None:
         sys.exit("the macOS app is built on macOS")
     if args.release:
         release_tag.check()
+    fetched = fetched_obs()
     built = build(args.release, args.runtime_shaders)
+    capture = build_capture_helper()
     bundle = built.app.parent / f"{NAME}.app"
     shutil.rmtree(bundle, ignore_errors=True)
     contents = bundle / "Contents"
@@ -301,10 +423,17 @@ def main() -> None:
     fallback_fonts.copy(executable, fonts)
     shutil.copy2(built.cef / CEF_NOTICES, contents / "Resources" / CHROMIUM_NOTICES)
     browser(contents / "Frameworks", built)
+    obs(contents, fetched)
+    capture_helper = contents / "MacOS" / CAPTURE_HELPER
+    shutil.copy2(capture, capture_helper)
+    sign(capture_helper)
     sign(bundle)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", bundle], check=True)
+    obs_files = check_obs(contents, fetched)
     faces = fallback_fonts.check(executable, fonts)
     check_notices(executable, bundle)
-    print(f"{bundle} ({faces} fallback faces)")
+    check_capture(capture_helper, contents / "PlugIns")
+    print(f"{bundle} ({faces} fallback faces, {obs_files} of OBS's files)")
 
 
 if __name__ == "__main__":

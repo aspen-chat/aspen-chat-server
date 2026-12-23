@@ -707,6 +707,10 @@ jobs:
           (cd forks/gpui_platform_macos && cargo test --features runtime_shaders,test-support)
           (cd forks/accesskit_macos && cargo test)
           (cd forks/gpui_platform_apple && cargo test --features runtime_shaders,font-kit --test colr)
+      # The OBS Project's own signed release, which the bundle's capture helper links and the
+      # bundle carries (`scripts/fetch-libobs.mjs`; it needs no dependencies installed).
+      - run: node packages/desktop/scripts/fetch-libobs.mjs --mac
+        working-directory: client
       - run: python3 desktop/macos/bundle.py --runtime-shaders
       - name: The text checks, drawing with the fallback faces in the bundle
         env:

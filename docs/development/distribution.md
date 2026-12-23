@@ -87,13 +87,18 @@ Linux and in `Contents/Resources` on macOS.
 
 ### The GPUI client's capture helper
 
-A Linux build of the GPUI desktop client ships the Electron shell's capture helper, `aspen-capture`
-(`client/packages/desktop/native/capture`, built in its own workspace as `pnpm build:native` builds
-it), beside the app's executable, where the app looks for it
-(`client/docs/architecture/gpui-client.md`, Calls). It links PipeWire and libopus and no libobs.
-Without it the app shares screens without a game's sound. The Linux packages carry it, and the
-attributions page lists its crates (`client/gpui/desktop/helpers.json` names each helper a build
-ships, which the packaging and the attributions both read).
+The GPUI desktop client's Linux and macOS builds ship the Electron shell's capture helper,
+`aspen-capture` (`client/packages/desktop/native/capture`, built in its own workspace as
+`pnpm build:native` builds it), beside the app's executable, where the app looks for it
+(`client/docs/architecture/gpui-client.md`, Calls). On Linux it links PipeWire and libopus and no
+libobs; without it the app shares screens without a game's sound. The Linux packages carry it. The
+macOS bundle carries it in `Contents/MacOS`, built for the Mac's own architecture, with OBS Studio's
+release for that architecture (`fetch-libobs.mjs --mac`) laid out as the Electron app's dmg has it,
+its libraries in `Contents/Frameworks` and its modules in `Contents/PlugIns`, unsigned again and
+checked byte for byte (`client/gpui/desktop/macos/bundle.py`); a release of it must offer the
+sources of the copyleft libraries it ships, x264 and FFmpeg among them, as the dmgs' must. The
+attributions page lists the helper's crates (`client/gpui/desktop/helpers.json` names each helper a
+build ships, which the packaging and the attributions both read).
 
 ### The GPUI client's fonts
 
