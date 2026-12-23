@@ -44,7 +44,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const RATE: u32 = 48_000;
 const CHANNELS: u32 = 2;
@@ -481,11 +481,12 @@ pub struct Capture {
 
 impl Capture {
     /// Starts capturing `target`, calling `on_audio` with each buffer of interleaved 48 kHz
-    /// stereo float on PipeWire's real-time thread, where it must not block. Fails when
-    /// PipeWire cannot be reached.
+    /// stereo float and the instant its first sample was captured (`first_sample_at`), on
+    /// PipeWire's real-time thread, where it must not block. Fails when PipeWire cannot be
+    /// reached.
     pub fn start(
         target: Target,
-        on_audio: impl FnMut(&[f32]) + Send + 'static,
+        on_audio: impl FnMut(&[f32], Instant) + Send + 'static,
     ) -> Result<Capture, String> {
         let (control, commands) = pw::channel::channel();
         let (ready, started) = mpsc::channel();
@@ -529,8 +530,9 @@ impl Drop for Capture {
     }
 }
 
-/// Where a capture's samples go, called on PipeWire's real-time thread.
-type AudioSink = Box<dyn FnMut(&[f32]) + Send>;
+/// Where a capture's samples go, with when the first was captured, called on PipeWire's
+/// real-time thread.
+type AudioSink = Box<dyn FnMut(&[f32], Instant) + Send>;
 
 /// What the process callback needs: where the samples go, and a buffer to unpack them into
 /// without allocating on the real-time thread.
@@ -628,8 +630,9 @@ fn run(
                 }
             })
             .process(|stream, delivery| {
+                let captured = cycle_captured_at(stream);
                 if let Some(mut buffer) = stream.dequeue_buffer() {
-                    deliver(delivery, &mut buffer);
+                    deliver(delivery, &mut buffer, captured);
                 }
             })
             .register()
@@ -701,9 +704,79 @@ fn format_param() -> Vec<u8> {
     .into_inner()
 }
 
-/// Hands one buffer of the stream to the capture's callback as interleaved float. Runs on
-/// PipeWire's real-time thread.
-fn deliver(delivery: &mut Delivery, buffer: &mut pw::buffer::Buffer<'_>) {
+/// When the first sample of this graph cycle's buffer was captured, from the stream's own
+/// timing, or now when PipeWire has not timed the stream yet. Runs on PipeWire's real-time
+/// thread: `pw_stream_get_time_n` and the vDSO's `clock_gettime` are both real-time safe.
+fn cycle_captured_at(stream: &pw::stream::Stream) -> Instant {
+    // SAFETY: `pw_time` is plain integers, for which zero is a valid value.
+    let mut time: pw::sys::pw_time = unsafe { std::mem::zeroed() };
+    // SAFETY: a live stream, inside its own process callback; `time` is as large as said.
+    let timed = unsafe {
+        pw::sys::pw_stream_get_time_n(
+            stream.as_raw_ptr(),
+            &mut time,
+            std::mem::size_of::<pw::sys::pw_time>(),
+        )
+    };
+    let now = Instant::now();
+    if timed < 0 {
+        return now;
+    }
+    let cycle = Cycle {
+        now_ns: time.now,
+        delay: time.delay,
+        rate_num: time.rate.num,
+        rate_denom: time.rate.denom,
+    };
+    first_sample_at(cycle, monotonic_ns(), now).unwrap_or(now)
+}
+
+/// What `pw_time` says of a graph cycle: when it began (`now`, in nanoseconds), and how long
+/// its first sample took to reach the stream from where it entered the graph (`delay`, in
+/// units of `rate_num / rate_denom` seconds).
+#[derive(Clone, Copy, Debug)]
+struct Cycle {
+    now_ns: i64,
+    delay: i64,
+    rate_num: u32,
+    rate_denom: u32,
+}
+
+/// The instant the cycle's first sample entered the graph, given `monotonic_now_ns` and `now`,
+/// one moment read on both clocks; `None` before PipeWire has timed the stream.
+///
+/// PipeWire stamps each graph cycle's start (`pw_time.now`, the driver's `clock.nsec`) on
+/// CLOCK_MONOTONIC, the clock `Instant` reads on Linux, and the one libwebrtc's `TimeMicros`
+/// stamps the call's pictures on, so the two meet without conversion: the sample is
+/// `monotonic_now_ns - (now_ns - delay)` nanoseconds before `now`. For an application's
+/// playback linked straight to this stream, `delay` is the graph's own (usually nothing), and
+/// the cycle's start is when the application's sound for it went out.
+fn first_sample_at(cycle: Cycle, monotonic_now_ns: i64, now: Instant) -> Option<Instant> {
+    if cycle.now_ns <= 0 || cycle.rate_denom == 0 {
+        return None;
+    }
+    let delay_ns = i128::from(cycle.delay) * i128::from(cycle.rate_num) * 1_000_000_000
+        / i128::from(cycle.rate_denom);
+    let entered_ns = i128::from(cycle.now_ns) - delay_ns;
+    let ago_ns = i128::from(monotonic_now_ns) - entered_ns;
+    let ago = Duration::from_nanos(u64::try_from(ago_ns.max(0)).ok()?);
+    now.checked_sub(ago)
+}
+
+/// CLOCK_MONOTONIC now, in nanoseconds.
+fn monotonic_ns() -> i64 {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `now` is a valid timespec to write; CLOCK_MONOTONIC always exists on Linux.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
+    now.tv_sec * 1_000_000_000 + now.tv_nsec
+}
+
+/// Hands one buffer of the stream to the capture's callback as interleaved float, with when
+/// its first sample was captured. Runs on PipeWire's real-time thread.
+fn deliver(delivery: &mut Delivery, buffer: &mut pw::buffer::Buffer<'_>, captured: Instant) {
     let datas = buffer.datas_mut();
     let Some(data) = datas.first_mut() else {
         return;
@@ -729,12 +802,53 @@ fn deliver(delivery: &mut Delivery, buffer: &mut pw::buffer::Buffer<'_>) {
             .iter()
             .map(|bytes| f32::from_le_bytes(*bytes)),
     );
-    (delivery.on_audio)(&delivery.scratch);
+    (delivery.on_audio)(&delivery.scratch, captured);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_buffer_is_stamped_when_its_cycle_began_less_its_delay() {
+        let now = Instant::now();
+        // The cycle began 3 ms before now, and its first sample took 480 frames at 48 kHz,
+        // 10 ms, to reach the stream: it was captured 13 ms before now, however late the
+        // callback runs.
+        let cycle = Cycle {
+            now_ns: 5_000_000_000,
+            delay: 480,
+            rate_num: 1,
+            rate_denom: 48_000,
+        };
+        assert_eq!(
+            first_sample_at(cycle, 5_003_000_000, now),
+            Some(now - Duration::from_millis(13))
+        );
+        let undelayed = Cycle { delay: 0, ..cycle };
+        assert_eq!(
+            first_sample_at(undelayed, 5_021_000_000, now),
+            Some(now - Duration::from_millis(21))
+        );
+    }
+
+    #[test]
+    fn a_stream_not_yet_timed_has_no_capture_time() {
+        let now = Instant::now();
+        let untimed = Cycle {
+            now_ns: 0,
+            delay: 0,
+            rate_num: 1,
+            rate_denom: 48_000,
+        };
+        assert_eq!(first_sample_at(untimed, 5_000_000_000, now), None);
+        let no_rate = Cycle {
+            now_ns: 5_000_000_000,
+            rate_denom: 0,
+            ..untimed
+        };
+        assert_eq!(first_sample_at(no_rate, 5_000_000_000, now), None);
+    }
 
     fn node(application: &str, pid: Option<u32>) -> NodeInfo {
         NodeInfo {

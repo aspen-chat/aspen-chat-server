@@ -133,9 +133,12 @@ server's offers like any WebRTC client, in str0m's frame mode.
 - **str0m answers NACKs** from what it sent, and writes the sender reports.
 - **Every frame is stamped with when it was captured,** on one clock all the capture's streams share
   (`epoch` in `rtp.rs`): the instant its presentation time comes to, from a frame's presentation
-  time and the instant it was sent. A frame sent sooner after its capture than any before becomes
-  that pairing, so no stamp is in the future. The sender reports follow the stamps, so a viewer
-  plays the game's picture and sound in sync, however long each encoder takes.
+  time and the instant it was captured, which is when libobs handed it over or, for Linux's
+  application sound, when PipeWire's graph took its first sample (see
+  [application audio](application-audio.md)). A frame captured sooner, by its presentation time,
+  than any before becomes that pairing, and none is placed after now, so no stamp is in the future.
+  The sender reports follow the stamps, so a viewer plays the game's picture and sound in sync,
+  however long each encoder takes.
 - **str0m paces what it sends**, and the network thread wakes for its timers: it waits for a
   datagram only until str0m next needs time, and at most 10 ms, so a frame's packets go out spread
   as the pacer schedules them rather than in bursts. Whenever str0m is polled, every timer of its

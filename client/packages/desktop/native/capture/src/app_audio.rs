@@ -14,11 +14,13 @@ use crate::rtp::{Feedback, RtpSender, StreamKind};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 const RATE: u32 = 48_000;
 const CHANNELS: usize = 2;
 /// Opus frames of 20 ms, the size every WebRTC receiver takes without negotiation.
 const FRAME_MS: u32 = 20;
+const FRAME: Duration = Duration::from_millis(FRAME_MS as u64);
 const FRAME_SAMPLES: usize = (RATE / 1000 * FRAME_MS) as usize * CHANNELS;
 /// How many capture buffers may wait for the encoder before the newest are dropped.
 const QUEUE_BUFFERS: usize = 64;
@@ -67,7 +69,7 @@ pub fn start(options: &AudioOptions) -> Result<(), String> {
     encoder
         .set_bitrate(opus::Bitrate::Bits((bitrate_kbps * 1000) as i32))
         .map_err(|e| format!("Opus bitrate: {e}"))?;
-    let (queue, buffers) = sync_channel::<Vec<f32>>(QUEUE_BUFFERS);
+    let (queue, buffers) = sync_channel::<(Vec<f32>, Instant)>(QUEUE_BUFFERS);
     let capture = match Capture::start(target, deliver(queue)) {
         Ok(capture) => capture,
         Err(reason) => {
@@ -103,35 +105,36 @@ pub fn stop() {
     }
 }
 
-/// What the capture calls with each buffer: a copy onto the queue, or nothing when the queue
-/// is full.
-fn deliver(queue: SyncSender<Vec<f32>>) -> impl FnMut(&[f32]) + Send + 'static {
-    move |samples| {
-        let _ = queue.try_send(samples.to_vec());
+/// What the capture calls with each buffer: a copy onto the queue with when its first sample
+/// was captured, or nothing when the queue is full.
+fn deliver(queue: SyncSender<(Vec<f32>, Instant)>) -> impl FnMut(&[f32], Instant) + Send + 'static {
+    move |samples, captured| {
+        let _ = queue.try_send((samples.to_vec(), captured));
     }
 }
 
-/// The encoder thread: frames what arrives and sends each Opus packet, until the queue closes.
-fn encode(buffers: Receiver<Vec<f32>>, mut encoder: opus::Encoder, sender: &RtpSender) {
+/// The encoder thread: frames what arrives and sends each Opus packet, stamped with when its
+/// first sample was captured, until the queue closes.
+fn encode(buffers: Receiver<(Vec<f32>, Instant)>, mut encoder: opus::Encoder, sender: &RtpSender) {
     let mut framer = Framer::new();
     let mut packet = vec![0u8; MAX_PACKET_BYTES];
     let mut frames_sent: u64 = 0;
-    while let Ok(buffer) = buffers.recv() {
-        framer.push(&buffer, |frame| {
+    while let Ok((buffer, captured)) = buffers.recv() {
+        framer.push(&buffer, captured, |frame, captured| {
             let Ok(length) = encoder.encode_float(frame, &mut packet) else {
                 return;
             };
             // Presentation time counts frames, so the RTP clock advances exactly 20 ms a
             // packet whatever the capture's buffer sizes.
             let pts_us = frames_sent as f64 * f64::from(FRAME_MS) * 1000.0;
-            sender.send_frame(&packet[..length], pts_us);
+            sender.send_frame_captured(&packet[..length], pts_us, captured);
             frames_sent += 1;
         });
     }
 }
 
 /// Cuts a stream of interleaved samples into whole frames of `FRAME_SAMPLES`, carrying what
-/// is left over to the next buffer.
+/// is left over to the next buffer, and says when each frame's first sample was captured.
 struct Framer {
     pending: Vec<f32>,
 }
@@ -143,12 +146,19 @@ impl Framer {
         }
     }
 
-    /// Takes `samples`, calling `emit` with each whole frame they complete, in order.
-    fn push(&mut self, samples: &[f32], mut emit: impl FnMut(&[f32])) {
+    /// Takes `samples`, the first captured at `captured`, calling `emit` with each whole frame
+    /// they complete, in order, and when its first sample was captured. What is carried over
+    /// is taken to come straight before `samples`, so its time is reckoned back from theirs: a
+    /// buffer the queue dropped misplaces only the frame it splits.
+    fn push(&mut self, samples: &[f32], captured: Instant, mut emit: impl FnMut(&[f32], Instant)) {
+        let carried =
+            Duration::from_secs_f64((self.pending.len() / CHANNELS) as f64 / f64::from(RATE));
+        let mut at = captured.checked_sub(carried).unwrap_or(captured);
         self.pending.extend_from_slice(samples);
         let (frames, _) = self.pending.as_chunks::<FRAME_SAMPLES>();
         for frame in frames {
-            emit(frame);
+            emit(frame, at);
+            at += FRAME;
         }
         let whole = frames.len() * FRAME_SAMPLES;
         self.pending.drain(..whole);
@@ -172,7 +182,9 @@ mod tests {
                     next as f32
                 })
                 .collect();
-            framer.push(&buffer, |frame| frames.push(frame.to_vec()));
+            framer.push(&buffer, Instant::now(), |frame, _| {
+                frames.push(frame.to_vec())
+            });
         }
         assert_eq!(frames.len(), 13600 / FRAME_SAMPLES);
         for (index, frame) in frames.iter().enumerate() {
@@ -184,6 +196,33 @@ mod tests {
             );
         }
         assert_eq!(framer.pending.len(), 13600 % FRAME_SAMPLES);
+    }
+
+    #[test]
+    fn each_frame_is_stamped_when_its_first_sample_was_captured() {
+        // Buffers of 1024 frames, a quantum at 48 kHz, each captured as its cycle began: the
+        // frames that cross them start 20 ms apart from the first buffer's start, not when
+        // they were complete.
+        let start = Instant::now();
+        let quantum = 1024;
+        let mut stamps = Vec::new();
+        let mut framer = Framer::new();
+        for cycle in 0..15u32 {
+            let captured = start + Duration::from_secs_f64(f64::from(cycle * quantum) / 48_000.);
+            let buffer = vec![0.; quantum as usize * CHANNELS];
+            framer.push(&buffer, captured, |_, at| stamps.push(at));
+        }
+        assert_eq!(stamps.len(), 15 * 1024 / 960);
+        for (index, at) in stamps.iter().enumerate() {
+            let expected = start + FRAME * index as u32;
+            assert!(
+                at.duration_since(expected) < Duration::from_micros(1)
+                    && expected.duration_since(*at) < Duration::from_micros(1),
+                "frame {index} stamped {:?} from the start, not {:?}",
+                at.duration_since(start),
+                expected.duration_since(start)
+            );
+        }
     }
 
     #[test]

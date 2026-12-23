@@ -36,7 +36,13 @@ The game keeps playing to its own output while the call hears it.
 `app_audio.rs` cuts what arrives into 20 ms frames, encodes them as Opus with libopus (128 kbps
 unless asked otherwise), and sends them on the capture connection (see
 [the helper's connection](helper.md#its-connection)). Its bitrate does not follow the bandwidth
-estimate.
+estimate. Each frame is stamped with when its first sample entered PipeWire's graph, not when it was
+encoded: PipeWire times each cycle on `CLOCK_MONOTONIC` and says how long ago the buffer's first
+sample was captured (`pw_stream_get_time_n`'s `now` less its `delay`), and `first_sample_at` in
+`pipewire_audio.rs` carries that onto the `Instant` the stamps are on, which is `CLOCK_MONOTONIC` on
+Linux too. A frame begun in an earlier buffer is reckoned back from the next buffer's time by the
+samples it carried over. Stamped at encoding instead, the sound would be claimed a buffer or more
+later than it was played, and a viewer would hold it that much behind the picture.
 
 ## What the helper offers on Linux
 

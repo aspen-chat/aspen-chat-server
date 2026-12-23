@@ -175,9 +175,9 @@ pub struct Connection {
     path: Mutex<PathStats>,
     /// Datagrams the socket would not send.
     failed_sends: AtomicU64,
-    /// The capture clock's first presentation time, in microseconds, and the instant it was
-    /// sent, shared by every stream of the capture: each frame is stamped with the instant its
-    /// presentation time comes to on that anchor, not the instant it is sent, so the sender
+    /// A presentation time of the capture clock, in microseconds, and the instant it maps to
+    /// (`place`), shared by every stream of the capture: each frame is stamped with the instant
+    /// its presentation time comes to on that anchor, not the instant it is sent, so the sender
     /// reports of its picture and its sound agree however long the encoders take, and a receiver
     /// synchronizes them.
     epoch: Mutex<Option<(f64, Instant)>>,
@@ -591,8 +591,16 @@ impl RtpSender {
     }
 
     /// Sends one encoded frame: Annex B NAL units, with the parameter sets in front of
-    /// keyframes, or an Opus packet, at the presentation time it was stamped with.
+    /// keyframes, or an Opus packet, at the presentation time it was stamped with: a frame
+    /// known only to exist by now, as one an encoder has just handed over.
+    #[cfg(obs)]
     pub fn send_frame(&self, data: &[u8], pts_us: f64) {
+        self.send_frame_captured(data, pts_us, Instant::now());
+    }
+
+    /// Sends one encoded frame as `send_frame` does, known to have been captured by
+    /// `captured`, no later than now: its first sample's capture time, where the source says.
+    pub fn send_frame_captured(&self, data: &[u8], pts_us: f64, captured: Instant) {
         let since_first = {
             let mut first = self.first_pts_us.lock().expect("pts lock");
             pts_us - *first.get_or_insert(pts_us)
@@ -600,26 +608,11 @@ impl RtpSender {
         let rate = self.kind.clock_rate();
         let samples = (since_first.max(0.0) * f64::from(rate.get()) / 1e6) as u64;
         let connection = &self.connection;
-        let captured = {
-            let mut epoch = connection.epoch.lock().expect("epoch lock");
-            let now = Instant::now();
-            let (first_pts, first_at) = *epoch.get_or_insert((pts_us, now));
-            let offset = Duration::from_secs_f64((pts_us - first_pts).abs() / 1e6);
-            let captured = if pts_us >= first_pts {
-                first_at + offset
-            } else {
-                first_at.checked_sub(offset).unwrap_or(first_at)
-            };
-            // A frame the encoders gave up sooner after its capture than any before moves the
-            // anchor to it: str0m's sender reports give no RTP time for a stream whose last
-            // packet is stamped with a time not yet come.
-            if captured > now {
-                *epoch = Some((pts_us, now));
-                now
-            } else {
-                captured
-            }
-        };
+        let captured = place(
+            &mut connection.epoch.lock().expect("epoch lock"),
+            pts_us,
+            captured.min(Instant::now()),
+        );
         let counts = &self.counts;
         if connection.stopped.load(Ordering::SeqCst) {
             counts.unplaced.fetch_add(1, Ordering::Relaxed);
@@ -680,9 +673,44 @@ impl RtpSender {
     }
 }
 
+/// The instant a frame presented at `pts_us`, and captured by `captured`, is stamped with on
+/// the capture's `epoch`, which maps presentation times onto this machine's clock. The epoch
+/// is anchored at the first frame, and moves to any frame captured sooner than it maps that
+/// frame: so every stamp is at or before its frame's capture, never a time not yet come, for
+/// which str0m's sender reports give no RTP time, and the mapping keeps the soonest any frame
+/// has shown.
+fn place(epoch: &mut Option<(f64, Instant)>, pts_us: f64, captured: Instant) -> Instant {
+    let (first_pts, first_at) = *epoch.get_or_insert((pts_us, captured));
+    let offset = Duration::from_secs_f64((pts_us - first_pts).abs() / 1e6);
+    let mapped = if pts_us >= first_pts {
+        first_at + offset
+    } else {
+        first_at.checked_sub(offset).unwrap_or(first_at)
+    };
+    if mapped > captured {
+        *epoch = Some((pts_us, captured));
+        captured
+    } else {
+        mapped
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_is_placed_by_its_capture_on_the_soonest_mapping() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let mut epoch = None;
+        assert_eq!(place(&mut epoch, 0., start), start);
+        // Captured later than its mapping: stamped by the mapping, which stands.
+        assert_eq!(place(&mut epoch, 20_000., start + ms(23)), start + ms(20));
+        // Captured sooner than its mapping: the mapping moves to it.
+        assert_eq!(place(&mut epoch, 40_000., start + ms(38)), start + ms(38));
+        assert_eq!(place(&mut epoch, 60_000., start + ms(61)), start + ms(58));
+    }
 
     struct Ignored;
 

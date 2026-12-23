@@ -34,6 +34,8 @@ pkg-config = "0.3"
 strip = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# CLOCK_MONOTONIC, which PipeWire stamps its graph cycles on (`pipewire_audio::first_sample_at`).
+libc = "0.2"
 opus = "0.4"
 pipewire = "0.10.1"
 
