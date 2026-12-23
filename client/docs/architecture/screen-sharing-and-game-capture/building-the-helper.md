@@ -101,4 +101,10 @@ Then:
 
 ## The `libobs` feature on Linux
 
-With the `libobs` feature, the helper needs libobs's development files, which `pkg-config` finds.
+With the `libobs` feature, the helper needs libobs's development files, which `pkg-config` finds. It
+loads the installed OBS Studio's modules, from whichever of its layouts the release has
+(`LINUX_MODULE_LAYOUTS` in `build.rs`): OBS Studio 33.0.3 keeps them in `<libdir>/obs-modules/core`
+with their data in `share/obs/obs-modules/core`, 32.2.2 in `<libdir>/obs-plugins` and
+`share/obs/obs-plugins`. libobs draws through OpenGL on the session's display, Wayland's when
+`WAYLAND_DISPLAY` names one and X11's otherwise, so a check without a desktop of its own runs the
+helper under a nested compositor.

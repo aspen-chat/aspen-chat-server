@@ -13,6 +13,11 @@
 use std::env;
 use std::path::PathBuf;
 
+/// Where an installed OBS Studio keeps its modules, under its library directory, and their data,
+/// under its data directory, newest first: OBS Studio 33.0.3 keeps them in `obs-modules/core`,
+/// 32.2.2 in `obs-plugins`.
+const LINUX_MODULE_LAYOUTS: &[&str] = &["obs-modules/core", "obs-plugins"];
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(obs)");
     println!("cargo:rerun-if-changed=wrapper.h");
@@ -36,6 +41,10 @@ fn main() {
 
     let mut plugin_dir = None;
     let mut data_dir = None;
+    // The directory under the data directory holding each module's data: Windows's bundled
+    // libobs keeps it in `obs-plugins`, as OBS Studio's own Windows layout does; on macOS each
+    // module's bundle holds its own.
+    let mut module_data = None;
     let native = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir")).join("..");
     if target_os == "windows" {
         // The libobs the build ships is what `scripts/fetch-libobs.mjs` put beside this crate,
@@ -115,8 +124,17 @@ fn main() {
         let prefix = pkg_config::get_variable("libobs", "prefix").unwrap_or_else(|_| "/usr".into());
         let libdir = pkg_config::get_variable("libobs", "libdir")
             .unwrap_or_else(|_| format!("{prefix}/lib"));
-        plugin_dir = Some(format!("{libdir}/obs-plugins"));
+        let modules = LINUX_MODULE_LAYOUTS
+            .iter()
+            .find(|layout| PathBuf::from(&libdir).join(layout).is_dir())
+            .unwrap_or_else(|| {
+                panic!(
+                    "{libdir} holds none of {LINUX_MODULE_LAYOUTS:?}: where are OBS Studio's modules?"
+                )
+            });
+        plugin_dir = Some(format!("{libdir}/{modules}"));
         data_dir = Some(format!("{prefix}/share/obs"));
+        module_data = Some(*modules);
     }
     // Where the plugins and their data are on this kind of system; overridable at runtime.
     println!(
@@ -126,6 +144,10 @@ fn main() {
     println!(
         "cargo:rustc-env=OBS_DEFAULT_DATA_DIR={}",
         data_dir.unwrap_or_default()
+    );
+    println!(
+        "cargo:rustc-env=OBS_MODULE_DATA={}",
+        module_data.unwrap_or("obs-plugins")
     );
 
     let bindings = builder.generate().expect("libobs bindings");

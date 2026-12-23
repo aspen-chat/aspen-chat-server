@@ -200,8 +200,9 @@ const MODULES: &[&str] = MAC_MODULES;
 const MODULES: &[&str] = LINUX_MODULES;
 
 /// A module's library and its data directory: on Windows and Linux a file in the plugin
-/// directory and a directory under the data directory's `obs-plugins`; on macOS a bundle in the
-/// plugin directory, holding both, as OBS Studio's own `PlugIns` does.
+/// directory and a directory under the data directory's module data (`obs-plugins` on Windows,
+/// whichever of OBS Studio's layouts the installed release has on Linux; `build.rs`); on macOS a
+/// bundle in the plugin directory, holding both, as OBS Studio's own `PlugIns` does.
 #[cfg(not(target_os = "macos"))]
 fn module_paths(plugin_dir: &str, data_dir: &str, name: &str) -> (String, String) {
     #[cfg(target_os = "windows")]
@@ -210,7 +211,7 @@ fn module_paths(plugin_dir: &str, data_dir: &str, name: &str) -> (String, String
     const EXTENSION: &str = "so";
     (
         format!("{plugin_dir}/{name}.{EXTENSION}"),
-        format!("{data_dir}/obs-plugins/{name}"),
+        format!("{data_dir}/{}/{name}", env!("OBS_MODULE_DATA")),
     )
 }
 
