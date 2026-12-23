@@ -384,8 +384,8 @@ void awr_dc_message(void* events, int32_t binary, const uint8_t* data, size_t le
 void awr_dc_low(void* events);
 // One of WebRTC's log lines, of its severity (2 warning, 3 error).
 void awr_log(int32_t severity, const char* message, size_t len);
-// What a tone factory would have played, as its root mean square over the last tenth of a
-// second, from 0 to 1.
+// What a tone factory would have played, as its root mean square from 0 to 1 over each of its
+// windows: a hundredth of a second for the call's voices, a tenth for the cues.
 void awr_played(void* played, double rms);
 // A decoded picture (`awr_decoder_decode`): 4:2:0, the planes `width` by `height` and half that,
 // rounded up, with their strides in bytes. `matrix` is H.273's matrix coefficients (1 BT.709, 6

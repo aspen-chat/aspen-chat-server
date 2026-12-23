@@ -199,11 +199,18 @@ class Speaker : public webrtc::TestAudioDeviceModule::Renderer {
   const std::shared_ptr<Room> room_;
 };
 
-// Tells `played` the root mean square of what it is given, from 0 to 1, a tenth of a second at a
-// time; nothing where `played` is null.
+// Tells `played` the root mean square of what it is given, from 0 to 1, `window_ms` at a time;
+// nothing where `played` is null.
 class Meter {
  public:
-  explicit Meter(void* played) : played_(played) {}
+  // The window of the call's voices: WebRTC's own 10 ms frame, each told alone, so a check can
+  // place when a sound began to within one, as the game capture driver's measure of picture and
+  // sound in step needs.
+  static constexpr int kVoicesWindowMs = 10;
+  // The window of the cues, which the checks count in tenths of a second.
+  static constexpr int kCuesWindowMs = 100;
+
+  Meter(void* played, int window_ms) : played_(played), window_ms_(window_ms) {}
 
   // `level` is the sum of the squares of `count` samples, each from -1 to 1, lasting `ms`.
   void Add(double level, size_t count, int ms) {
@@ -213,7 +220,7 @@ class Meter {
     sum_ += level;
     counted_ += count;
     elapsed_ms_ += ms;
-    if (elapsed_ms_ >= 100) {
+    if (elapsed_ms_ >= window_ms_) {
       awr_played(played_, counted_ == 0 ? 0 : std::sqrt(sum_ / counted_));
       sum_ = 0;
       counted_ = 0;
@@ -223,6 +230,7 @@ class Meter {
 
  private:
   void* const played_;
+  const int window_ms_;
   double sum_ = 0;
   size_t counted_ = 0;
   int elapsed_ms_ = 0;
@@ -259,7 +267,8 @@ class Cues {
  public:
   static constexpr size_t kMaxPlayingPerSound = 2;
 
-  Cues(void* played, SpeakerTiming timing) : meter_(played), timing_(timing) {}
+  Cues(void* played, SpeakerTiming timing)
+      : meter_(played, Meter::kCuesWindowMs), timing_(timing) {}
 
   // Starts `samples` as `sound`; answers its id, or 0 when as many of that sound play already.
   uint64_t Add(int32_t sound, std::vector<int16_t> samples, bool looped) {
@@ -498,7 +507,9 @@ class Cues {
 class CueMixer : public webrtc::AudioMixer {
  public:
   CueMixer(std::shared_ptr<Cues> cues, void* played)
-      : inner_(webrtc::AudioMixerImpl::Create()), cues_(std::move(cues)), voices_(played) {}
+      : inner_(webrtc::AudioMixerImpl::Create()),
+        cues_(std::move(cues)),
+        voices_(played, Meter::kVoicesWindowMs) {}
 
   bool AddSource(Source* source) override { return inner_->AddSource(source); }
   void RemoveSource(Source* source) override { inner_->RemoveSource(source); }

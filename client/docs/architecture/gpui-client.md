@@ -3108,30 +3108,31 @@ desktop's; In a browser, below, says where the web build differs.
   gain control, noise suppression) cleans the microphone, as on the phones. The input volume
   (`audio.inputVolume`) is a gain the processing applies after all that
   (`WebRtc::set_input_volume`), so echo cancellation and gain control work on the sound as captured.
-  A factory made with `Audio::Tone` speaks a tone and measures what it would play instead, which is
-  how a check proves sound crosses a call with no sound card or person: `webrtc/tests/loopback.rs`
-  sends a tone between two connections in one process and requires it played on the other side. The
-  call's sounds are the cues the engine gives (`voice_client::sounds`, which decides them as the
-  TypeScript client's `watchCallSounds` does), each the recording the TypeScript client plays for
-  it, read with `hound` (`sounds`, which the app's other sounds play from too; see Notifications and
-  sounds). WebRTC mixes them into what the call plays (`WebRtc::play`), after the others' voices,
-  through the mixer the echo canceller takes its reference from, so the microphone's pickup of a cue
-  is taken out of what is sent as the voices are; at most two of one sound play at once, as the
-  TypeScript client's `MAX_PLAYING_PER_SOUND` allows, and a speaker that slept wakes as the
-  TypeScript client's `speakers.ts` has it (`Speaker`: silence before the first sound, playout kept
-  awake after the last, a sound not started in time dropped, and one past its length counted as
-  ended, from `aspen_client_core::sounds`). The audio device module is set up for as long as the
-  factory lives (the shim's `CallAdm`), not only while a call's peer connections are, so its devices
-  are listed and chosen before a call, and its playout runs while the call or a sound needs it: a
-  sound given with no call, or as the call ends, is heard whole, played alone. A tone factory
-  measures its cues apart from its call (`Audio::Tone`'s `cues`), so a check can tell a cue from a
-  voice; `Audio::Room` also hears in its microphone half of what it plays, a fiftieth of a second
-  later, as a microphone beside the speakers does, and the loopback test requires a looped sound of
-  every frequency played there to reach the other side at a tenth of its level or less on average
-  (it reaches it at about a hundredth; with the sound kept out of the canceller's reference, at
-  about a third). The microphone itself opens only while a call sends it (`WebRtc::recording`): the
-  engine is given its track before it reads whether the user may speak, which opens nothing, and
-  someone joining to listen never opens it.
+  A factory made with `Audio::Tone` speaks a tone and measures what it would play instead, the
+  call's sound a hundredth of a second at a time (WebRTC's own frame, so a check can place when a
+  sound began) and its cues a tenth at a time, which is how a check proves sound crosses a call with
+  no sound card or person: `webrtc/tests/loopback.rs` sends a tone between two connections in one
+  process and requires it played on the other side. The call's sounds are the cues the engine gives
+  (`voice_client::sounds`, which decides them as the TypeScript client's `watchCallSounds` does),
+  each the recording the TypeScript client plays for it, read with `hound` (`sounds`, which the
+  app's other sounds play from too; see Notifications and sounds). WebRTC mixes them into what the
+  call plays (`WebRtc::play`), after the others' voices, through the mixer the echo canceller takes
+  its reference from, so the microphone's pickup of a cue is taken out of what is sent as the voices
+  are; at most two of one sound play at once, as the TypeScript client's `MAX_PLAYING_PER_SOUND`
+  allows, and a speaker that slept wakes as the TypeScript client's `speakers.ts` has it (`Speaker`:
+  silence before the first sound, playout kept awake after the last, a sound not started in time
+  dropped, and one past its length counted as ended, from `aspen_client_core::sounds`). The audio
+  device module is set up for as long as the factory lives (the shim's `CallAdm`), not only while a
+  call's peer connections are, so its devices are listed and chosen before a call, and its playout
+  runs while the call or a sound needs it: a sound given with no call, or as the call ends, is heard
+  whole, played alone. A tone factory measures its cues apart from its call (`Audio::Tone`'s
+  `cues`), so a check can tell a cue from a voice; `Audio::Room` also hears in its microphone half
+  of what it plays, a fiftieth of a second later, as a microphone beside the speakers does, and the
+  loopback test requires a looped sound of every frequency played there to reach the other side at a
+  tenth of its level or less on average (it reaches it at about a hundredth; with the sound kept out
+  of the canceller's reference, at about a third). The microphone itself opens only while a call
+  sends it (`WebRtc::recording`): the engine is given its track before it reads whether the user may
+  speak, which opens nothing, and someone joining to listen never opens it.
 - **Video.** A camera is WebRTC's own capture module (`WebRtc::open_camera`), which reads V4L2 on
   Linux: it needs no portal session or prompt, so the machine with no camera answers
   `CameraError::NoCamera` the same way in a check as at a desk. The PipeWire camera portal, which a

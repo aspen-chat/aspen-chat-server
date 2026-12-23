@@ -37,8 +37,9 @@ pub enum Audio {
     /// The system's microphone and speakers.
     System,
     /// A tone of `hz` as the microphone, and what would be played measured instead of played,
-    /// told to `played` as its root mean square each tenth of a second, from 0 to 1, and the
-    /// call's cues (`WebRtc::play`) likewise to `cues`: how a check proves sound crosses a call,
+    /// told to `played` as its root mean square each hundredth of a second (WebRTC's own frame,
+    /// so a check can tell when a sound began to within one), from 0 to 1, and the call's cues
+    /// (`WebRtc::play`) likewise to `cues`, each tenth of a second: how a check proves sound crosses a call,
     /// or a cue is played, without a sound card or a person. The microphone's echo cancellation
     /// stays on; its noise suppression and gain control, which would fade and level a steady
     /// tone, are off.

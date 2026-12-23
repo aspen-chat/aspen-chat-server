@@ -48,7 +48,8 @@ impl PeerConnectionObserver for Heard {
     }
 }
 
-/// Every level told, a tenth of a second each, from the last time the list was emptied.
+/// Every level told, one a window (a hundredth of a second of what is played, a tenth of the
+/// cues), from the last time the list was emptied.
 fn levels() -> (Arc<Mutex<Vec<f64>>>, PlayedLevel) {
     let told = Arc::new(Mutex::new(Vec::new()));
     let kept = told.clone();
@@ -1063,7 +1064,7 @@ fn what_one_side_plays_is_not_sent_to_the_other() {
             .await;
         let sound = here.play(0, &noise(), true).expect("the sound is played");
         // Long enough for the canceller to have learnt the room; then two seconds are
-        // averaged, since what a canceller leaves comes and goes tenth by tenth.
+        // averaged, since what a canceller leaves comes and goes window by window.
         std::thread::sleep(Duration::from_secs(5));
         sent_back.lock().unwrap().clear();
         cues_here.lock().unwrap().clear();
