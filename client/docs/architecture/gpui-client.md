@@ -207,9 +207,11 @@ the other's files or both run the same vectors.
   as a chosen family). A family removed, or none of whose files the text system can draw, falls back
   to Aspen's own and is forgotten; a library that cannot be read keeps the choice for the next
   launch. `app/examples/fonts.rs` drives Settings' Fonts against a deployment, its file picker
-  answered through the headless platform (`simulate_path_prompt_response`). Windows has no library
-  yet: its text system is DirectWrite's, which would need faces registered from memory under an
-  alias, until it shapes as macOS does (see Text).
+  answered through the headless platform (`simulate_path_prompt_response`), and opens the app again
+  over a library whose index cannot be read and then over one whose family's files are no fonts;
+  web/drive's `font_library` does the same to the page's database. Windows has no library yet: its
+  text system is DirectWrite's, which would need faces registered from memory under an alias, until
+  it shapes as macOS does (see Text).
 
 - **The icons.** Phosphor's (MIT), the ones the TypeScript client imports and the few only this one
   draws (`OWN` in `icons.py`), in all six weights, from the phosphor-icons/core commit its installed

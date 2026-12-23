@@ -11,8 +11,12 @@
 //! Intel One Mono: text falls back to Aspen's own and the choice is forgotten. Then opens the
 //! app again over the same install before anyone signs in, with a family the library no longer
 //! holds chosen for text: code is drawn in Inclusive Sans at once, and the stale choice is
-//! forgotten. Linux, FreeBSD, and macOS only, where the app keeps a library. The deployment must
-//! allow registration without an invite.
+//! forgotten. Then signs in again over the install three times: with the library's index no longer
+//! readable, code is drawn in Aspen's own, Inclusive Sans stays remembered, and Settings says the
+//! library could not be read; with the index back, Inclusive Sans is drawn again; and with none of
+//! its files a font any more, Aspen's own is drawn and the choice forgotten. Linux, FreeBSD, and
+//! macOS only, where the app keeps a library. The deployment must allow registration without an
+//! invite.
 
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
 #[path = "support/mod.rs"]
@@ -339,6 +343,84 @@ mod drive {
         );
         save(&mut cx, window, &directory, "reopened");
         answer_yes(&mut cx, window);
+        drop(cx);
+        unusable(&io, &origin, &name, &library, &directory);
         println!("the fonts driver passed");
+    }
+
+    /// The app opened again over the install and signed in afresh, with `storage` remembering
+    /// Inclusive Sans for code as the app opens.
+    fn reopened(
+        io: &Io,
+        origin: &str,
+        name: &str,
+        library: &Path,
+    ) -> (HeadlessAppContext, AnyWindowHandle, Rc<MemoryStorage>) {
+        let storage = Rc::new(MemoryStorage::default());
+        storage.set(FontRole::Code.storage_key(), "Inclusive Sans");
+        let mut cx = support::drive::app();
+        cx.update(|cx| fonts::library::install(library.to_path_buf(), cx));
+        let window =
+            support::drive::sign_in_over(&mut cx, io, origin, name, storage.clone(), WINDOW);
+        (cx, window, storage)
+    }
+
+    /// Opens the app over the install with its index unreadable: code is drawn in Aspen's own,
+    /// Inclusive Sans stays remembered, and Settings says the library could not be read. With the
+    /// index back, the next launch draws Inclusive Sans. With none of Inclusive Sans's files a
+    /// font, the next draws Aspen's own and forgets the choice.
+    fn unusable(io: &Io, origin: &str, name: &str, library: &Path, directory: &Path) {
+        let index = library.join("faces.json");
+        let kept = std::fs::read(&index).unwrap();
+        std::fs::write(&index, b"not an index").unwrap();
+        let (mut cx, window, storage) = reopened(io, origin, name, library);
+        cx.update(|cx| assert_eq!(fonts::chosen(FontRole::Code, cx), None));
+        assert_eq!(
+            storage.get(FontRole::Code.storage_key()).as_deref(),
+            Some("Inclusive Sans"),
+            "a library that cannot be read keeps the choice"
+        );
+        press_role(&mut cx, window, &tr::settings::title(), Role::Button);
+        reveal_in_settings(
+            &mut cx,
+            window,
+            Section::Fonts,
+            &tr::fonts::read_failed_app(),
+        );
+        save(&mut cx, window, directory, "library-unreadable");
+        drop(cx);
+
+        std::fs::write(&index, kept).unwrap();
+        let (mut cx, _, _) = reopened(io, origin, name, library);
+        cx.update(|cx| {
+            let alias = fonts::library::alias_of("Inclusive Sans", cx)
+                .expect("the kept choice registered once the library reads again");
+            assert_eq!(fonts::chosen(FontRole::Code, cx), Some(alias));
+        });
+        drop(cx);
+
+        let files = std::fs::read_dir(library.join("files")).unwrap();
+        for file in files {
+            std::fs::write(file.unwrap().path(), b"no font").unwrap();
+        }
+        let (mut cx, window, storage) = reopened(io, origin, name, library);
+        cx.update(|cx| {
+            assert_eq!(fonts::chosen(FontRole::Code, cx), None);
+            assert_eq!(fonts::library::alias_of("Inclusive Sans", cx), None);
+        });
+        assert_eq!(
+            storage.get(FontRole::Code.storage_key()),
+            None,
+            "a family none of whose files can be drawn is forgotten"
+        );
+        press_role(&mut cx, window, &tr::settings::title(), Role::Button);
+        reveal_in_settings(&mut cx, window, Section::Fonts, &tr::fonts::add());
+        chosen(
+            &mut cx,
+            window,
+            &tr::fonts::code(),
+            &tr::fonts::code_default(),
+        );
+        save(&mut cx, window, directory, "family-undrawable");
     }
 }
