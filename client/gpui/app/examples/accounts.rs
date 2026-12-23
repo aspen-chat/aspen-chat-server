@@ -429,7 +429,8 @@ fn reporting_abroad(
 
     // The same account, signed in there again as the app signs in, has reported it there.
     let abroad = support::client(io, other_origin);
-    let issued = block_on(home.issue_assertion(&domain_of(other_origin))).expect("an assertion");
+    let issued =
+        block_on(home.issue_assertion(&domain_of(other_origin), false)).expect("an assertion");
     block_on(abroad.sign_in_with_assertion(issued.assertion, None)).expect("signing in there");
     match block_on(abroad.call(operations::report_message(
         &message,

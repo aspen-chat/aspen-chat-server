@@ -160,6 +160,10 @@ pub enum Error {
     /// This deployment requires two factors, and the sign-in at home proved only a password.
     #[error("a sign-in stronger than a password is required")]
     StrongerSignInRequired,
+    /// An assertion asked for only while its user uses the deployment it is for, which they
+    /// left; the reason names it, localized for them.
+    #[error("the deployment was left: {0}")]
+    DeploymentLeft(Cow<'static, str>),
     #[error("the server's event feed has stopped")]
     EventFeedStopped,
     /// The plugin host could not do what it needed to (`app::plugin`).

@@ -660,6 +660,14 @@ pub async fn remove_from_list(
 pub struct AssertionRequest {
     /// The deployment to sign in at: its domain, with `:port` when it is not served on 443.
     pub audience: String,
+    /// Sign only while the caller's account uses `audience` (`GET /users/@me/foreign-deployments`
+    /// lists it), refusing with `deploymentLeft` once it left it, and never list it anew: for a
+    /// device signing in there because the account uses it, as when following its other devices
+    /// (`foreignDeploymentsChanged`), so a leave meanwhile is not undone. Without it, `audience`
+    /// is listed as one the account uses. Sent only to a deployment whose protocol names the
+    /// capability `assertionOnlyWhileUsed`; absent means `false`.
+    #[serde(default)]
+    pub only_while_used: bool,
 }
 
 /// Signs an assertion that the caller is who they are, for one other deployment, where
@@ -676,6 +684,7 @@ pub struct AssertionRequest {
         (status = BAD_REQUEST, description = "`validation`: not a domain, or this deployment's own", body = Problem),
         (status = UNAUTHORIZED, body = Problem),
         (status = FORBIDDEN, description = "`federationRefused`: this deployment takes no part in federation, its emigration gate is closed to that deployment, or the caller's account is another deployment's", body = Problem),
+        (status = CONFLICT, description = "`deploymentLeft`: asked `onlyWhileUsed`, and the caller's account no longer uses that deployment", body = Problem),
         (status = INTERNAL_SERVER_ERROR, body = Problem),
     )
 )]
@@ -687,8 +696,13 @@ pub async fn issue_assertion(
     let audience = Domain::parse(&request.audience).map_err(|_| {
         ApiError::new(ProblemCode::Validation).with_detail(crate::t!("federationNotADomain"))
     })?;
+    let recording = if request.only_while_used {
+        abroad::Recording::OnlyWhileUsed
+    } else {
+        abroad::Recording::Add
+    };
     Ok(Json(
-        abroad::issue(&state, &caller, &user, &audience).await?,
+        abroad::issue(&state, &caller, &user, &audience, recording).await?,
     ))
 }
 

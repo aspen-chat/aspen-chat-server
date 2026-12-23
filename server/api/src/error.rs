@@ -148,6 +148,10 @@ pub enum ProblemCode {
     /// Signing in abroad: this deployment requires two factors, and the sign-in at home used a
     /// password alone. Sign in at home with a second factor or a passkey first.
     StrongerSignInRequired,
+    /// Signing in abroad: an assertion asked for `onlyWhileUsed`, for a deployment the account
+    /// no longer uses. A device signing in there to follow the account's other devices stops,
+    /// as they did.
+    DeploymentLeft,
     /// A plugin of this deployment refused what was about to be saved; `detail` is its reason,
     /// in the reader's language.
     PluginRefused,
@@ -218,7 +222,8 @@ impl ProblemCode {
             | ProblemCode::CustomEmojiNameTaken
             | ProblemCode::InviteCodeTaken
             | ProblemCode::AlreadyReported
-            | ProblemCode::LastSecondFactor => StatusCode::CONFLICT,
+            | ProblemCode::LastSecondFactor
+            | ProblemCode::DeploymentLeft => StatusCode::CONFLICT,
             ProblemCode::PasswordRequirementsNotMet => StatusCode::UNPROCESSABLE_ENTITY,
             ProblemCode::ServerBusy | ProblemCode::RequestTimedOut => {
                 StatusCode::SERVICE_UNAVAILABLE
@@ -290,6 +295,7 @@ impl ProblemCode {
             ProblemCode::FederationRefused => t!("problemFederationRefused"),
             ProblemCode::AssertionInvalid => t!("problemAssertionInvalid"),
             ProblemCode::StrongerSignInRequired => t!("problemStrongerSignInRequired"),
+            ProblemCode::DeploymentLeft => t!("problemDeploymentLeft"),
             ProblemCode::PluginRefused => t!("problemPluginRefused"),
             ProblemCode::PluginUnavailable => t!("problemPluginUnavailable"),
             ProblemCode::NotReady => t!("problemNotReady"),
@@ -524,6 +530,9 @@ impl From<app::Error> for ApiError {
                 Self::new(ProblemCode::AssertionInvalid).with_detail(reason)
             }
             app::Error::StrongerSignInRequired => Self::new(ProblemCode::StrongerSignInRequired),
+            app::Error::DeploymentLeft(detail) => {
+                Self::new(ProblemCode::DeploymentLeft).with_detail(detail)
+            }
             app::Error::PluginRefused(detail) => {
                 Self::new(ProblemCode::PluginRefused).with_detail(detail)
             }

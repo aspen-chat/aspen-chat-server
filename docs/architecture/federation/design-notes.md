@@ -94,6 +94,14 @@ Why federation works as it does. The how is in the [Federation pages](index.md).
   host's storage by changing its avatar.
 - **`/federation/icons/{icon}` sends `nosniff` and a sandboxing CSP.** It answers on the web
   client's origin.
+- **A device that signs in abroad because the account uses a deployment asks `onlyWhileUsed`.**
+  Every assertion the home signs records the deployment as used, and a device following another's
+  first sign-in there (or starting, or replacing a session that ended) asks for one a moment after
+  the word came. Had the user left the deployment meanwhile, from any device, an assertion that
+  recorded it would list it again, announce it, and every device would sign in there again: the
+  leave undone. Asked `onlyWhileUsed`, the home refreshes the record in one statement or refuses
+  (`deploymentLeft`), so the leave and the refresh are ordered by the row and the leave always
+  stands. Only the user's own choice to sign in somewhere adds a record.
 
 ## DMs and notices
 
@@ -177,5 +185,7 @@ Why federation works as it does. The how is in the [Federation pages](index.md).
   one; a key of an unknown `KeyAlgorithm` is never used. See
   [Protocol versions](protocol-versions.md).
 - **`Software` never decides anything.** It is for people to read.
-- **Aspen's capability list is empty.** Aspen is not yet used outside its developers' machines, so
-  every feature is the baseline of version 1.
+- **Aspen's one capability is `assertionOnlyWhileUsed`.** Aspen is not yet used outside its
+  developers' machines, so every feature before it is the baseline of version 1. It is named as a
+  capability all the same, so a client knows whether the home it asks can refuse, and builds that
+  predate it are told apart as the rules say.

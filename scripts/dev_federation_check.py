@@ -15,9 +15,10 @@ import urllib.request
 
 from dev_federation import (
     ALPHA, BETA, DEPLOYMENTS, PASSWORD, Deployment, Failed, api, bin_of, clean_env, expect, request, restart, run,
-    running_pid, say, sign_in, terminal,
+    running_pid, say, sign_in, terminal, tls_context,
 )
 from software_authenticator import totp
+from stack import WebSocket
 
 
 def check(_args: argparse.Namespace) -> None:
@@ -279,6 +280,64 @@ def check_refusals(admin: str) -> None:
     expect(notices_taken(BETA) >= taken + 3, "beta took alpha's three refusals as notices")
 
 
+def check_leaves_win() -> None:
+    """A device signing in at beta because the account already uses it (following another
+    device's first sign-in there, replacing a lost session, starting up) asks alpha for its
+    assertion `onlyWhileUsed`. Alpha signs it while it lists beta as one the account uses, and
+    once the account left beta it refuses (`deploymentLeft`) and lists nothing, so a leave made
+    on one device while another signs in there is never undone. The account's stream, open
+    throughout, hears the join and the leave, and nothing of the assertions only while used."""
+    capabilities = api(ALPHA, "GET", "/auth/methods")["protocol"]["capabilities"]
+    expect("assertionOnlyWhileUsed" in capabilities, "alpha names the capability assertionOnlyWhileUsed")
+    stamp = int(time.time())
+    user = sign_in(ALPHA, f"alphaleftwins{stamp}")
+    stream = WebSocket(f"wss://{ALPHA.domain}/api/v1/events", tls=tls_context())
+    try:
+        stream.send({"type": "identify", "sessionToken": user})
+        ready = stream.receive(10)
+        expect(ready is not None and ready.get("type") == "ready", "the account's stream at alpha is open")
+        status, _ = sign_in_abroad(assertion_for(user))
+        expect(status == 200 and used_from_alpha(user) == [BETA.domain], "joining beta lists it at alpha")
+        following = {"audience": BETA.domain, "onlyWhileUsed": True}
+        status, _ = sign_in_abroad(api(ALPHA, "POST", "/auth/assertions", following, token=user)["assertion"])
+        expect(status == 200 and used_from_alpha(user) == [BETA.domain],
+               "while alpha lists beta, it signs an assertion only while used, which signs in at beta")
+        api(ALPHA, "DELETE", f"/users/@me/foreign-deployments/{urllib.parse.quote(BETA.domain, safe='')}",
+            token=user, expect=(204,))
+        status, text = request("POST", f"https://{ALPHA.domain}/api/v1/auth/assertions", following, user)
+        expect(problem(status, json.loads(text)) == "409 deploymentLeft",
+               "once the account left beta, alpha refuses an assertion only while used")
+        expect(used_from_alpha(user) == [], "and lists beta no more")
+        heard = [(event["domain"], event["used"]) for event in gathered(stream, 2.0)
+                 if event.get("serverEvent") == "foreignDeploymentsChanged"]
+        expect(heard == [(BETA.domain, True), (BETA.domain, False)],
+               f"the open stream heard the join and the leave, and nothing after it: {heard}")
+    finally:
+        stream.close()
+    status, _ = sign_in_abroad(assertion_for(user))
+    expect(status == 200 and used_from_alpha(user) == [BETA.domain], "joining beta again lists it again")
+
+
+def used_from_alpha(token: str) -> list[str]:
+    """The deployments alpha lists as ones the account uses."""
+    return [d["domain"] for d in api(ALPHA, "GET", "/users/@me/foreign-deployments", token=token)["data"]]
+
+
+def gathered(stream: WebSocket, seconds: float) -> list[dict]:
+    """The events `stream` receives within `seconds`."""
+    events = []
+    deadline = time.monotonic() + seconds
+    while (left := deadline - time.monotonic()) > 0:
+        frame = stream.receive(left)
+        if frame is None:
+            if stream.closed is not None:
+                break
+            continue
+        if frame.get("type") == "event":
+            events.append(frame["event"])
+    return events
+
+
 def check_gates_live(traveller: str) -> None:
     """Beta's administrator closes beta's immigration gate from the dashboard while one of alpha's
     users is signed in there: their session ends at once, signing in is refused, and opening the
@@ -428,6 +487,7 @@ def check_abroad(admin: str) -> None:
     check_dms_abroad(traveller)
     check_standing()
     check_refusals(admin)
+    check_leaves_win()
 
     check_gates_live(traveller)
 

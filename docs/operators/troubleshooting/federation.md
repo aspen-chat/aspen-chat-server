@@ -66,3 +66,12 @@ curl -v https://<domain>/.well-known/aspen
 alone.
 
 **What to do:** they sign in at home with a second factor or a passkey.
+
+## `deploymentLeft`
+
+**Means:** one of a person's devices asked this server, their home, to sign them in at another
+deployment because their account uses it, as when following their other devices, and the account had
+stopped using it meanwhile, from that device or another. The home refuses so that the leave stands;
+the device stops signing in there.
+
+**What to do:** nothing. The person signs in there again if they mean to use it.

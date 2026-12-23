@@ -216,7 +216,7 @@ fn main() {
     });
     // The account, signed in there as the app signs in, reads where its position stands.
     let abroad = support::client(&io, &other_origin);
-    let issued = block_on(home.issue_assertion(&other_domain)).expect("an assertion");
+    let issued = block_on(home.issue_assertion(&other_domain, false)).expect("an assertion");
     block_on(abroad.sign_in_with_assertion(issued.assertion, None)).expect("signing in there");
     save(&mut cx, window, &directory, "joined");
 

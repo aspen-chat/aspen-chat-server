@@ -17,12 +17,20 @@ three.
 ## The flow
 
 1. A signed-in user asks their home for an assertion naming one other deployment:
-   `POST /auth/assertions` with `audience`.
+   `POST /auth/assertions` with `audience`, and `onlyWhileUsed` when the device signs in there
+   because the account uses it rather than by the user's choice (below).
 2. The home signs it only when its emigration gate admits that deployment for their kind of account.
-3. The home records it in `user_foreign_deployment`. `GET /users/@me/foreign-deployments` reads it,
-   for their other devices, and the first time a deployment is recorded the home publishes
-   `foreignDeploymentsChanged` (`domain`, `used: true`) to the user, in the transaction that records
-   it, so devices already open sign in there without a restart. It is not shown to moderators.
+3. The home records it in `user_foreign_deployment` (`abroad::record_use`).
+   `GET /users/@me/foreign-deployments` reads it, for their other devices, and the first time a
+   deployment is recorded the home publishes `foreignDeploymentsChanged` (`domain`, `used: true`) to
+   the user, in the transaction that records it, so devices already open sign in there without a
+   restart. It is not shown to moderators. Asked `onlyWhileUsed` (`Recording::OnlyWhileUsed`), it
+   only refreshes a record there is, in one `UPDATE`, and refuses with `deploymentLeft` when there
+   is none, adding nothing and announcing nothing: a leave
+   (`DELETE /users/@me/foreign-deployments/{domain}`) runs wholly before or after it, so an
+   assertion asked after a leave never lists the deployment again. A home names this in its
+   protocol's capabilities as `assertionOnlyWhileUsed`; one that predates it ignores the field and
+   records the deployment as before.
 4. The user hands the assertion to the other deployment: `POST /auth/federated-sign-in`,
    unauthenticated.
 5. The other deployment verifies it (below) and signs the user in with an ordinary session, owing it
@@ -136,6 +144,7 @@ not the home's), `assertionInvalid`, and `deploymentUnreachable`. Every refusal 
 | `federationRefused`      | A closed gate, federation off, an account that is not the home's, too many first arrivals today, no common protocol version, or a [ban](standing.md#bans) |
 | `assertionInvalid`       | An assertion that fails its checks, and a first arrival whose name is not allowed                                                                         |
 | `strongerSignInRequired` | A password-only sign-in where two factors are required                                                                                                    |
+| `deploymentLeft`         | An assertion asked `onlyWhileUsed` for a deployment the account no longer uses                                                                            |
 | `statementInconsistent`  | A bot called a person, or a person a bot                                                                                                                  |
 | `deploymentUnreachable`  | The home could not be reached. Its detail is always the `statementSenderUnreachable` message; see [The directory](directory.md#failures)                  |
 
@@ -152,6 +161,19 @@ together (`Deployments`; see `client/docs/architecture/deployments.md`).
   in the transaction that forgets it, when a row went, and they sign out there.
 - Devices that were closed read the list on starting (`GET /users/@me/foreign-deployments`); those
   open follow `foreignDeploymentsChanged`.
+- A device signing in at a deployment because the account uses it (one the list names as it starts,
+  one another device began using, or one whose session there ended) asks its home for the assertion
+  `onlyWhileUsed` where the home's protocol names `assertionOnlyWhileUsed`, and takes
+  `deploymentLeft` as the word that the deployment was left: it drops it quietly, as it does on the
+  `foreignDeploymentsChanged` (`used: false`) the leave published. Only the user's own choice to
+  sign in somewhere asks without it.
+- Who sees the record, and what changes it: the user alone, on their devices, through the list and
+  `foreignDeploymentsChanged` on `aspen.events.p.{user}` (`EventScope::User`). Its beginning and its
+  end are announced there in the transaction that makes them; a later use only moves `lastUsedAt`,
+  which no client keeps in step, as both read it only when they list. A leave and an assertion asked
+  after it are ordered by the record's row, so no device's late sign-in brings the deployment back
+  for the others; `scripts/dev_federation_check.py` (`check_leaves_win`) holds this between two
+  deployments, with the account's stream open throughout.
 - Signing out at home signs out everywhere.
 - `GET /auth/methods` names the deployment's `federationDomain`, which a client needs to offer
   signing in elsewhere.

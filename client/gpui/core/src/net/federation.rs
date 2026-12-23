@@ -11,10 +11,19 @@ use aspen_client_api::{
 impl Client {
     /// Signs an assertion that the signed-in user is who they are, for them to sign in at
     /// `audience`, another deployment, with [`Client::sign_in_with_assertion`] there. Refused
-    /// (`federationRefused`) when this deployment does not let its users go there.
-    pub async fn issue_assertion(&self, audience: &str) -> Result<Issued, Error> {
+    /// (`federationRefused`) when this deployment does not let its users go there. With
+    /// `only_while_used`, which only a deployment supporting
+    /// [`ASSERTION_ONLY_WHILE_USED`](aspen_wire::federation::ASSERTION_ONLY_WHILE_USED) heeds,
+    /// it signs only while it lists `audience` as one the user uses, refusing with
+    /// `deploymentLeft` once they left it; without, it lists `audience` from now on.
+    pub async fn issue_assertion(
+        &self,
+        audience: &str,
+        only_while_used: bool,
+    ) -> Result<Issued, Error> {
         self.call(operations::issue_assertion(&AssertionRequest {
             audience: audience.to_owned(),
+            only_while_used: only_while_used.then_some(true),
         }))
         .await
     }

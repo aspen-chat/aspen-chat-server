@@ -40,11 +40,16 @@ fn session() -> Session {
 }
 
 fn methods(version: u32, minimum: u32) -> Response {
+    methods_with(version, minimum, &[])
+}
+
+fn methods_with(version: u32, minimum: u32, capabilities: &[&str]) -> Response {
     json(
         200,
         json!({
             "federationDomain": null, "identityProviders": [], "passkeys": null,
-            "protocol": { "version": version, "minimum": minimum }, "push": null,
+            "protocol": { "version": version, "minimum": minimum, "capabilities": capabilities },
+            "push": null,
             "registrationInviteRequired": false,
             "software": { "name": "aspen", "version": "1" }, "twoFactorRequired": false,
         }),
@@ -61,12 +66,84 @@ fn signed_in() -> Response {
     )
 }
 
+/// What the home holds: the deployments it lists as the user's, which an assertion asked for
+/// without `onlyWhileUsed` adds to and forgetting one takes from, as the server's do.
+struct Home {
+    listed: RefCell<Vec<String>>,
+    /// Whether it heeds `onlyWhileUsed`, as a home supporting [`ASSERTION_ONLY_WHILE_USED`] does;
+    /// one that does not lists each deployment it asserts the user to.
+    heeds_only_while_used: Cell<bool>,
+}
+
+impl Home {
+    fn lists(&self, domain: &str) -> bool {
+        self.listed.borrow().iter().any(|listed| listed == domain)
+    }
+
+    fn answer(&self, request: &Request) -> Response {
+        match path(request).as_str() {
+            "/api/v1/auth/methods" => {
+                let heeds = self.heeds_only_while_used.get();
+                methods_with(
+                    1,
+                    1,
+                    if heeds {
+                        &[ASSERTION_ONLY_WHILE_USED]
+                    } else {
+                        &[]
+                    },
+                )
+            }
+            "/api/v1/users/@me/foreign-deployments" => {
+                let listed: Vec<serde_json::Value> = self
+                    .listed
+                    .borrow()
+                    .iter()
+                    .map(|domain| json!({ "domain": domain, "firstUsedAt": LATER, "lastUsedAt": LATER }))
+                    .collect();
+                json(200, json!({ "data": listed }))
+            }
+            "/api/v1/auth/assertions" => {
+                let body: serde_json::Value =
+                    serde_json::from_slice(request.body.as_deref().unwrap_or(b"{}")).unwrap();
+                let audience = body["audience"].as_str().unwrap();
+                let only_while_used =
+                    self.heeds_only_while_used.get() && body["onlyWhileUsed"] == json!(true);
+                if !self.lists(audience) {
+                    if only_while_used {
+                        return problem(409, "deploymentLeft");
+                    }
+                    self.listed.borrow_mut().push(audience.to_owned());
+                }
+                json(
+                    200,
+                    json!({
+                        "assertion": format!("for {audience}"),
+                        "audience": audience, "expiresAt": LATER,
+                    }),
+                )
+            }
+            forget if forget.starts_with("/api/v1/users/@me/foreign-deployments/") => {
+                let domain = &forget["/api/v1/users/@me/foreign-deployments/".len()..];
+                self.listed.borrow_mut().retain(|listed| listed != domain);
+                Response {
+                    status: 204,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                }
+            }
+            _ => problem(404, "notFound"),
+        }
+    }
+}
+
 /// The home, every other deployment, and what each was asked.
 struct Harness {
     deployments: Deployments<FakeSync>,
     pool: LocalPool,
     runtime: Rc<TestRuntime>,
     home: Rc<Script>,
+    held_at_home: Rc<Home>,
     /// Each other deployment's script, by domain, made as its client is.
     abroad: Rc<RefCell<HashMap<String, Rc<Script>>>>,
     /// Each sync made, by the domain of its client.
@@ -111,29 +188,13 @@ fn harness_over(
     abroad: impl Fn(&str, &Request) -> Response + 'static,
 ) -> Harness {
     let runtime = TestRuntime::new(1_800_000_000_000, 0.5);
-    let listed: Vec<serde_json::Value> = listed
-        .iter()
-        .map(|domain| json!({ "domain": domain, "firstUsedAt": LATER, "lastUsedAt": LATER }))
-        .collect();
-    let home = Script::new(move |request| match path(request).as_str() {
-        "/api/v1/users/@me/foreign-deployments" => json(200, json!({ "data": listed })),
-        "/api/v1/auth/assertions" => {
-            let audience: serde_json::Value =
-                serde_json::from_slice(request.body.as_deref().unwrap_or(b"{}")).unwrap();
-            json(
-                200,
-                json!({
-                    "assertion": format!("for {}", audience["audience"].as_str().unwrap()),
-                    "audience": audience["audience"], "expiresAt": LATER,
-                }),
-            )
-        }
-        forget if forget.starts_with("/api/v1/users/@me/foreign-deployments/") => Response {
-            status: 204,
-            headers: Vec::new(),
-            body: Vec::new(),
-        },
-        _ => problem(404, "notFound"),
+    let held_at_home = Rc::new(Home {
+        listed: RefCell::new(listed.iter().map(|domain| (*domain).to_owned()).collect()),
+        heeds_only_while_used: Cell::new(true),
+    });
+    let home = Script::new({
+        let held_at_home = Rc::clone(&held_at_home);
+        move |request| held_at_home.answer(request)
     });
     let scripts: Rc<RefCell<HashMap<String, Rc<Script>>>> = Rc::default();
     let stopped = Rc::new(Cell::new(0));
@@ -176,6 +237,7 @@ fn harness_over(
         pool,
         runtime,
         home,
+        held_at_home,
         abroad: scripts,
         syncs,
         stopped,
@@ -396,7 +458,8 @@ fn following_the_home_signs_in_or_out_and_leaves_alone_what_is_in_use() {
     h.deployments.follow("b.example", true);
     h.pool.run_until_stalled();
     assert_eq!(h.sent_to("b.example").len(), 2);
-    // Another device began using one.
+    // Another device began using one, which the home lists from then on.
+    h.held_at_home.listed.borrow_mut().push("c.example".into());
     h.deployments.follow("c.example", true);
     h.pool.run_until_stalled();
     assert_eq!(h.status("c.example"), Some(DeploymentStatus::Ready));
@@ -464,6 +527,72 @@ fn a_deployment_left_while_following_it_is_under_way_is_not_signed_in_to() {
     assert_eq!(h.sent_to("b.example"), ["/api/v1/auth/methods"]);
     // An assertion would list it at home again.
     assert!(!asserted(&h));
+}
+
+/// The bodies of the assertions the home was asked for, in order.
+fn assertions_asked(h: &Harness) -> Vec<serde_json::Value> {
+    h.home
+        .sent
+        .borrow()
+        .iter()
+        .filter(|request| path(request) == "/api/v1/auth/assertions")
+        .map(|request| serde_json::from_slice(request.body.as_deref().unwrap()).unwrap())
+        .collect()
+}
+
+#[test]
+fn joining_has_the_home_list_it_and_the_rest_asks_only_while_it_does() {
+    let mut h = harness(&["b.example"], welcoming);
+    h.start();
+    let joined = h.pool.run_until(h.deployments.join("c.example", None));
+    assert_eq!(joined.map(|c| c.status), Ok(DeploymentStatus::Ready));
+    // Starting carries on a use the home lists; joining begins one.
+    assert_eq!(
+        assertions_asked(&h),
+        [
+            json!({ "audience": "b.example", "onlyWhileUsed": true }),
+            json!({ "audience": "c.example" }),
+        ]
+    );
+    assert!(h.held_at_home.lists("c.example"));
+}
+
+#[test]
+fn a_deployment_the_home_no_longer_lists_is_closed_quietly() {
+    // Another device's word that it began using one comes after it was left again, whose word
+    // is still on its way.
+    let mut h = harness(&[], welcoming);
+    h.start();
+    let heard = Rc::new(Cell::new(0));
+    let _subscription = h.deployments.subscribe(Rc::new({
+        let heard = Rc::clone(&heard);
+        move || heard.set(heard.get() + 1)
+    }));
+    h.deployments.follow("b.example", true);
+    h.pool.run_until_stalled();
+    assert!(h.deployments.list().is_empty());
+    assert!(heard.get() >= 2);
+    assert_eq!(
+        assertions_asked(&h),
+        [json!({ "audience": "b.example", "onlyWhileUsed": true })]
+    );
+    assert!(!h.held_at_home.lists("b.example"));
+    assert_eq!(h.sent_to("b.example"), ["/api/v1/auth/methods"]);
+    assert!(h.syncs.borrow().is_empty());
+    // Its word that it was left finds nothing to close.
+    h.deployments.follow("b.example", false);
+    assert!(h.deployments.list().is_empty());
+}
+
+#[test]
+fn a_home_without_only_while_used_is_asked_as_for_a_join() {
+    let mut h = harness(&[], welcoming);
+    h.held_at_home.heeds_only_while_used.set(false);
+    h.start();
+    h.deployments.follow("b.example", true);
+    h.pool.run_until_stalled();
+    assert_eq!(h.status("b.example"), Some(DeploymentStatus::Ready));
+    assert_eq!(assertions_asked(&h), [json!({ "audience": "b.example" })]);
 }
 
 #[test]
