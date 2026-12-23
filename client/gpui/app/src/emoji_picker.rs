@@ -44,6 +44,8 @@ const CELL: Pixels = px(40.);
 const GLYPH: Pixels = px(26.);
 /// How many emoji a row holds before the picker has been measured.
 const DEFAULT_COLUMNS: usize = 8;
+/// The search field's frame, which wears its border.
+pub const SEARCH_ID: &str = "emoji-search";
 /// A popover's or a dialog's picker: eight emoji across with its padding, and
 /// `EmojiPicker`'s own height.
 pub(crate) const POPOVER_WIDTH: Pixels = px(352.);
@@ -638,6 +640,7 @@ impl Render for EmojiPicker {
             .collect();
         let categories = self.categories(&sections, &lines, cx);
         let tones = self.tones(cx);
+        let tokens = cx.tokens();
         let theme = cx.theme();
         let shown_lines = lines.clone();
         let list = uniform_list(
@@ -717,9 +720,16 @@ impl Render for EmojiPicker {
                     .p_1()
                     .child(
                         div().flex_1().min_w_0().child(
+                            // Ringed in the accent at rest as well as focused, on the plain
+                            // surface and rounded 8px, as the TypeScript client's
+                            // `--epr-search-*` variables draw it.
                             Input::new(&self.search)
+                                .id(SEARCH_ID)
                                 .prefix(Icon::MagnifyingGlass.sized(16.))
-                                .aria_label(tr::emoji_search()),
+                                .aria_label(tr::emoji_search())
+                                .bg(tokens.surface)
+                                .border_color(tokens.accent)
+                                .rounded(px(8.)),
                         ),
                     )
                     .child(tones),

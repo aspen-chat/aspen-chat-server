@@ -25,11 +25,12 @@ use aspen_client_core::net::{Client, MemoryStorage, Runtime as _, Spawn, limits_
 use aspen_client_core::sync::{Status, Sync};
 use aspen_client_io::Io;
 use aspen_gpui::emoji_picker::{self, PickedEmoji};
+use aspen_gpui::theme::ActiveTokens as _;
 use aspen_wire::held::ScheduledMessage;
 use chrono::{Duration as Days, NaiveTime, Timelike};
 use futures::executor::block_on;
 use gpui_kit::component::button::Button;
-use gpui_kit::test::TestQueryExt;
+use gpui_kit::test::{TestQueryExt, TestWindowExt as _};
 use gpui_kit::*;
 use image::{ImageFormat, Rgb, RgbImage};
 use std::cell::RefCell;
@@ -108,6 +109,7 @@ fn main() {
     });
     linger(&mut cx, window, Duration::from_millis(500));
     save(&mut cx, window, &directory, "emoji-keyboard");
+    search_ringed_in_accent(&mut cx, window, "at rest");
     click_label(&mut cx, window, ":aspen:");
     settle(&mut cx, window, |window| {
         box_value(window, "general") == ":aspen:"
@@ -118,6 +120,7 @@ fn main() {
         window.try_find_by_label(rocket).is_some()
     });
     save(&mut cx, window, &directory, "emoji-keyboard-search");
+    search_ringed_in_accent(&mut cx, window, "focused");
     click_label(&mut cx, window, rocket);
     settle(&mut cx, window, |window| {
         box_value(window, "general") == ":aspen:🚀"
@@ -493,6 +496,43 @@ fn keyboard_open(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> bool {
         window.try_find_by_label(&tr::emoji::keyboard()).is_some()
     })
     .unwrap()
+}
+
+/// The emoji search field's border is drawn in the accent, not the line other fields wear, as the
+/// TypeScript client's `--epr-search-border-color` draws it at rest and focused alike. Read from
+/// the column through the middle of its top edge, a few pixels either side of where it lies.
+fn search_ringed_in_accent(cx: &mut HeadlessAppContext, window: AnyWindowHandle, state: &str) {
+    let (frame, scale, accent, line) = cx
+        .update_window(window, |_, window, cx| {
+            let tokens = cx.tokens();
+            (
+                window.find(emoji_picker::SEARCH_ID).bounds(),
+                window.scale_factor(),
+                tokens.accent,
+                tokens.line,
+            )
+        })
+        .unwrap();
+    let shot = cx.capture_screenshot(window).unwrap();
+    let channels = |color: Rgba| [color.r, color.g, color.b].map(|c| c * 255.);
+    let distance = |pixel: &image::Rgba<u8>, to: [f32; 3]| {
+        (0..3)
+            .map(|c| (f32::from(pixel.0[c]) - to[c]).abs())
+            .fold(0., f32::max)
+    };
+    let (accent, line) = (channels(accent), channels(line));
+    let x = (f32::from(frame.center().x) * scale) as u32;
+    let edge = (f32::from(frame.top()) * scale).round() as i64;
+    let nearest = (edge - 2..=edge + 2)
+        .filter_map(|y| u32::try_from(y).ok())
+        .map(|y| shot.get_pixel(x, y))
+        .min_by(|a, b| distance(a, accent).total_cmp(&distance(b, accent)))
+        .expect("the field's top edge is on the window");
+    assert!(
+        distance(nearest, accent) <= 24. && distance(nearest, accent) < distance(nearest, line),
+        "the emoji search field's border {state} is {:?}, not the accent {accent:?}",
+        nearest.0
+    );
 }
 
 /// Whether a button named `label` is drawn.
