@@ -1330,7 +1330,9 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
   - `set_title_bar_height` says a window's application draws a title bar of that height across its
     top, and the overlays the kit draws (dialogs, sheets, notifications) start below it, so a dialog
     leaves the title bar undimmed and its window buttons within reach, as a system title bar is
-    left. 1.0.0 lays its overlays over the whole window.
+    left. A dialog's overlay also ends where a touch screen's keyboard covers the window
+    (`window_border::dialog_paddings`, from `Window::insets`' `ime`), dimming what can be seen and
+    no more, as the web client's modals do. 1.0.0 lays its overlays over the whole window.
   - A dropdown or context menu opened from the keyboard (Enter or Space on its trigger, Shift+F10,
     the Menu key) opens on its first item (`PopupMenu::select_first_item`), as WAI-ARIA's menu
     button pattern and the web client's menus do, so Enter at once chooses it; one opened by the

@@ -1,6 +1,6 @@
 // The message box on a phone's keyboard, and the emoji keyboard in that keyboard's place: the box
 // stands on whichever is up, the messages keep their place above it, and one takes the other's
-// place with nothing above them moving.
+// place with nothing above them moving. A dialog's overlay ends at the keyboard.
 //
 // No browser here has an on-screen keyboard, so what one does to a page stands in for it, each way
 // browsers do it: Chromium's makes the page shorter (`interactive-widget=resizes-content`), and
@@ -185,6 +185,91 @@ async function dragged(app, ios) {
   assert.deepEqual([emoji, box, typing], [...left, false], "the emoji keyboard after a drag");
 }
 
+/** Beneath a notch, as `fitting` holds a phone upright. */
+const NOTCHED = { top: 59, right: 0, bottom: 34, left: 0 };
+/** Inside a frame 1rem from the screen's side, within its padding, where nothing else is drawn. */
+const FRAME_X = 20;
+
+/** A dialog's overlay dims the screen under the notch and down to the keyboard, not beneath it,
+ *  and what it frames stands clear of the notch and of the home indicator or the keyboard
+ *  (`overlayClass`, `overlay-inset`). */
+async function overlaid(app) {
+  const session = await app.context.newCDPSession(app.page);
+  await session.send("Emulation.setSafeAreaInsetsOverride", { insets: NOTCHED });
+  await app.find(/^general/, "Link");
+  const top = height - KEYBOARD;
+  // Beside the frame: under the notch, and just above and below the keyboard's top.
+  const points = [30, top - 8, top + 8].map((y) => [4 / width, y / height]);
+  const seen = () => app.colours({ x: 0, y: 0, width, height }, points);
+  // The overlay is black at 40%, which leaves 60% of what is beneath it.
+  const light = ([red, green, blue]) => red + green + blue;
+  const dimmed = (before, after) =>
+    before.map((colour, at) => light(after[at]) < light(colour) * 0.8);
+  const round = ({ x, y, width, height }) => [x, y, width, height].map(Math.round);
+  /** Where the frame reaches, top and foot, down a column inside its padding: as far as its ground
+   *  runs above and below its title row, where `close` is. */
+  const reach = async (close) => {
+    const column = await app.colours(
+      { x: FRAME_X, y: 0, width: 1, height },
+      Array.from({ length: height }, (_, y) => [0, (y + 0.5) / height]),
+    );
+    const at = Math.round(close.middle.y);
+    const ground = column[at];
+    const same = (colour) =>
+      colour.every((channel, which) => Math.abs(channel - ground[which]) <= 3);
+    let [from, to] = [at, at];
+    while (from > 0 && same(column[from - 1])) from -= 1;
+    while (to < height - 1 && same(column[to + 1])) to += 1;
+    return [from, to + 1];
+  };
+  /** The overlay ends at `foot`, and the frame stands between the notch and `clear`; where it is
+   *  taller than that room, it takes all of it and scrolls. */
+  const framed = async (foot, clear, what) => {
+    const tree = await app.tree();
+    const [dialog] = tree.all(/./, "Dialog");
+    assert.deepEqual(round(dialog.bounds), [0, 0, width, foot], `${what}: the overlay`);
+    const byKey = new Map(tree.nodes.map((node) => [node.key, node]));
+    const within = [];
+    const walk = (node) => {
+      for (const key of node.children) {
+        const child = byKey.get(key);
+        within.push(child);
+        walk(child);
+      }
+    };
+    walk(dialog);
+    const close = within.find(({ role, name }) => role === "Button" && name === "Close");
+    assert.ok(close, `${what}: the dialog has no Close`);
+    const [from, to] = await reach(close);
+    assert.ok(from >= NOTCHED.top && to <= clear, `${what}: the frame reaches ${from} to ${to}`);
+    const reaches = Math.max(...within.map(({ bounds: { y, height: tall } }) => y + tall));
+    if (reaches > clear) {
+      // Its rounded corner leaves the column a pixel short of the foot.
+      assert.ok(to >= clear - 3, `${what}: the frame ends at ${to}, short of ${clear}`);
+    }
+  };
+
+  const bare = await seen();
+  await WEBKIT.take(app, KEYBOARD);
+  const typing = await seen();
+  await WEBKIT.take(app, 0);
+  await app.press("Add new…", "Button");
+  await app.find(/./, "Dialog");
+  await framed(height, height - NOTCHED.bottom, "with no keyboard");
+  assert.deepEqual(dimmed(bare, await seen()), [true, true, true], "with no keyboard");
+  await WEBKIT.take(app, KEYBOARD);
+  await app.until(
+    async () => Math.round((await app.find(/./, "Dialog")).bounds.height) === top,
+    "the overlay to end at the keyboard",
+  );
+  await framed(top, top - 16, "on the keyboard");
+  await app.shot("overlaid-keyboard");
+  assert.deepEqual(dimmed(typing, await seen()), [true, true, false], "on the keyboard");
+  await app.page.keyboard.press("Escape");
+  await app.gone(/./, "Dialog");
+  await WEBKIT.take(app, 0);
+}
+
 export default async function keyboards({ signed_in }) {
   const moving = { reducedMotion: "no-preference" };
   const mirrored = { locale: "ar-XB" };
@@ -203,6 +288,9 @@ export default async function keyboards({ signed_in }) {
   }
   const webkit = { ...PHONE, init: WEBKIT.init };
   await scrolled(await signed_in("/", webkit));
+  const notched = await signed_in("/", webkit);
+  await overlaid(notched);
+  assert.deepEqual(notched.errors, [], "overlaid");
   await dragged(await signed_in("/", webkit), false);
   await dragged(await signed_in("/", { ...webkit, ...mirrored, userAgent: IPHONE }), true);
 }

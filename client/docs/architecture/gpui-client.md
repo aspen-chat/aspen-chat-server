@@ -1972,10 +1972,14 @@ client does there ([Layout and touch](layout.md#touch)).
 - **Nothing is beneath what the system draws over the edges**: the page covers the whole screen
   (`viewport-fit=cover`), the window's root keeps the app within the insets, and what is drawn over
   it keeps clear of them too, dialogs, sheets, menus, and popovers alike (the gpui-base fork's
-  positioner). `web/drive`'s `fitting` opens every screen, dialog, sheet, and menu on a phone held
-  either way beneath a notch (`phone_screens.mjs`), measures what a press at each side of each
-  control reaches (`touch_areas.mjs`), and finds what is beneath an edge or runs off the screen's
-  sides (`insets.mjs`).
+  positioner). A dialog's overlay dims the screen under the notch too, below the title bar the app
+  draws and down to a keyboard drawn over the window, not beneath it, and its frame stands at least
+  1rem from each edge, more where the notch, the home indicator, or the keyboard reaches in
+  (`overlayClass`); `web/drive`'s `keyboards` holds both, with a keyboard up and without, and the
+  gpui-component fork's dialog tests on the test platform. `web/drive`'s `fitting` opens every
+  screen, dialog, sheet, and menu on a phone held either way beneath a notch (`phone_screens.mjs`),
+  measures what a press at each side of each control reaches (`touch_areas.mjs`), and finds what is
+  beneath an edge or runs off the screen's sides (`insets.mjs`).
 - **On one pane what stands side by side is stacked**, as the TypeScript client's `md` classes stack
   it. The dashboard's rail, and the activity and saved messages pages', is above what it leads to,
   the dashboard's tabs in a row that scrolls sideways (`sideways::controls`) and keeps the open one

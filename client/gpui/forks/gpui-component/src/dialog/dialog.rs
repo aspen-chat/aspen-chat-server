@@ -746,7 +746,7 @@ impl Dialog {
         let on_close = self.button_props.close_handler();
         let on_ok = self.button_props.ok_handler();
         let on_cancel = self.button_props.cancel_handler();
-        let window_paddings = crate::window_border::overlay_paddings(window, cx);
+        let window_paddings = crate::window_border::dialog_paddings(window, cx);
         let view_size = window.viewport_size()
             - gpui::size(
                 window_paddings.left + window_paddings.right,
@@ -868,8 +868,9 @@ impl RenderOnce for Dialog {
 
         let layer_ix = self.layer_ix;
         let selection_scope = self.selection_scope;
-        // Aspen fork: below the title bar the application draws.
-        let window_paddings = crate::window_border::overlay_paddings(window, cx);
+        // Aspen fork: below the title bar the application draws, and clear of a touch screen's
+        // keyboard.
+        let window_paddings = crate::window_border::dialog_paddings(window, cx);
         let view_size = window.viewport_size()
             - gpui::size(
                 window_paddings.left + window_paddings.right,
@@ -1006,7 +1007,13 @@ impl RenderOnce for Dialog {
                     .w(view_size.width)
                     .h(view_size.height)
                     .when(paint_overlay, |this| {
-                        this.child(div().absolute().inset_0().bg(overlay_color(true, cx)))
+                        this.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .debug_selector(|| "dialog-dim".into())
+                                .bg(overlay_color(true, cx)),
+                        )
                     })
                     .child(
                         self.host(is_topmost, closing, window, cx)
@@ -1499,6 +1506,81 @@ pub(crate) mod tests {
         assert!(
             footer.bottom() <= bounds.bottom(),
             "the footer was clipped below the dialog: footer {footer:?}, dialog {bounds:?}"
+        );
+    }
+
+    /// Aspen fork: on a phone the overlay dims the window under the notch and down to a keyboard
+    /// drawn over it, as the TypeScript client's does (`overlayClass`), and the dialog stands
+    /// between the notch and the home indicator, or the keyboard while it is up, its margin clear
+    /// of either.
+    #[gpui::test]
+    fn the_overlay_ends_at_a_keyboard_and_the_dialog_keeps_clear_of_the_insets(
+        cx: &mut TestAppContext,
+    ) {
+        let viewport = size(px(390.), px(844.));
+        let cx = window(cx, viewport);
+        let margin = px(16.);
+        let safe_area = Edges {
+            top: px(59.),
+            bottom: px(34.),
+            ..Edges::default()
+        };
+        cx.simulate_insets(gpui::WindowInsets {
+            safe_area,
+            ..gpui::WindowInsets::default()
+        });
+        open(cx, |dialog, _, _| {
+            dialog
+                .centered()
+                .w(px(448.))
+                .title("Add new")
+                .child(div().h(px(200.)))
+        });
+        fn dim(cx: &mut VisualTestContext) -> Bounds<Pixels> {
+            cx.debug_bounds("dialog-dim")
+                .expect("the overlay was not painted")
+        }
+        let between = |surface: Bounds<Pixels>, top: Pixels, bottom: Pixels| {
+            assert_eq!(surface.left(), margin, "{surface:?}");
+            assert_eq!(surface.right(), viewport.width - margin, "{surface:?}");
+            assert!(
+                surface.top() >= top && surface.bottom() <= bottom,
+                "{surface:?} is not between {top:?} and {bottom:?}"
+            );
+            // Centred, to the pixel it is snapped to.
+            assert!(
+                (surface.center().y - (top + bottom) / 2.).abs() <= px(1.),
+                "{surface:?} is not centred between {top:?} and {bottom:?}"
+            );
+        };
+        assert_eq!(dim(cx), Bounds::new(point(px(0.), px(0.)), viewport));
+        between(
+            surface(cx, 0),
+            safe_area.top,
+            viewport.height - safe_area.bottom,
+        );
+
+        let keyboard = px(300.);
+        cx.simulate_insets(gpui::WindowInsets {
+            safe_area,
+            ime: Edges {
+                bottom: keyboard,
+                ..Edges::default()
+            },
+            ..gpui::WindowInsets::default()
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            dim(cx),
+            Bounds::new(
+                point(px(0.), px(0.)),
+                size(viewport.width, viewport.height - keyboard)
+            )
+        );
+        between(
+            surface(cx, 0),
+            safe_area.top,
+            viewport.height - keyboard - margin,
         );
     }
 

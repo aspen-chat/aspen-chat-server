@@ -143,6 +143,18 @@ pub(crate) fn overlay_paddings(window: &Window, cx: &App) -> Edges<Pixels> {
     paddings
 }
 
+/// Aspen fork: [`overlay_paddings`] with what a touch screen's keyboard covers of the window's
+/// top and foot ([`gpui::WindowInsets::ime`]), where a dialog's overlay starts and ends: it dims
+/// what can be seen of the window and what the keyboard covers no more, as the TypeScript
+/// client's modals do (`overlayClass`, `--visible-top` and `--visible-bottom`).
+pub(crate) fn dialog_paddings(window: &Window, cx: &App) -> Edges<Pixels> {
+    let keyboard = window.insets().ime;
+    let mut paddings = overlay_paddings(window, cx);
+    paddings.top += keyboard.top.max(px(0.));
+    paddings.bottom += keyboard.bottom.max(px(0.));
+    paddings
+}
+
 /// Get the window paddings.
 pub fn window_paddings(window: &Window) -> Edges<Pixels> {
     let shadow_size = window.client_inset().unwrap_or(SHADOW_SIZE);
