@@ -205,6 +205,63 @@ fn camera_tile_shaped(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name
     .unwrap();
 }
 
+/// Checks that while `name` speaks, their camera tile wears a ring as the TypeScript client's does
+/// (`ring-4 ring-offset-2`): 4 pixels wide, 2 outside the picture's frame, so around and not over
+/// the picture, drawn in the online colour.
+fn camera_ringed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
+    let speaking = tr::voice::speaking(name);
+    settle(cx, window, |window| {
+        in_scope(window, "voice-tiles", &tr::voice::users_camera(name))
+            .is_some_and(|picture| picture.description() == Some(speaking.as_str()))
+    });
+    // The ring fades in (`transition-shadow`).
+    linger(cx, window, Duration::from_millis(500));
+    let (picture, ring, scale, online) = cx
+        .update_window(window, |_, window, cx| {
+            let picture = in_scope(window, "voice-tiles", &tr::voice::users_camera(name))
+                .expect("the camera's picture");
+            let Some(ElementId::Name(id)) = picture.path().last() else {
+                panic!("the camera's picture has no name of its own");
+            };
+            let user = id
+                .strip_prefix("voice-camera-")
+                .expect("the camera's picture is voice-camera-{user}");
+            let ring = window.find(format!("voice-camera-ring-{user}")).bounds();
+            (
+                picture.bounds(),
+                ring,
+                window.scale_factor(),
+                aspen_gpui::calls::participants::speaking_color(cx),
+            )
+        })
+        .unwrap();
+    // The picture is inside its frame's 2-pixel border; the ring 2 pixels outside the frame.
+    let outside = px(2. + 2. + 4.);
+    for (side, ring, picture) in [
+        ("left", ring.left(), picture.left() - outside),
+        ("top", ring.top(), picture.top() - outside),
+        ("right", ring.right(), picture.right() + outside),
+        ("bottom", ring.bottom(), picture.bottom() + outside),
+    ] {
+        assert!(
+            (ring - picture).abs() <= px(0.5),
+            "the speaking ring's {side} is at {ring:?}, not {picture:?}, 2 outside the frame"
+        );
+    }
+    let shot = cx.capture_screenshot(window).unwrap();
+    let online = [online.r, online.g, online.b].map(|c| c * 255.);
+    // Halfway down the ring's left band, 2 pixels into its 4.
+    let (x, y) = (
+        (f32::from(ring.left() + px(2.)) * scale) as u32,
+        (f32::from(ring.center().y) * scale) as u32,
+    );
+    let pixel = shot.get_pixel(x, y).0;
+    assert!(
+        (0..3).all(|c| (f32::from(pixel[c]) - online[c]).abs() <= 24.),
+        "the speaking ring is drawn {pixel:?} outside the camera, not the online colour {online:?}"
+    );
+}
+
 /// Checks that while `name` speaks their tile rings their avatar, 4 pixels wide and 2 from it
 /// (`TileAvatar`'s `ring-4 ring-offset-2`), and not the whole tile.
 fn speaking_tile_ringed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, name: &str) {
@@ -599,6 +656,7 @@ fn main() {
         .start_camera(&CameraChoice::Pattern, false)
         .expect("the pattern opens");
     shows(&mut cx, window, &tr::voice::users_camera(&second));
+    camera_ringed(&mut cx, window, &second);
     save(&mut cx, window, &screens, "07-their-camera");
     // Their tile's button makes the picture full screen, which Escape, F, and the button in its
     // corner each leave.

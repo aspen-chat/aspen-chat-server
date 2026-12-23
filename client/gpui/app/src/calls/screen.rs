@@ -1059,9 +1059,15 @@ fn camera_tile(
                     .text_sm()
                     .child(marks(sync, participant, name.clone(), true, cx)),
             )
-        })
-        // Over the picture, just inside the border, within which the picture clips what it holds.
-        .child(speaking_ring(participant.speaking, px(2.), px(0.), cx));
+        });
+    // The ring lies outside the picture, which clips what it holds, as `ring-4 ring-offset-2`'s
+    // shadow lies outside the TypeScript client's.
+    let picture = div()
+        .relative()
+        .w_full()
+        .when(fills, |ringed| ringed.flex_1().min_h_0())
+        .child(picture)
+        .child(speaking_ring(participant.speaking, user, window, cx));
     let tile = v_flex()
         .id(ElementId::Name(format!("voice-tile-{}", user.0).into()))
         .test_support()
@@ -1124,23 +1130,31 @@ fn sized<E: Styled>(tile: E, fills: bool) -> E {
     }
 }
 
-/// The ring a camera's picture wears while its person speaks, `width` wide and `inset` within its
-/// outer edge (less than nothing to lie over its border); it fades in and out as they start and
-/// stop (`transition-shadow`).
-fn speaking_ring(speaking: bool, width: Pixels, inset: Pixels, cx: &App) -> AnyElement {
+/// The ring a camera's picture wears while `user` speaks, a tile's ([`Ring::Tile`]) around the
+/// outside of its frame, rounded to match; it fades in and out as they start and stop
+/// (`transition-shadow`).
+#[cfg(calls)]
+fn speaking_ring(speaking: bool, user: UserId, window: &Window, cx: &App) -> AnyElement {
     let color = super::participants::speaking_color(cx);
+    let (width, gap) = Ring::Tile.width_and_gap();
+    let outset = -(width + gap);
+    let radius = rems(0.5).to_pixels(window.rem_size()) + width + gap;
     motion::transitioned(
-        "speaking-ring",
+        SharedString::from(format!("voice-camera-ring-{}", user.0)),
         if speaking { 1. } else { 0. },
         motion::Token::Base,
         move |lit| {
             div()
+                .id(ElementId::Name(
+                    format!("voice-camera-ring-{}", user.0).into(),
+                ))
+                .test_support()
                 .absolute()
-                .top(inset)
-                .bottom(inset)
-                .left(inset)
-                .right(inset)
-                .rounded_lg()
+                .top(outset)
+                .bottom(outset)
+                .left(outset)
+                .right(outset)
+                .rounded(radius)
                 .border(width)
                 .border_color(Rgba {
                     a: color.a * lit,

@@ -102,7 +102,7 @@ pub enum Ring {
 }
 
 impl Ring {
-    fn width_and_gap(self) -> (Pixels, Pixels) {
+    pub(super) fn width_and_gap(self) -> (Pixels, Pixels) {
         match self {
             Ring::Row => (px(2.), px(1.)),
             Ring::Tile => (px(4.), px(2.)),
