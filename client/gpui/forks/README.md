@@ -1339,7 +1339,8 @@ check (`desktop/linux/orca/check.py`) that a slider is said by the value it show
     leaves the title bar undimmed and its window buttons within reach, as a system title bar is
     left. A dialog's overlay also ends where a touch screen's keyboard covers the window
     (`window_border::dialog_paddings`, from `Window::insets`' `ime`), dimming what can be seen and
-    no more, as the web client's modals do. 1.0.0 lays its overlays over the whole window.
+    no more, as the web client's modals do, and the dialog keeps the safe area's depth above the
+    keyboard too (`window_border::dialog_covered`). 1.0.0 lays its overlays over the whole window.
   - A tooltip's margin is one constant (`tooltip::ROOM`) that `Root` gives its tooltip overlay as
     the room a press passes through (gpui-base's `TooltipOverlay::content_room`, above), so a press
     on a tooltip's bubble is the tooltip's and one beside it is what lies beneath.

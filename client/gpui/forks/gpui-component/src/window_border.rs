@@ -225,6 +225,30 @@ pub(crate) fn covered_beyond(kept: Edges<Pixels>, window: &Window) -> Edges<Pixe
     }
 }
 
+/// Aspen fork: what a dialog keeps clear of each edge of its overlay beyond `margin`, the overlay
+/// ending at `paddings` ([`dialog_paddings`]): what the system covers beyond them
+/// ([`covered_beyond`]), and, along an edge a touch screen's keyboard covers, the safe area's
+/// depth there less `margin`, as the TypeScript client's modal keeps max(1rem, the safe area's
+/// inset) inside an overlay that ends at the keyboard (`overlay-inset`).
+pub(crate) fn dialog_covered(
+    paddings: Edges<Pixels>,
+    margin: Pixels,
+    window: &Window,
+) -> Edges<Pixels> {
+    let insets = window.insets();
+    let mut covered = covered_beyond(paddings.map(|padding| *padding + margin), window);
+    let above_keyboard = |covered: Pixels, keyboard: Pixels, safe: Pixels| {
+        if keyboard > px(0.) {
+            covered.max(safe - margin).max(px(0.))
+        } else {
+            covered
+        }
+    };
+    covered.top = above_keyboard(covered.top, insets.ime.top, insets.safe_area.top);
+    covered.bottom = above_keyboard(covered.bottom, insets.ime.bottom, insets.safe_area.bottom);
+    covered
+}
+
 impl ParentElement for WindowBorder {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.children.extend(elements);

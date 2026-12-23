@@ -889,10 +889,7 @@ impl RenderOnce for Dialog {
             px(self.stack_depth as f32 * 16.)
         };
         // Aspen fork: it is laid out between the system's insets, where they are deeper than that.
-        let covered = crate::window_border::covered_beyond(
-            window_paddings.map(|padding| *padding + margin),
-            window,
-        );
+        let covered = crate::window_border::dialog_covered(window_paddings, margin, window);
         let room = view_size
             - gpui::size(
                 covered.left + covered.right,
@@ -1577,10 +1574,11 @@ pub(crate) mod tests {
                 size(viewport.width, viewport.height - keyboard)
             )
         );
+        // The home indicator's depth is kept above the keyboard, as it is above the window's foot.
         between(
             surface(cx, 0),
             safe_area.top,
-            viewport.height - keyboard - margin,
+            viewport.height - keyboard - safe_area.bottom,
         );
     }
 

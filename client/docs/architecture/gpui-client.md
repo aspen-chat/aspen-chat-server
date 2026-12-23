@@ -1974,8 +1974,9 @@ client does there ([Layout and touch](layout.md#touch)).
   it keeps clear of them too, dialogs, sheets, menus, and popovers alike (the gpui-base fork's
   positioner). A dialog's overlay dims the screen under the notch too, below the title bar the app
   draws and down to a keyboard drawn over the window, not beneath it, and its frame stands at least
-  1rem from each edge, more where the notch, the home indicator, or the keyboard reaches in
-  (`overlayClass`); `web/drive`'s `keyboards` holds both, with a keyboard up and without, and the
+  1rem from each edge, more where the notch, the home indicator, or the keyboard reaches in, and
+  above a keyboard as far as the home indicator reaches up from the screen's foot (`overlayClass`,
+  `overlay-inset`); `web/drive`'s `keyboards` holds both, with a keyboard up and without, and the
   gpui-component fork's dialog tests on the test platform. `web/drive`'s `fitting` opens every
   screen, dialog, sheet, and menu on a phone held either way beneath a notch (`phone_screens.mjs`),
   measures what a press at each side of each control reaches (`touch_areas.mjs`), and finds what is

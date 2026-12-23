@@ -262,7 +262,8 @@ async function overlaid(app) {
     async () => Math.round((await app.find(/./, "Dialog")).bounds.height) === top,
     "the overlay to end at the keyboard",
   );
-  await framed(top, top - 16, "on the keyboard");
+  // Kept the home indicator's depth above the keyboard, as above the screen's foot.
+  await framed(top, top - Math.max(16, NOTCHED.bottom), "on the keyboard");
   await app.shot("overlaid-keyboard");
   assert.deepEqual(dimmed(typing, await seen()), [true, true, false], "on the keyboard");
   await app.page.keyboard.press("Escape");
