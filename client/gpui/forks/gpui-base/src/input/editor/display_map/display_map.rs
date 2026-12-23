@@ -588,6 +588,13 @@ impl DisplayMap {
         self.rebuild_fold_projection();
     }
 
+    /// Aspen fork: measures the text with `letter_spacing` ems after each grapheme cluster, as
+    /// the field draws it ([`gpui::TextStyle::letter_spacing`]).
+    pub fn set_letter_spacing(&mut self, letter_spacing: f32, cx: &mut App) {
+        self.wrap_map.set_letter_spacing(letter_spacing, cx);
+        self.rebuild_fold_projection();
+    }
+
     /// Ensure text is prepared (initializes wrapper if needed)
     pub fn ensure_text_prepared(&mut self, text: &Rope, cx: &mut App) {
         let did_initialize = self.wrap_map.ensure_text_prepared(text, cx);

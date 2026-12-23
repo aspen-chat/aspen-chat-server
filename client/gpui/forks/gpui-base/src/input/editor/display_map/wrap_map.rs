@@ -172,6 +172,11 @@ impl WrapMap {
         self.wrapper.set_font(font, font_size, cx);
     }
 
+    /// Aspen fork: see [`TextWrapper::set_letter_spacing`].
+    pub(super) fn set_letter_spacing(&mut self, letter_spacing: f32, cx: &mut App) {
+        self.wrapper.set_letter_spacing(letter_spacing, cx);
+    }
+
     /// Ensure text is prepared (initializes wrapper if needed)
     pub(super) fn ensure_text_prepared(&mut self, text: &Rope, cx: &mut App) -> bool {
         self.wrapper.prepare_if_need(text, cx)

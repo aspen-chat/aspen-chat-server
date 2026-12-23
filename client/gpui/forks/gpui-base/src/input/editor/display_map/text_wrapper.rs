@@ -527,6 +527,9 @@ pub(crate) struct TextWrapper {
     text: Rope,
     font: Font,
     font_size: Pixels,
+    /// Aspen fork: the room after each grapheme cluster, in ems of `font_size`, as the text is
+    /// drawn with it ([`gpui::RunSpacing::letter`]).
+    letter_spacing: f32,
     /// If is none, it means the text is not wrapped
     wrap_width: Option<Pixels>,
     wrapping_indent: WrappingIndent,
@@ -559,6 +562,7 @@ impl TextWrapper {
             text: Rope::new(),
             font,
             font_size,
+            letter_spacing: 0.,
             wrap_width,
             wrapping_indent: WrappingIndent::default(),
             tab_size: TabSize::default().tab_size,
@@ -778,6 +782,16 @@ impl TextWrapper {
         self.update_all(&self.text.clone(), cx);
     }
 
+    /// Aspen fork: measures the text with `letter_spacing` ems after each grapheme cluster, as
+    /// the field draws it.
+    pub(crate) fn set_letter_spacing(&mut self, letter_spacing: f32, cx: &mut App) {
+        if self.letter_spacing.to_bits() == letter_spacing.to_bits() {
+            return;
+        }
+        self.letter_spacing = letter_spacing;
+        self.update_all(&self.text.clone(), cx);
+    }
+
     pub(crate) fn prepare_if_need(&mut self, text: &Rope, cx: &mut App) -> bool {
         if self._initialized {
             return false;
@@ -916,7 +930,12 @@ impl TextWrapper {
         let font_size = self.font_size;
         let wrapping_indent = self.wrapping_indent;
         let tab_stop = tab_stop_width(&text_system, &font, font_size, self.tab_size);
-        let layout = |text: &str| {
+        // Aspen fork: lines are measured as they are drawn, with their letter spacing.
+        let spacing = gpui::RunSpacing {
+            letter: self.letter_spacing,
+            ..gpui::RunSpacing::default()
+        };
+        let layout_spaced = |text: &str, spacing: gpui::RunSpacing| {
             text_system.layout_line(
                 text,
                 font_size,
@@ -927,11 +946,19 @@ impl TextWrapper {
                     background_color: None,
                     underline: None,
                     strikethrough: None,
-                    spacing: gpui::RunSpacing::default(), // Aspen fork
+                    spacing, // Aspen fork
                 }],
                 None,
             )
         };
+        let layout = |text: &str| layout_spaced(text, spacing);
+        // Aspen fork: the wrapper of a line holding inline elements counts the spacing where the
+        // text system draws it, which it does only where it gives each glyph's metrics.
+        if spacing.letter != 0.
+            && layout("a").width > layout_spaced("a", gpui::RunSpacing::default()).width
+        {
+            line_wrapper.set_letter_spacing(font_size * spacing.letter);
+        }
         let shaped = |text: &str| expanded_width(&layout(text), text, tab_stop);
         // `text` starts at buffer offset `start` and is drawn in `spans` where they cover it.
         let styled = |text: &str, start: usize, spans: &[FontSpan]| {
@@ -946,7 +973,7 @@ impl TextWrapper {
                         background_color: None,
                         underline: None,
                         strikethrough: None,
-                        spacing: gpui::RunSpacing::default(), // Aspen fork
+                        spacing, // Aspen fork
                     });
                 }
             };
@@ -972,8 +999,10 @@ impl TextWrapper {
             starts.push(layout.width);
             starts
         };
-        // Only wrapping measures text, so an unwrapped editor never pays for the detection.
-        let monospace = if self.wrap_width.is_some() {
+        // Only wrapping measures text, so an unwrapped editor never pays for the detection. Aspen
+        // fork: spaced text is measured by shaping, since the lookups give each character's width
+        // without the room after its cluster.
+        let monospace = if self.wrap_width.is_some() && spacing.letter == 0. {
             if self.monospace.is_none() {
                 self.monospace = Some(MonospaceWidths::cached(
                     &font,
@@ -2228,6 +2257,55 @@ mod tests {
             None,
             platform.text_system(),
         )
+    }
+
+    /// Aspen fork: a field whose letters are spaced wraps its text as it draws it, with the room
+    /// after each cluster, and as before once the spacing is taken away.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn letter_spacing_is_measured_as_drawn() {
+        let cx = shaping_test_context();
+        cx.update(|cx| {
+            let font = test_font();
+            let font_size = px(14.);
+            let value = "abcd efgh";
+            let text_system = gpui::WindowTextSystem::new(cx.text_system().clone());
+            let spaced = |text: &str| {
+                text_system
+                    .layout_line(
+                        text,
+                        font_size,
+                        &[gpui::TextRun {
+                            len: text.len(),
+                            font: font.clone(),
+                            color: gpui::black(),
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                            spacing: gpui::RunSpacing {
+                                letter: 0.1,
+                                ..gpui::RunSpacing::default()
+                            },
+                        }],
+                        None,
+                    )
+                    .width
+            };
+            let width = shaped_width(value, &font, font_size, cx);
+            assert!(spaced(value) > width, "the text system spaces no letters");
+            let text = Rope::from(value);
+            let mut wrapper = TextWrapper::new(font.clone(), font_size, Some(width));
+            wrapper.update(&text, &(0..0), &text, cx);
+            assert_eq!(wrapper.line(0).unwrap().wrapped_lines.len(), 1);
+            wrapper.set_letter_spacing(0.1, cx);
+            let rows = wrapper.line(0).unwrap().wrapped_lines.to_vec();
+            assert_eq!(rows, vec![0..5, 5..value.len()]);
+            for row in rows {
+                assert!(spaced(&value[row.clone()]) <= width, "{row:?} is wider than {width:?}");
+            }
+            wrapper.set_letter_spacing(0., cx);
+            assert_eq!(wrapper.line(0).unwrap().wrapped_lines.len(), 1);
+        });
     }
 
     #[cfg(target_os = "linux")]

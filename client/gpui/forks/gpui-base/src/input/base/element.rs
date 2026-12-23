@@ -4157,6 +4157,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             self.state.update(cx, |state, cx| {
                 let rows = state.display_map.wrap_row_count();
                 state.display_map.set_font(font, text_size, cx);
+                state
+                    .display_map
+                    .set_letter_spacing(style.letter_spacing, cx); // Aspen fork
                 if state.display_map.wrap_row_count() != rows {
                     state.mode.update_auto_grow(&state.display_map);
                 }
@@ -4245,6 +4248,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         // frames. Scrolling and everything measured from it stay exact.
         let mut stretch = self.state.update(cx, |state, cx| {
             state.display_map.set_font(font, text_size, cx);
+            state
+                .display_map
+                .set_letter_spacing(style.letter_spacing, cx); // Aspen fork
             let tab_size = state.mode.tab_size().tab_size;
             state.display_map.set_tab_size(tab_size, cx);
             state.sync_font_spans(cx);

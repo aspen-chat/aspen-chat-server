@@ -33,6 +33,8 @@ pub struct LineWrapper {
     pub(crate) font_size: Pixels,
     char_widths: CharWidthCache,
     text_buffer: String,
+    /// Aspen fork: room after each grapheme cluster, as [`crate::RunSpacing::letter`] gives it.
+    letter_spacing: Pixels,
 }
 
 /// Cached character widths for one font and size.
@@ -66,7 +68,14 @@ impl LineWrapper {
             font_size,
             char_widths,
             text_buffer: String::new(),
+            letter_spacing: px(0.),
         }
+    }
+
+    /// Aspen fork: counts `letter_spacing` after each grapheme cluster of the text it wraps, as a
+    /// line laid out with [`crate::RunSpacing::letter`] takes it.
+    pub fn set_letter_spacing(&mut self, letter_spacing: Pixels) {
+        self.letter_spacing = letter_spacing;
     }
 
     pub(crate) fn into_char_widths(self) -> CharWidthCache {
@@ -93,7 +102,9 @@ impl LineWrapper {
             text_system,
             font_id,
             font_size,
+            letter_spacing,
         } = self;
+        let letter_spacing = *letter_spacing;
         text.clear();
         for fragment in fragments {
             match fragment {
@@ -149,7 +160,13 @@ impl LineWrapper {
                             first_non_whitespace_ix = Some(ix);
                         }
 
+                        // Aspen fork: with the room after the grapheme cluster this starts.
                         width_for_char(c)
+                            + if is_grapheme_boundary {
+                                letter_spacing
+                            } else {
+                                px(0.)
+                            }
                     }
                     WrapBoundaryCandidate::Element {
                         width: element_width,
@@ -788,6 +805,29 @@ mod tests {
     #[test]
     fn test_emergency_wrap_preserves_graphemes() {
         assert_emergency_wrap_preserves_graphemes(&mut build_wrapper());
+    }
+
+    /// Aspen fork: letter spacing is counted once after each grapheme cluster, not after each
+    /// character of one.
+    #[test]
+    fn test_aspen_letter_spacing_wraps() {
+        let mut wrapper = build_wrapper();
+        wrapper.char_widths.ascii.fill(Some(px(1.)));
+        wrapper.char_widths.other.insert('\u{301}', px(1.));
+        let wrapped = |wrapper: &mut LineWrapper, text: &str, width: f32| {
+            let fragments = [LineFragment::text(text)];
+            wrapper
+                .wrap_line(&fragments, px(width), IndentAdjustment::NoIndent)
+                .map(|boundary| boundary.ix)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(wrapped(&mut wrapper, "ab cd", 6.), Vec::<usize>::new());
+        wrapper.set_letter_spacing(px(1.));
+        // Each character is 2 wide with its room: "ab " is 6, and "cd" starts a row.
+        assert_eq!(wrapped(&mut wrapper, "ab cd", 6.), vec![3]);
+        // "x" is 2, and "e" with its accent one cluster, 3.
+        assert_eq!(wrapped(&mut wrapper, "xe\u{301}", 5.), Vec::<usize>::new());
+        assert_eq!(wrapped(&mut wrapper, "xe\u{301}", 4.9), vec![1]);
     }
 
     #[test]

@@ -125,9 +125,11 @@ published, so `git diff <that commit> -- client/gpui/forks/<crate>` is the whole
     clusters' widths (`Clusters::space`), so wrapping, carets, hit tests, and selections count it
     with the cluster it is added to; a run's ends fall on the lines it starts and ends in, at the
     logical start and end of right-to-left text, and the layout cache tells lines apart by their
-    spacing. Where the text system gives no glyph metrics (Windows), no room is added. Upstream has
-    no spacing: text takes its glyphs' advances alone. `clusters::tests` and `spacing_tests` hold
-    it.
+    spacing. Where the text system gives no glyph metrics (Windows), no room is added. A
+    `LineWrapper` counts the room its `set_letter_spacing` gives after each grapheme cluster, for
+    those that wrap text measured character by character. Upstream has no spacing: text takes its
+    glyphs' advances alone. `clusters::tests`, `spacing_tests`, and
+    `line_wrapper::tests::test_aspen_letter_spacing_wraps` hold it.
   - What is drawn over the window (`deferred`: a dialog, a menu, a popover) is painted in the text
     style it was laid out in (`Window::paint_deferred_draws`). 0.3.0 lays it out in the style of the
     element that deferred it but paints it in none, and text is aligned as it is painted, so in a
@@ -819,9 +821,12 @@ rm Cargo.lock
     the app's layout direction is right to left, so in a left-to-right app Right moves backwards
     through a right-to-left paragraph's drawing;
   - a field's text takes the room its style's letter spacing gives it (`TextStyle::run_spacing`,
-    from the `gpui` fork). The runs it shapes for other things (line numbers, invisibles,
-    completions, a code editor's measurements and wrapping) take none (`RunSpacing::default()`), so
-    a field that wraps is measured unspaced.
+    from the `gpui` fork), and a field that wraps measures its lines with it
+    (`TextWrapper::set_letter_spacing`): by shaping, rather than its lookups of each character's
+    width, and in a line holding inline elements by the `gpui` fork's `LineWrapper` letter spacing,
+    where the text system draws the spacing. The runs it shapes for other things (line numbers,
+    invisibles, completions) take none (`RunSpacing::default()`).
+    `text_wrapper::tests::letter_spacing_is_measured_as_drawn` holds it.
 
   And in the input's spelling (`src/input/base/spelling.rs`), which upstream checks only in an input
   given a checker, at once:
