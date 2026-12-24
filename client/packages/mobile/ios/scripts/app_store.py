@@ -3,7 +3,8 @@
 App Store Connect, where it becomes a TestFlight build. CI runs it for each push to `main`.
 
     client/packages/mobile/ios/scripts/app_store.py --profile app.mobileprovision \\
-        --profile notifications.mobileprovision --build-number 123.1 [--certificate dist.p12] \\
+        --profile notifications.mobileprovision --profile broadcast.mobileprovision \\
+        --build-number 123.1 [--certificate dist.p12] \\
         [--relay https://relay.example] [--upload --api-key AuthKey_X.p8 --api-key-id X \\
         --api-issuer UUID] [--out DIR]
 
@@ -13,10 +14,10 @@ make a new development certificate on every run: the Apple Distribution identity
 `--certificate`, a `.p12` whose password is `ASPEN_CERTIFICATE_PASSWORD`, imported into a
 keychain of its own that is deleted afterwards, or without it from the keychains already
 searched. Each `--profile` is an App Store provisioning profile, matched to the target it signs
-by the bundle id it names; there must be one for the app and one for its notification service
-extension, and each must hold the identity's certificate.
+by the bundle id it names; there must be one for the app and one for each of its extensions
+(`BUNDLES`), and each must hold the identity's certificate.
 
-`--build-number` is the bundle version both bundles carry, which must grow with each upload of
+`--build-number` is the bundle version every bundle carries, which must grow with each upload of
 one marketing version. `--relay` is the push relay the build names (`AspenPushRelay`, see
 `spec/push.md`); without it, or given empty, the build names the project's own,
 `https://notify.aspen-chat.com`. The archive and the exported `.ipa` are
@@ -41,8 +42,13 @@ from pathlib import Path
 IOS = Path(__file__).resolve().parent.parent
 REPO = IOS.parents[3]
 TEAM = "L2GS25U79G"
-BUNDLES = {"com.aspen-chat.client", "com.aspen-chat.client.notifications"}
-"""The app and its notification service extension, the bundles an archive of `App` signs."""
+BUNDLES = {
+    "com.aspen-chat.client",
+    "com.aspen-chat.client.notifications",
+    "com.aspen-chat.client.broadcast",
+}
+"""The app, its notification service extension, and its broadcast upload extension: the bundles
+an archive of `App` signs."""
 PROFILE_DIRECTORIES = [
     Path.home() / "Library" / "Developer" / "Xcode" / "UserData" / "Provisioning Profiles",
     Path.home() / "Library" / "MobileDevice" / "Provisioning Profiles",

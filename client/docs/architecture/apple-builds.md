@@ -14,6 +14,7 @@ to TestFlight.
 | The jobs                                      | `desktop-macos`, `desktop-macos-signed`, `ios`, and `ios-testflight` in `.github/workflows/ci.yml` |
 | Stapling the notarized dmgs                   | `.github/workflows/notarized-dmg.yml`                                                              |
 | Signing the dmg                               | `mac` in `packages/desktop/electron-builder.signed.mjs`                                            |
+| What a signature of ours must be              | `packages/desktop/build/developer-id.req`                                                          |
 | Which files of the app get signatures         | `packages/desktop/scripts/sign-mac.mjs`, and `mac.signIgnore` in `electron-builder.yml`            |
 | Archiving, signing, and uploading the iOS app | `packages/mobile/ios/scripts/app_store.py`                                                         |
 
@@ -51,9 +52,9 @@ with `notarytool submit` and keeps the dmgs with `submissions.json`, their submi
 `desktop-macos-unstapled` made by a `push` to this repository's `main` running its own `ci.yml`: a
 pull request's run uses the pull request's `ci.yml`, which can upload an artifact of that name, and
 a fork's `main` has the same branch name. It takes only the dmgs `submissions.json` names, and only
-once each, and the app inside it, carries the Developer ID Application identity of team
-`L2GS25U79G`, since a dmg someone else signed and notarized would staple and pass Gatekeeper just
-the same. Then it asks the service about each submission:
+once each, and the app inside it, meets `packages/desktop/build/developer-id.req`, a Developer ID
+Application certificate of team `L2GS25U79G`, since a dmg someone else signed and notarized would
+staple and pass Gatekeeper just the same. Then it asks the service about each submission:
 
 - **Accepted:** it staples each dmg, checks the ticket and what Gatekeeper says of the dmg and of
   the app inside it, and keeps the dmgs as `desktop-macos-notarized-<CI run id>`.
@@ -73,13 +74,13 @@ The signing jobs take their secrets from the GitHub Environment `apple-signing`,
 may use. **Why:** a pull request's code is not reviewed when it runs, and whatever is signed carries
 the publisher's name.
 
-| Secret                                         | What it holds                                                                                                                                                         |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `APPLE_API_KEY`                                | An App Store Connect API key's `.p8` file, with the Developer role. It notarizes the dmgs and uploads to TestFlight                                                   |
-| `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`         | That key's ID and its issuer's                                                                                                                                        |
-| `MAC_CERT_P12`, `MAC_CERT_PASSWORD`            | The Developer ID Application certificate and its key as a base64 `.p12`, and the file's password                                                                      |
-| `IOS_CERT_P12`, `IOS_CERT_PASSWORD`            | The Apple Distribution certificate and its key in the same form                                                                                                       |
-| `IOS_PROFILE_APP`, `IOS_PROFILE_NOTIFICATIONS` | The App Store provisioning profiles for `com.aspen-chat.client` and `com.aspen-chat.client.notifications`, base64, each made with that Apple Distribution certificate |
+| Secret                                                                  | What it holds                                                                                                                                                                                             |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APPLE_API_KEY`                                                         | An App Store Connect API key's `.p8` file, with the Developer role. It notarizes the dmgs and uploads to TestFlight                                                                                       |
+| `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`                                  | That key's ID and its issuer's                                                                                                                                                                            |
+| `MAC_CERT_P12`, `MAC_CERT_PASSWORD`                                     | The Developer ID Application certificate and its key as a base64 `.p12`, and the file's password                                                                                                          |
+| `IOS_CERT_P12`, `IOS_CERT_PASSWORD`                                     | The Apple Distribution certificate and its key in the same form                                                                                                                                           |
+| `IOS_PROFILE_APP`, `IOS_PROFILE_NOTIFICATIONS`, `IOS_PROFILE_BROADCAST` | The App Store provisioning profiles for `com.aspen-chat.client`, `com.aspen-chat.client.notifications`, and `com.aspen-chat.client.broadcast`, base64, each made with that Apple Distribution certificate |
 
 Two repository variables, which are not secret:
 
@@ -88,12 +89,24 @@ Two repository variables, which are not secret:
 | `TESTFLIGHT_UPLOAD` | `true` sends each `main` build to App Store Connect. Anything else exports the signed `.ipa` and keeps it |
 | `ASPEN_PUSH_RELAY`  | The relay the iOS build names (`spec/push.md`). Unset, the project's own, `https://notify.aspen-chat.com` |
 
-When a certificate is renewed, its profiles must be made again with the new one, and all three
-secrets replaced. `app_store.py` names the profile that has expired or lacks the identity's
-certificate. A profile also fixes the capabilities its App ID had when it was made: when the app
-gains an entitlement (Declared Age Range, for the age gate), the capability is turned on for the App
-ID in the developer portal, the profile made again, and its secret replaced, or the archive fails
-saying the profile does not include it.
+When the Apple Distribution certificate is renewed, the three profiles must be made again with the
+new one, and its secrets and theirs replaced. `app_store.py` names the profile that has expired or
+lacks the identity's certificate. A profile also fixes the capabilities its App ID had when it was
+made: when the app gains an entitlement (Declared Age Range, for the age gate), the capability is
+turned on for the App ID in the developer portal, the profile made again, and its secret replaced,
+or the archive fails saying the profile does not include it.
+
+Each App ID has the capabilities its target's entitlements file asks for, and no others:
+
+| App ID                                | Capabilities                                                                       | Entitlements file                                                    |
+| ------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `com.aspen-chat.client`               | Push Notifications, App Groups (`group.com.aspen-chat.client`), Declared Age Range | `App/App/App.entitlements`                                           |
+| `com.aspen-chat.client.notifications` | none                                                                               | `App/AspenNotificationService/AspenNotificationService.entitlements` |
+| `com.aspen-chat.client.broadcast`     | App Groups (`group.com.aspen-chat.client`)                                         | `App/AspenBroadcast/AspenBroadcast.entitlements`                     |
+
+The keychain access group the app and the notification service extension share
+(`$(AppIdentifierPrefix)com.aspen-chat.client.push`) needs no capability: a group under the team's
+own prefix is allowed to every App ID of the team.
 
 ## The iOS App Store build
 
@@ -104,7 +117,7 @@ few.
 What it does:
 
 1. It reads each profile, checks that it is an App Store profile of team `L2GS25U79G`, for one of
-   the two bundles, and not expired, and installs it.
+   the three bundles, and not expired, and installs it.
 2. It imports the `.p12` into a keychain of its own, deleted at the end. Without `--certificate` it
    uses the identities already in the keychains, for archiving from a Mac where they are.
 3. It archives the `App` scheme. A generated xcconfig gives each target the profile of its own
@@ -113,8 +126,8 @@ What it does:
 4. It exports for `app-store-connect`, uploading with the API key when given `--upload`.
 
 The build number is `<run number>.<attempt>`, so each upload of a version is greater than the last.
-The extension's `Info.plist` carries the app's version and build number: App Store Connect refuses
-an app whose extension's differ.
+Each extension's `Info.plist` carries the app's version and build number: App Store Connect refuses
+an app whose extensions' differ.
 
 The app's `Info.plist` answers App Store Connect's export compliance question
 (`ITSAppUsesNonExemptEncryption`, false), so builds go to TestFlight without being asked. The app's
