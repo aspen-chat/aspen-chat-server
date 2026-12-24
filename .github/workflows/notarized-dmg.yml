@@ -77,6 +77,12 @@ jobs:
       run:
         working-directory: dmgs
     steps:
+      # Only the requirement the dmgs are checked against, from this workflow's own commit.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: client/packages/desktop/build/developer-id.req
+          sparse-checkout-cone-mode: false
+          path: source
       - uses: actions/download-artifact@v8
         with:
           name: desktop-macos-unstapled
@@ -88,14 +94,10 @@ jobs:
       # a dmg someone else signed and notarized would otherwise be stapled and kept as ours.
       - name: Check that each dmg submissions.json names is signed by us
         run: |
-          requirement='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "L2GS25U79G"'
+          requirement="$GITHUB_WORKSPACE/source/client/packages/desktop/build/developer-id.req"
           signed_by_us() {
-            codesign --verify --strict --verbose=2 --test-requirement="=$requirement" "$@"
-            details="$(codesign -dvv "${@: -1}" 2>&1)"
-            echo "$details" | grep -q '^Authority=Developer ID Application: Jacob Kiesel (L2GS25U79G)$' \
-              || { echo "${*: -1} is not signed with the Developer ID Application identity"; exit 1; }
-            echo "$details" | grep -q '^TeamIdentifier=L2GS25U79G$' \
-              || { echo "${*: -1} is not signed by team L2GS25U79G"; exit 1; }
+            codesign --verify --strict --verbose=2 --test-requirement="$requirement" "$@" \
+              || { echo "${*: -1} is not signed with our Developer ID Application identity"; exit 1; }
           }
           mkdir ../stapled
           names="$(jq -r '.[].dmg' submissions.json)"

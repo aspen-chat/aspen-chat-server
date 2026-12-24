@@ -765,9 +765,13 @@ jobs:
           # shellcheck disable=SC2086
           security list-keychains -d user -s "$keychain" $searched
           security find-identity -v -p codesigning "$keychain"
-          identity="$(security find-identity -v -p codesigning "$keychain" \
-            | sed -n 's/.*) \([0-9A-F]\{40\}\) "Developer ID Application: Jacob Kiesel (L2GS25U79G)"$/\1/p')"
-          [ -n "$identity" ] || { echo "The .p12 holds no valid Developer ID Application identity"; exit 1; }
+          # The keychain holds only the .p12's identity; the next step checks what it signed
+          # against build/developer-id.req, so one of another kind or team fails there.
+          identities="$(security find-identity -v -p codesigning "$keychain" \
+            | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) ".*"$/\1/p')"
+          [ "$(printf '%s' "$identities" | grep -c .)" = 1 ] \
+            || { echo "The .p12 holds no valid identity, or more than one"; exit 1; }
+          identity="$identities"
           for dmg in *.dmg; do
             codesign --sign "$identity" --timestamp --keychain "$keychain" "$dmg"
           done
@@ -781,10 +785,9 @@ jobs:
         working-directory: client/packages/desktop/release
         run: |
           signed_by_us() {
-            details="$(codesign -dvv "$1" 2>&1)"
-            echo "$details" | grep -q '^Authority=Developer ID Application: Jacob Kiesel (L2GS25U79G)$' \
-              || { echo "$1 is not signed with the Developer ID Application identity"; exit 1; }
-            echo "$details" | grep -q '^Timestamp=' || { echo "$1's signature has no timestamp"; exit 1; }
+            codesign --verify --strict --test-requirement=../build/developer-id.req "$1" \
+              || { echo "$1 is not signed with our Developer ID Application identity"; exit 1; }
+            codesign -dvv "$1" 2>&1 | grep -q '^Timestamp=' || { echo "$1's signature has no timestamp"; exit 1; }
           }
           for pair in mac-arm64:arm64 mac:x86_64; do
             app="${pair%%:*}/Aspen.app"

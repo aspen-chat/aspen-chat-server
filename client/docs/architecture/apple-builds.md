@@ -14,6 +14,7 @@ to TestFlight.
 | The jobs                                      | `desktop-macos`, `desktop-macos-signed`, `ios`, and `ios-testflight` in `.github/workflows/ci.yml` |
 | Stapling the notarized dmgs                   | `.github/workflows/notarized-dmg.yml`                                                              |
 | Signing the dmg                               | `mac` in `packages/desktop/electron-builder.signed.mjs`                                            |
+| What a signature of ours must be              | `packages/desktop/build/developer-id.req`                                                          |
 | Which files of the app get signatures         | `packages/desktop/scripts/sign-mac.mjs`, and `mac.signIgnore` in `electron-builder.yml`            |
 | Archiving, signing, and uploading the iOS app | `packages/mobile/ios/scripts/app_store.py`                                                         |
 
@@ -51,9 +52,9 @@ with `notarytool submit` and keeps the dmgs with `submissions.json`, their submi
 `desktop-macos-unstapled` made by a `push` to this repository's `main` running its own `ci.yml`: a
 pull request's run uses the pull request's `ci.yml`, which can upload an artifact of that name, and
 a fork's `main` has the same branch name. It takes only the dmgs `submissions.json` names, and only
-once each, and the app inside it, carries the Developer ID Application identity of team
-`L2GS25U79G`, since a dmg someone else signed and notarized would staple and pass Gatekeeper just
-the same. Then it asks the service about each submission:
+once each, and the app inside it, meets `packages/desktop/build/developer-id.req`, a Developer ID
+Application certificate of team `L2GS25U79G`, since a dmg someone else signed and notarized would
+staple and pass Gatekeeper just the same. Then it asks the service about each submission:
 
 - **Accepted:** it staples each dmg, checks the ticket and what Gatekeeper says of the dmg and of
   the app inside it, and keeps the dmgs as `desktop-macos-notarized-<CI run id>`.

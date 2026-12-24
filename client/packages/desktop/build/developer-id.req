@@ -1,0 +1,13 @@
+/*
+ * The code signing requirement every macOS build Aspen publishes meets: a Developer ID Application
+ * certificate of Aspen's Apple team, chained to Apple's root. CI checks the apps and dmgs it signs
+ * against it (`desktop-macos-signed` in `ci.yml`), and `notarized-dmg.yml` checks it before
+ * stapling. It names the team, not the certificate, so a renewed certificate meets it too.
+ *
+ * 1.2.840.113635.100.6.2.6 marks the Developer ID intermediate, 1.2.840.113635.100.6.1.13 a
+ * Developer ID Application leaf, and a leaf's OU is its team.
+ */
+anchor apple generic
+    and certificate 1[field.1.2.840.113635.100.6.2.6]
+    and certificate leaf[field.1.2.840.113635.100.6.1.13]
+    and certificate leaf[subject.OU] = "L2GS25U79G"
