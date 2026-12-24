@@ -306,34 +306,18 @@ impl TlsParams {
 /// both forms as tokio-postgres does.
 fn take_tls_params(url: &str) -> Result<(String, TlsParams), Error> {
     let mut tls = TlsParams::default();
-    if let Some(rest) = ["postgres://", "postgresql://"]
-        .iter()
-        .find_map(|prefix| url.strip_prefix(prefix))
-    {
-        // Credentials end at the first `@`, and the parameters start at the first `?` after.
-        let after_credentials = rest.find('@').map_or(0, |at| at + 1);
-        let Some(query_start) = rest[after_credentials..]
-            .find('?')
-            .map(|q| url.len() - rest.len() + after_credentials + q)
-        else {
+    if let Some(split) = split_url(url) {
+        let Some(query) = split.query else {
             return Ok((url.into(), tls));
         };
         let mut kept = Vec::new();
-        for pair in url[query_start + 1..].split('&') {
-            let decode = |s: &str| {
-                percent_encoding::percent_decode_str(s)
-                    .decode_utf8()
-                    .map(String::from)
-                    .map_err(|_| Error::Syntax("a parameter is not UTF-8 once decoded"))
-            };
-            let Some((key, value)) = pair.split_once('=') else {
-                return Err(Error::Syntax("a parameter has no `=`"));
-            };
-            if !tls.take(&decode(key)?, decode(value)?) {
+        for pair in query.split('&') {
+            let (key, value) = url_param(pair)?;
+            if !tls.take(&key, value) {
                 kept.push(pair);
             }
         }
-        let mut rest = url[..query_start].to_string();
+        let mut rest = split.base.to_string();
         if !kept.is_empty() {
             rest.push('?');
             rest.push_str(&kept.join("&"));
@@ -343,21 +327,109 @@ fn take_tls_params(url: &str) -> Result<(String, TlsParams), Error> {
     let mut rest = String::new();
     for (key, value) in key_value_pairs(url)? {
         if !tls.take(key, value.clone()) {
-            if !rest.is_empty() {
-                rest.push(' ');
-            }
-            rest.push_str(key);
-            rest.push_str("='");
-            for c in value.chars() {
-                if c == '\'' || c == '\\' {
-                    rest.push('\\');
-                }
-                rest.push(c);
-            }
-            rest.push('\'');
+            push_key_value(&mut rest, key, &value);
         }
     }
     Ok((rest, tls))
+}
+
+/// A connection URL cut where its parameters begin.
+struct SplitUrl<'a> {
+    /// Everything before the `?`.
+    base: &'a str,
+    /// Everything after it, `None` without one.
+    query: Option<&'a str>,
+}
+
+/// `url` cut where its parameters begin, read as tokio-postgres reads it; `None` when it is not a
+/// URL but key/value pairs.
+fn split_url(url: &str) -> Option<SplitUrl<'_>> {
+    let rest = ["postgres://", "postgresql://"]
+        .iter()
+        .find_map(|prefix| url.strip_prefix(prefix))?;
+    // Credentials end at the first `@`, and the parameters start at the first `?` after.
+    let after_credentials = rest.find('@').map_or(0, |at| at + 1);
+    Some(
+        match rest[after_credentials..]
+            .find('?')
+            .map(|q| url.len() - rest.len() + after_credentials + q)
+        {
+            Some(query_start) => SplitUrl {
+                base: &url[..query_start],
+                query: Some(&url[query_start + 1..]),
+            },
+            None => SplitUrl {
+                base: url,
+                query: None,
+            },
+        },
+    )
+}
+
+/// One `key=value` parameter of a URL, both decoded.
+fn url_param(pair: &str) -> Result<(String, String), Error> {
+    let decode = |s: &str| {
+        percent_encoding::percent_decode_str(s)
+            .decode_utf8()
+            .map(String::from)
+            .map_err(|_| Error::Syntax("a parameter is not UTF-8 once decoded"))
+    };
+    let Some((key, value)) = pair.split_once('=') else {
+        return Err(Error::Syntax("a parameter has no `=`"));
+    };
+    Ok((decode(key)?, decode(value)?))
+}
+
+/// Appends `key='value'` to key/value pairs, quoted as tokio-postgres reads them.
+fn push_key_value(pairs: &mut String, key: &str, value: &str) {
+    if !pairs.is_empty() {
+        pairs.push(' ');
+    }
+    pairs.push_str(key);
+    pairs.push_str("='");
+    for c in value.chars() {
+        if c == '\'' || c == '\\' {
+            pairs.push('\\');
+        }
+        pairs.push(c);
+    }
+    pairs.push('\'');
+}
+
+/// `url` with `options` put before the server options it already gives, so its own settings of
+/// the same names win.
+fn with_options(url: &str, options: &str) -> Result<String, Error> {
+    let joined = |given: Option<&str>| match given {
+        Some(given) => format!("{options} {given}"),
+        None => options.to_string(),
+    };
+    if let Some(split) = split_url(url) {
+        let mut pairs = Vec::new();
+        let mut given = None;
+        for pair in split.query.into_iter().flat_map(|query| query.split('&')) {
+            match url_param(pair)? {
+                (key, value) if key == "options" => given = Some(value),
+                _ => pairs.push(pair.to_string()),
+            }
+        }
+        let value = joined(given.as_deref());
+        pairs.push(format!(
+            "options={}",
+            percent_encoding::utf8_percent_encode(&value, percent_encoding::NON_ALPHANUMERIC)
+        ));
+        return Ok(format!("{}?{}", split.base, pairs.join("&")));
+    }
+    let mut rest = String::new();
+    let mut given = None;
+    for (key, value) in key_value_pairs(url)? {
+        if key == "options" {
+            given = Some(value);
+        } else {
+            push_key_value(&mut rest, key, &value);
+        }
+    }
+    push_key_value(&mut rest, "options", &joined(given.as_deref()));
+    Ok(rest)
 }
 
 /// Reads libpq's `key = value` form: values bare up to whitespace or single-quoted, with `\`
@@ -467,12 +539,26 @@ fn file<'a>(
     }
 }
 
+/// The server options of every test's connections. A statement still running after a minute is
+/// cancelled, so a test whose statement never finishes fails with PostgreSQL's
+/// `statement_timeout` error instead of hanging: its backend would otherwise go on holding its
+/// locks after the test process is gone, blocking every later run, since PostgreSQL notices a
+/// client has gone only when it next reads from or writes to it. A database whose rows carry
+/// transaction ids past its counter (left by `pg_resetwal` without `-x`) makes a writer wait on
+/// those rows for ever in exactly this way.
+pub const TEST_SESSION_OPTIONS: &str = "-c statement_timeout=60s";
+
 /// The database a test that needs one runs against, `DATABASE_URL`, migrated. Without it the
 /// test is skipped, which it says, but not where `CI` is set: there a test that checks nothing
 /// passes as though it had, so its absence panics.
+///
+/// Its connections run with [`TEST_SESSION_OPTIONS`].
 pub fn test_database_url() -> Option<String> {
     match std::env::var("DATABASE_URL") {
-        Ok(url) => Some(url),
+        Ok(url) => Some(
+            with_options(&url, TEST_SESSION_OPTIONS)
+                .unwrap_or_else(|e| panic!("DATABASE_URL does not parse: {e}")),
+        ),
         Err(_) if std::env::var_os("CI").is_some() => {
             panic!("DATABASE_URL is not set, and CI is, where every database test must run")
         }
@@ -547,6 +633,72 @@ mod tests {
         assert_eq!(config.get_password(), Some(&b"it's a secret"[..]));
         assert!(take_tls_params("host='db").is_err());
         assert!(take_tls_params("host").is_err());
+    }
+
+    #[test]
+    fn puts_options_before_those_a_url_gives() {
+        let options = |url: &str| {
+            let with = with_options(url, "-c statement_timeout=60s").unwrap();
+            let config: tokio_postgres::Config = take_tls_params(&with).unwrap().0.parse().unwrap();
+            (with, config.get_options().map(String::from))
+        };
+        let (url, given) = options("postgres://u:p@db:5432/aspen");
+        assert_eq!(
+            url,
+            "postgres://u:p@db:5432/aspen?options=%2Dc%20statement%5Ftimeout%3D60s"
+        );
+        assert_eq!(given.as_deref(), Some("-c statement_timeout=60s"));
+        let (url, given) = options(
+            "postgres://u:p%3Fw@db/aspen?sslmode=require&options=-c%20statement_timeout%3D5s\
+             &connect_timeout=3",
+        );
+        assert!(
+            url.contains("sslmode=require&connect_timeout=3&options="),
+            "{url}"
+        );
+        assert_eq!(
+            given.as_deref(),
+            Some("-c statement_timeout=60s -c statement_timeout=5s")
+        );
+        let (_, given) = options("host=db user=aspen options='-c search_path=x'");
+        assert_eq!(
+            given.as_deref(),
+            Some("-c statement_timeout=60s -c search_path=x")
+        );
+        let (url, _) = options("host=db");
+        assert_eq!(url, "host='db' options='-c statement_timeout=60s'");
+        assert!(with_options("postgres://db/aspen?options", "-c a=b").is_err());
+    }
+
+    /// Runs against the database `DATABASE_URL` names; without one it checks nothing. A test's
+    /// connection runs with the limit, and a limit `DATABASE_URL` sets itself wins.
+    #[tokio::test]
+    async fn a_tests_connection_limits_each_statement_to_a_minute() {
+        let Some(url) = test_database_url() else {
+            return;
+        };
+        let timeout = |url: String| async move {
+            let mut conn = connect(&url).await.unwrap();
+            diesel::sql_query("SHOW statement_timeout")
+                .get_result::<StatementTimeout>(&mut conn)
+                .await
+                .unwrap()
+                .statement_timeout
+        };
+        assert_eq!(timeout(url).await, "1min");
+        let own = with_options(
+            &std::env::var("DATABASE_URL").unwrap(),
+            "-c statement_timeout=2s",
+        )
+        .unwrap();
+        let own = with_options(&own, TEST_SESSION_OPTIONS).unwrap();
+        assert_eq!(timeout(own).await, "2s");
+    }
+
+    #[derive(diesel::QueryableByName)]
+    struct StatementTimeout {
+        #[diesel(sql_type = diesel::sql_types::Text)]
+        statement_timeout: String,
     }
 
     /// Takes `n`'s digits in each of `bases`, so every combination of choices is one number.
