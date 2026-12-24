@@ -23,16 +23,16 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use support::drive::{linger, save, settle};
 
-/// Red until pressed, then green with its field focused; yellow once "hi" is typed there, and
-/// blue on Escape.
+/// Red until pressed, then green once the press has focused its field, so the driver types only
+/// into a focused field; yellow once "hi" is typed there, and blue on Escape.
 const PAGE: &str = "<!doctype html><style>html,body{margin:0;height:100%;background:red}\
 input{position:absolute;left:0;top:0;width:8px;height:8px;opacity:0.01}</style>
 <input id=field>
 <script>
 const field = document.getElementById('field');
-document.addEventListener('mousedown', () => {
+document.addEventListener('mousedown', () => setTimeout(() => field.focus()));
+field.addEventListener('focus', () => {
   document.body.style.background = 'green';
-  setTimeout(() => field.focus());
 });
 field.addEventListener('input', () => {
   if (field.value === 'hi') document.body.style.background = 'yellow';
@@ -109,8 +109,6 @@ fn main() {
         "the page pressed",
     );
     save(&mut cx, window, &directory, "browser-pressed");
-    // The page focuses its field a moment after the press.
-    linger(&mut cx, window, Duration::from_millis(300));
     cx.update_window(window, |_, window, cx| window.input("hi", cx))
         .unwrap();
     wait_for(
