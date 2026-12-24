@@ -1077,11 +1077,13 @@ jobs:
           printf '%s' "$IOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/distribution.p12"
           printf '%s' "$IOS_PROFILE_APP" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
           printf '%s' "$IOS_PROFILE_NOTIFICATIONS" | base64 --decode > "$RUNNER_TEMP/notifications.mobileprovision"
+          printf '%s' "$IOS_PROFILE_BROADCAST" | base64 --decode > "$RUNNER_TEMP/broadcast.mobileprovision"
           printf '%s' "$APPLE_API_KEY" > "$RUNNER_TEMP/app-store-connect.p8"
         env:
           IOS_CERT_P12: ${{ secrets.IOS_CERT_P12 }}
           IOS_PROFILE_APP: ${{ secrets.IOS_PROFILE_APP }}
           IOS_PROFILE_NOTIFICATIONS: ${{ secrets.IOS_PROFILE_NOTIFICATIONS }}
+          IOS_PROFILE_BROADCAST: ${{ secrets.IOS_PROFILE_BROADCAST }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
       # The build number grows with every run and every attempt of one, as App Store Connect
       # requires of the builds of one version.
@@ -1091,6 +1093,7 @@ jobs:
             --certificate "$RUNNER_TEMP/distribution.p12" \
             --profile "$RUNNER_TEMP/app.mobileprovision" \
             --profile "$RUNNER_TEMP/notifications.mobileprovision" \
+            --profile "$RUNNER_TEMP/broadcast.mobileprovision" \
             --build-number "${{ github.run_number }}.${{ github.run_attempt }}" \
             --relay "$ASPEN_PUSH_RELAY" \
             --api-key "$RUNNER_TEMP/app-store-connect.p8" \

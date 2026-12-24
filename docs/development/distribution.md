@@ -119,9 +119,11 @@ The Windows build is signed by BitCrafters LLC from its first release. An instal
 updates only from the publishers `signing.json` lists, so moving to another publisher takes one
 release that lists both, signed by the old, before any signed by the new.
 
-The Apple builds are signed today by Jacob Kiesel as an individual (Apple team `L2GS25U79G`), and
-move to Bitcrafters. A new Apple team changes the Team ID, and an installed app cannot update to one
-signed by another team; people would reinstall once. Moving before the first public dmg avoids that.
+The Apple builds are signed by Bitcrafters LLC's Apple team, `L2GS25U79G`. The team was Jacob
+Kiesel's own account until Apple converted it to the company's, which kept its Team ID, so builds
+signed before and after update into each other; only the name on a certificate differs, Jacob Kiesel
+on those made before the conversion and BITCRAFTERS LLC on those made since. An installed app cannot
+update to one signed by another team, so moving to a new team would make people reinstall once.
 
 The libobs files shipped on Windows and macOS are the OBS Project's own signed releases and are
 never re-signed (`scripts/check-libobs.mjs`); on macOS the helper takes them under
