@@ -26,6 +26,8 @@
 //!   made, withdrawn, expired, and accepted, one peer connection with a data channel per
 //!   transfer, the relay's credentials, chunked sending with progress, cancelling, and the
 //!   verdict, with the files themselves read and written through `files`, a chunk at a time.
+//! - `answer`: what the engine sets in its own answer before applying it: `stereo=1` on a
+//!   share's sound, which the platform's WebRTC would otherwise decode in mono.
 //! - `signalling`: typed frames over a `Socket`, and the signalling address of a voice server.
 //! - `api`: the REST calls a call makes.
 //! - `bindings`: the engine as Swift and Kotlin reach it, through UniFFI: what crosses as it
@@ -40,6 +42,7 @@
 #[cfg(feature = "bindings")]
 uniffi::setup_scaffolding!();
 
+pub mod answer;
 pub mod api;
 #[cfg(feature = "bindings")]
 pub mod bindings;

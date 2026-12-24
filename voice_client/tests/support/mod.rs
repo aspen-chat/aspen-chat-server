@@ -384,6 +384,21 @@ impl FakeServer {
     }
 }
 
+/// The answer a fake peer connection makes once it has seen `mids`: a description the engine can
+/// read, each section with an Opus payload type of its own (96 on), as a voice server that gives
+/// a share's sound its own type is answered.
+pub fn answer_of(mids: &[&str]) -> String {
+    let mut sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=answer\r\nt=0 0\r\n".to_string();
+    for (at, mid) in mids.iter().enumerate() {
+        let pt = 96 + at;
+        sdp.push_str(&format!(
+            "m=audio 9 UDP/TLS/RTP/SAVPF {pt}\r\na=mid:{mid}\r\na=rtpmap:{pt} opus/48000/2\r\n\
+             a=fmtp:{pt} minptime=10;useinbandfec=1\r\n"
+        ));
+    }
+    sdp
+}
+
 pub fn sdp_of(sections: &[Section]) -> String {
     let mids: Vec<&str> = sections.iter().map(|s| s.mid.as_str()).collect();
     format!("v=0 mids={}", mids.join(","))
@@ -665,7 +680,8 @@ impl PeerConnection for FakePeerConnection {
     async fn create_answer(&self) -> Result<String, PeerConnectionError> {
         self.op(Op::CreateAnswer);
         let inner = self.inner.lock().unwrap();
-        Ok(format!("answer mids={}", inner.mids.join(",")))
+        let mids: Vec<&str> = inner.mids.iter().map(String::as_str).collect();
+        Ok(answer_of(&mids))
     }
 
     async fn set_local_description(

@@ -20,6 +20,7 @@
 //! the peer connection's state changes, and the timers all arrive as events on one queue, so no
 //! lock guards the call's state and every handler sees the whole of it.
 
+use crate::answer::stereo_answer;
 use crate::api::{Api, ApiError, Candidate, Credentials, JoinOffer};
 use crate::files::Files;
 use crate::outside::{CaptureOffer, Outside};
@@ -352,6 +353,19 @@ impl Link {
 struct Peer {
     id: u64,
     pc: Arc<dyn PeerConnection>,
+}
+
+/// The answer `peer` applies to an offer of `sections`: its platform's, with a share's sound
+/// answered in stereo (`answer::stereo_answer`).
+async fn answer_to(peer: &Peer, sections: &[Section]) -> Result<String, PeerConnectionError> {
+    let share_sound: Vec<&str> = sections
+        .iter()
+        .filter(|s| matches!(s.content, SectionContent::ShareAudio { .. }))
+        .map(|s| s.mid.as_str())
+        .collect();
+    let answer = peer.pc.create_answer().await?;
+    stereo_answer(&answer, &share_sound)
+        .map_err(|e| PeerConnectionError(format!("the answer could not be read: {e}")))
 }
 
 struct Forwarder {
@@ -2436,7 +2450,7 @@ impl Call {
                     }
                 }
             }
-            let answer = peer.pc.create_answer().await?;
+            let answer = answer_to(&peer, &sections).await?;
             peer.pc
                 .set_local_description(SessionDescription {
                     kind: DescriptionKind::Answer,
@@ -2666,7 +2680,7 @@ impl Call {
                     }
                 }
             }
-            let answer = peer.pc.create_answer().await?;
+            let answer = answer_to(&peer, &sections).await?;
             peer.pc
                 .set_local_description(SessionDescription {
                     kind: DescriptionKind::Answer,

@@ -634,7 +634,7 @@ async fn the_microphone_is_sent_once_its_section_is_offered_and_muting_takes_it_
             Op::SetDirection("1".to_string(), Direction::SendOnly),
             Op::ReplaceTrack("1".to_string(), Some(mic())),
             Op::CreateAnswer,
-            Op::SetLocal("answer mids=0,1".to_string()),
+            Op::SetLocal(answer_of(&["0", "1"])),
         ]
     );
     assert_eq!(
@@ -642,7 +642,7 @@ async fn the_microphone_is_sent_once_its_section_is_offered_and_muting_takes_it_
         vec![ClientMessage::Answer {
             connection: ConnectionKind::Call,
             revision: 2,
-            sdp: "answer mids=0,1".to_string()
+            sdp: answer_of(&["0", "1"])
         }]
     );
     assert_eq!(w.state().sources.len(), 1);
@@ -1010,7 +1010,19 @@ async fn watching_gives_a_section_for_each_video_and_a_shares_sound_has_its_own_
     assert_eq!(state.videos[1].track, pc.received("3"));
     assert_eq!(state.share_audio[0].user, bob);
     assert_eq!(state.share_audio[0].track, pc.received("2"));
-    assert!(pc.ops().contains(&Op::SetVolume("2".to_string(), 0.5)));
+    let ops = pc.ops();
+    assert!(ops.contains(&Op::SetVolume("2".to_string(), 0.5)));
+    // The share's sound is answered in stereo, the rest as the platform answered them.
+    let stereo = answer_of(&["0", "1", "2", "3"]).replace(
+        "a=fmtp:98 minptime=10;useinbandfec=1",
+        "a=fmtp:98 minptime=10;useinbandfec=1;stereo=1",
+    );
+    assert!(ops.contains(&Op::SetLocal(stereo.clone())), "{ops:?}");
+    assert!(a.received().contains(&ClientMessage::Answer {
+        connection: ConnectionKind::Call,
+        revision: 2,
+        sdp: stereo,
+    }));
     w.send(Command::SetUserMuted {
         user: bob,
         source: MediaSource::ScreenAudio,

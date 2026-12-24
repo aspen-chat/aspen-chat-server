@@ -295,6 +295,7 @@ the other's files or both run the same vectors.
   | `spec/code_highlight_vectors.json`              | `core/src/code_highlight/tests.rs`                                                        | `packages/app/src/features/messages/codeHighlightVectors.test.ts`                                                                 |
   | `spec/send_refusal_vectors.json`                | the call engine's `voice_client/tests/send_refusal_vectors.rs`, at the repository's root  | `packages/protocol/test/sendRefusalVectors.test.ts`                                                                               |
   | `spec/file_transfer_vectors.json`               | the call engine's `voice_client/tests/file_transfer_vectors.rs`, at the repository's root | `packages/protocol/src/transfers.test.ts`                                                                                         |
+  | `spec/stereo_answer_vectors.json`               | the call engine's `voice_client/tests/stereo_answer_vectors.rs`, at the repository's root | `packages/protocol/test/stereoAnswerVectors.test.ts`                                                                              |
   | `spec/game_capture_vectors.json`                | `core/src/game_capture/tests.rs`                                                          | `packages/desktop/src/main/captureReplies.test.ts`, `captureKinds.test.ts`, `packages/app/src/features/voice/gameCapture.test.ts` |
 
 ## Reads an event asks for

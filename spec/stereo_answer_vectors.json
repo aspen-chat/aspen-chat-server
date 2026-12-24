@@ -1,0 +1,134 @@
+{
+  "description": "The call engine's answer as it is applied (voice_client::answer::stereo_answer) and the web client's (stereoAnswer in client/packages/protocol/src/stereoAnswer.ts): stereo=1 on the Opus payload type of each section carrying a share's sound, where no other section has that type (docs/architecture/voice/signalling.md, Codecs). answer: the answer as WebRTC wrote it. shareSound: the a=mid of each section carrying a share's sound. opusFmtp: for each section by its a=mid, each payload type's format parameters after, in order, or null where it has no a=fmtp. Every other line of the answer is unchanged.",
+  "cases": [
+    {
+      "name": "a share's sound under a payload type of its own is answered in stereo",
+      "answer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1 2\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:1\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=sendonly\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=ssrc:1001 cname:Wq4u0Mhd3TLz1k7p\r\na=msid:- 7a1c0e2b-6f1d-4a49-9a0c-3e5b8d2c4f61\r\nm=audio 9 UDP/TLS/RTP/SAVPF 109\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:2\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:109 opus/48000/2\r\na=rtcp-fb:109 transport-cc\r\na=fmtp:109 minptime=10;useinbandfec=1\r\n",
+      "shareSound": [
+        "2"
+      ],
+      "opusFmtp": {
+        "0": {
+          "111": "minptime=10;useinbandfec=1"
+        },
+        "1": {
+          "111": "minptime=10;useinbandfec=1"
+        },
+        "2": {
+          "109": "minptime=10;useinbandfec=1;stereo=1"
+        }
+      }
+    },
+    {
+      "name": "every section of a share's sound, sharing its payload type with each other alone",
+      "answer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1 2\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 109\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:1\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:109 opus/48000/2\r\na=rtcp-fb:109 transport-cc\r\na=fmtp:109 minptime=10;useinbandfec=1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 109\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:2\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:109 opus/48000/2\r\na=rtcp-fb:109 transport-cc\r\na=fmtp:109 minptime=10;useinbandfec=1\r\n",
+      "shareSound": [
+        "1",
+        "2"
+      ],
+      "opusFmtp": {
+        "0": {
+          "111": "minptime=10;useinbandfec=1"
+        },
+        "1": {
+          "109": "minptime=10;useinbandfec=1;stereo=1"
+        },
+        "2": {
+          "109": "minptime=10;useinbandfec=1;stereo=1"
+        }
+      }
+    },
+    {
+      "name": "a voice server that offers a share's sound under its microphones' type is answered as written",
+      "answer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1 2\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:1\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=sendonly\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\na=ssrc:1001 cname:Wq4u0Mhd3TLz1k7p\r\na=msid:- 7a1c0e2b-6f1d-4a49-9a0c-3e5b8d2c4f61\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:2\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\n",
+      "shareSound": [
+        "2"
+      ],
+      "opusFmtp": {
+        "0": {
+          "111": "minptime=10;useinbandfec=1"
+        },
+        "1": {
+          "111": "minptime=10;useinbandfec=1"
+        },
+        "2": {
+          "111": "minptime=10;useinbandfec=1"
+        }
+      }
+    },
+    {
+      "name": "a stereo parameter already there is set rather than repeated",
+      "answer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 109\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:1\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:109 opus/48000/2\r\na=rtcp-fb:109 transport-cc\r\na=fmtp:109 minptime=10;stereo=0;useinbandfec=1\r\n",
+      "shareSound": [
+        "1"
+      ],
+      "opusFmtp": {
+        "0": {
+          "111": "minptime=10;useinbandfec=1"
+        },
+        "1": {
+          "109": "minptime=10;stereo=1;useinbandfec=1"
+        }
+      }
+    },
+    {
+      "name": "a payload type without format parameters is given them",
+      "answer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 109\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:1\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:109 opus/48000/2\r\na=rtcp-fb:109 transport-cc\r\n",
+      "shareSound": [
+        "1"
+      ],
+      "opusFmtp": {
+        "0": {
+          "111": "minptime=10;useinbandfec=1"
+        },
+        "1": {
+          "109": "stereo=1"
+        }
+      }
+    },
+    {
+      "name": "only Opus is set, whatever the case of its name",
+      "answer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 109 9\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:1\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:109 OPUS/48000/2\r\na=rtcp-fb:109 transport-cc\r\na=fmtp:109 minptime=10;useinbandfec=1\r\na=rtpmap:9 G722/8000\r\na=rtcp-fb:9 transport-cc\r\n",
+      "shareSound": [
+        "1"
+      ],
+      "opusFmtp": {
+        "0": {
+          "111": "minptime=10;useinbandfec=1"
+        },
+        "1": {
+          "109": "minptime=10;useinbandfec=1;stereo=1",
+          "9": null
+        }
+      }
+    },
+    {
+      "name": "an answer that says stereo already, its a=fmtp before its a=rtpmap, as Firefox writes it",
+      "answer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=fmtp:111 maxplaybackrate=48000;stereo=1;useinbandfec=1\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\nm=audio 9 UDP/TLS/RTP/SAVPF 109\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:1\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=fmtp:109 maxplaybackrate=48000;stereo=1;useinbandfec=1\r\na=rtpmap:109 opus/48000/2\r\na=rtcp-fb:109 transport-cc\r\n",
+      "shareSound": [
+        "1"
+      ],
+      "opusFmtp": {
+        "0": {
+          "111": "maxplaybackrate=48000;stereo=1;useinbandfec=1"
+        },
+        "1": {
+          "109": "maxplaybackrate=48000;stereo=1;useinbandfec=1"
+        }
+      }
+    },
+    {
+      "name": "no section named, no change",
+      "answer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\na=extmap-allow-mixed\r\na=msid-semantic: WMS\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:0\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=rtcp-fb:111 transport-cc\r\na=fmtp:111 minptime=10;useinbandfec=1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 109\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:Hx7c\r\na=ice-pwd:9bq3HvqwcVd9tFpJ5xg2aWkD\r\na=ice-options:trickle\r\na=fingerprint:sha-256 4A:3B:71:0E:5C:9D:22:AF:61:08:B3:7E:15:C4:90:2D:6F:A8:33:E1:5B:07:C2:9A:48:D6:11:F3:8E:7C:20:B5\r\na=setup:active\r\na=mid:1\r\na=extmap:1 urn:ietf:params:rtp-hdrext:ssrc-audio-level\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\na=recvonly\r\na=rtcp-mux\r\na=rtpmap:109 opus/48000/2\r\na=rtcp-fb:109 transport-cc\r\na=fmtp:109 minptime=10;useinbandfec=1\r\n",
+      "shareSound": [],
+      "opusFmtp": {
+        "0": {
+          "111": "minptime=10;useinbandfec=1"
+        },
+        "1": {
+          "109": "minptime=10;useinbandfec=1"
+        }
+      }
+    }
+  ]
+}

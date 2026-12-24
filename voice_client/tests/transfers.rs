@@ -369,7 +369,7 @@ async fn an_accepted_file_is_written_where_the_receiver_chose_as_it_arrives() {
     let ops = pc.ops();
     assert_eq!(ops[0], Op::SetRemote("their offer".to_string()));
     assert_eq!(ops[1], Op::CreateAnswer);
-    assert!(matches!(&ops[2], Op::SetLocal(sdp) if sdp.starts_with("answer")));
+    assert_eq!(ops[2], Op::SetLocal(answer_of(&[])));
     let sent = signals_sent(&server.received());
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, alice);

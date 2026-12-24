@@ -250,6 +250,14 @@ The server edits format parameters into its offers per section, where str0m sets
 | Sending `screenAudio`     | `stereo=1`, `sprop-stereo=1`, `usedtx=0`, `maxaveragebitrate=128000` |
 | Receiving a share's sound | `stereo=1`, `sprop-stereo=1`                                         |
 
+A receiver decodes each section by its own answer, which a browser and the platforms' WebRTC write
+without the offer's `stereo=1`. Every client sets `stereo=1` on the share's sound's payload type in
+its own answer before applying it (the web client's `stereoAnswer`, the call engine's
+`voice_client::answer`; `spec/stereo_answer_vectors.json` holds them together), where no other
+section of the answer has that payload type: sections bundled on one transport give a payload type
+one configuration across all of them (RFC 8843 §7.1), so a share's sound offered under the payload
+type its microphones also have is answered as written, and decoded in mono.
+
 VP8 comes first, so a browser sending video sends VP8. See [design notes](design-notes.md#media).
 
 ## Mute and deafen

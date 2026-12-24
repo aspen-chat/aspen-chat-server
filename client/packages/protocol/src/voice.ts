@@ -44,6 +44,7 @@ import {
   type TransferMode,
 } from "./transfers";
 import { Signal, VoiceServerError } from "./signalSocket";
+import { stereoAnswer } from "./stereoAnswer";
 
 export { VoiceServerError };
 import { InsecureAddressError, securelyReached } from "./urls";
@@ -1902,7 +1903,17 @@ export class VoiceCall implements Call {
             encodings.push([transceiver, sent.encoding]);
           }
         }
-        await connection.setLocalDescription(await connection.createAnswer());
+        const made = await connection.createAnswer();
+        if (made.sdp === undefined) {
+          throw new Error("no answer");
+        }
+        const shareSound = frame.sections.flatMap((section) =>
+          section.carries === "shareAudio" ? [section.mid] : [],
+        );
+        await connection.setLocalDescription({
+          type: "answer",
+          sdp: stereoAnswer(made.sdp, shareSound),
+        });
         const sdp = connection.localDescription?.sdp;
         if (sdp === undefined) {
           throw new Error("no answer");

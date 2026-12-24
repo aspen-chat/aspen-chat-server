@@ -57,6 +57,12 @@ See [media](media.md).
 - **A share's sound is offered stereo without DTX.** A browser sends Opus mono unless the remote
   description asks for stereo, and DTX's silence detection would cut quiet music; the offer sets
   both on the share's section alone, so the microphone keeps DTX.
+- **A share's sound is answered in stereo.** A browser decodes a section by its own answer, which
+  never repeats the offer's `stereo=1`, so `stereoAnswer` (`src/stereoAnswer.ts`) sets it on the
+  share's sound's payload type before `setLocalDescription`, as the call engine does
+  (`spec/stereo_answer_vectors.json`). It reads the answer by SDP's line grammar, section by section
+  and attribute by attribute, and leaves a payload type another section also has as it was: a
+  share's sound offered under its microphones' payload type is answered in mono.
 - **`contentHint` marks moving pictures.** For a game, the encoder then gives up resolution rather
   than frames when bandwidth runs short.
 - **`browserMedia.ts` is loaded lazily behind `VoiceMedia`.** The protocol package stays importable

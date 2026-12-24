@@ -28,7 +28,9 @@ the `VoiceMedia` interface (`voiceMedia.ts`). It is loaded lazily (`lazyBrowserM
   client reads nothing of `unplayable`, since a browser accepts every codec the server offers. The
   GPUI client shows it in the video's tile (see [The GPUI client](../gpui-client.md)).
 - The server offers Opus, VP8, and H.264 (constrained baseline) on the call connection. Its offers
-  set each section's own format parameters: a share's sound is stereo at 128 kbps without DTX.
+  set each section's own format parameters: a share's sound is stereo at 128 kbps without DTX. The
+  answer the client applies says `stereo=1` on the share's sound's payload type where no other
+  section has it (`stereoAnswer`), since a browser decodes a section by its own answer.
 - An offer the browser cannot apply fails a join in progress as this device's (`CallSetupError`, see
   [joining](joining.md#joining)); in a call, the call is rejoined, since nothing more can be
   negotiated on that connection.
