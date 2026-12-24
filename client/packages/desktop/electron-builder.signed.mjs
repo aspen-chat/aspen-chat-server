@@ -5,6 +5,7 @@
 // updates from (`src/main/updates.ts`), which must include it: an installed app refuses an update
 // signed by anyone else, so a build signed by a publisher it does not name could never update
 // the builds after it.
+import { parseDn } from "builder-util-runtime";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -13,6 +14,12 @@ if (!windows.updatesFrom.includes(windows.signer)) {
   throw new Error(
     `signing.json: ${windows.signer} signs, but updates are taken only from ${windows.updatesFrom.join(", ")}`,
   );
+}
+// `signer` is the certificate's whole subject, which CI and the updater match; Azure is told the
+// common name alone.
+const signerName = parseDn(windows.signer).get("CN");
+if (signerName === undefined) {
+  throw new Error(`signing.json: ${windows.signer} names no common name`);
 }
 
 /** @type {import("electron-builder").Configuration} */
@@ -30,7 +37,7 @@ export default {
     // asks Microsoft's timestamp service for unless told otherwise.
     azureSignOptions: {
       // The certificate's common name, which Windows shows as the publisher.
-      publisherName: windows.signer,
+      publisherName: signerName,
       endpoint: "https://eus.codesigning.azure.net/",
       codeSigningAccountName: "AspenChat",
       certificateProfileName: "AspenChat",

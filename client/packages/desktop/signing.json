@@ -1,6 +1,6 @@
 {
   "windows": {
-    "signer": "BitCrafters LLC",
-    "updatesFrom": ["BitCrafters LLC"]
+    "signer": "CN=BitCrafters LLC, O=BitCrafters LLC, L=West Valley, S=Utah, C=US",
+    "updatesFrom": ["CN=BitCrafters LLC, O=BitCrafters LLC, L=West Valley, S=Utah, C=US"]
   }
 }

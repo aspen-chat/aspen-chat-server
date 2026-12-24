@@ -208,9 +208,13 @@ With updating off, no updater is made and nothing is fetched from the downloads 
 
 ## Signing
 
-`signing.json`'s `windows.signer` is the certificate `electron-builder.signed.mjs` signs with (its
-common name), and `updatesFrom` the publishers an installed app takes updates from, which must
-include the signer. CI checks that the installer and the app carry the signer's signature.
+`signing.json`'s `windows.signer` is the whole subject of the certificate
+`electron-builder.signed.mjs` signs with, written as Windows writes it (`CN=…, O=…, L=…, S=…, C=…`);
+Azure is given its common name. `updatesFrom` lists the publishers an installed app takes updates
+from, which must include the signer; the updater takes a signature whose subject has every part a
+listed publisher names, so a whole subject refuses another organisation's certificate of the same
+common name. CI checks that the installer and the app carry a signature whose subject is exactly the
+signer.
 
 To move signing to another publisher, add it to `updatesFrom`, release that build, and only then
 change `signer`: every installed copy must already accept the new publisher before a build signed by
