@@ -934,6 +934,15 @@ jobs:
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
     steps:
+      # The bucket is named on its own below. An endpoint holding it too, as the address Cloudflare's
+      # dashboard shows for a bucket does, would name it twice: every upload succeeds, under a key
+      # nothing fetches.
+      - name: Check the endpoint is the account's alone
+        run: |
+          [[ "$AWS_ENDPOINT_URL" =~ ^https://[^/]+/?$ ]] || {
+            echo "::error::R2_ENDPOINT in the r2-webrtc-cache environment must be the account's S3 endpoint alone (https://<account>.r2.cloudflarestorage.com), without the bucket or any other path"
+            exit 1
+          }
       - uses: actions/download-artifact@v8
         if: needs.webrtc-android.result == 'success' && needs.webrtc-android.outputs.found == 'false'
         with:
@@ -950,6 +959,20 @@ jobs:
       - name: Store the iOS build
         if: needs.webrtc-ios.result == 'success' && needs.webrtc-ios.outputs.found == 'false'
         run: aws s3 cp ios/webrtc-ios.tar.gz "s3://aspen-webrtc/${{ needs.webrtc-ios.outputs.key }}/webrtc-ios.tar.gz"
+      # Read back as the next run fetches them, so a build nothing can fetch fails here and not as an
+      # hour's build in every run after.
+      - name: Check the store serves what was stored
+        run: |
+          for file in android/libwebrtc.aar ios/webrtc-ios.tar.gz; do
+            [ -f "$file" ] || continue
+            case "$file" in
+              android/*) key="${{ needs.webrtc-android.outputs.key }}" ;;
+              ios/*) key="${{ needs.webrtc-ios.outputs.key }}" ;;
+            esac
+            curl --silent --show-error --fail --head --output /dev/null --retry 5 --retry-delay 30 --retry-all-errors \
+              "https://webrtc-cache.aspen-chat.com/$key/$(basename "$file")" ||
+              { echo "::error::the store does not serve $key/$(basename "$file"), which was just stored"; exit 1; }
+          done
 
   # The call engine built for the simulator and for devices on the WebRTC framework, its Swift
   # bindings checked against the engine built for the Mac, and the app and its UI tests built for
