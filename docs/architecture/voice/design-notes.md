@@ -229,10 +229,11 @@ Why the voice pieces are shaped as they are. The how is in the [voice pages](ind
   with no media; stopping sends everyone to rejoin and lets the supervisor restart the process.
   ([Signalling](signalling.md#a-media-thread-stopping))
 - **A panic inside one connection's str0m calls drops that connection alone.** Catching it there
-  costs one participant a rejoin rather than every call on the thread. A panic anywhere else may
-  have left the thread's own state broken, so it stops the server. A loop or growth inside str0m is
-  not caught: it holds the thread, and every call on it, until the process is stopped, so what a
-  peer's packets can make str0m hold must be bounded in str0m itself.
+  costs one participant a rejoin rather than every call on the thread. A panic in str0m's parse of a
+  datagram drops that datagram: the parse holds no state. A panic anywhere else may have left the
+  thread's own state broken, so it stops the server. A loop or growth inside str0m is not caught: it
+  holds the thread, and every call on it, until the process is stopped, so what a peer's packets can
+  make str0m hold must be bounded in str0m itself.
 
 ## Media threads and str0m
 

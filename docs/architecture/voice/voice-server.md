@@ -136,9 +136,11 @@ with room.
     `TCP_UNIDENTIFIED_SECONDS` (ten) is closed.
 - str0m runs in RTP mode with ICE lite, its DTLS and SRTP through AWS-LC. The voice server links no
   OpenSSL.
-- Every call into str0m for a connection is guarded (`catch_unwind`): a panic there drops that
-  connection alone (`Failure::Internal`). Anything else that ends a thread stops the server
-  (`Stopped::MediaThread`; see [Signalling](signalling.md#a-media-thread-stopping)).
+- Every call into str0m for a connection, its parse of an answer included, is guarded
+  (`catch_unwind`): a panic there drops that connection alone (`Failure::Internal`). str0m's parse
+  of each datagram received, which reads a STUN message whole before any connection is known to be
+  its, is guarded too: a panic there drops the datagram. Anything else that ends a thread stops the
+  server (`Stopped::MediaThread`; see [Signalling](signalling.md#a-media-thread-stopping)).
 - The transport-wide feedback str0m sends reports at most 65535 packets, and leaves out a sequence
   number that would extend back past the first (`TwccRecvRegister`), so no numbering a peer sends
   makes a report, or the time and memory spent on it, grow past that. These are upstream's fixes,
@@ -158,9 +160,10 @@ with room.
   in each section, 16 SSRCs in a section, and 128 candidates in the session part and the sections
   together (`MAX_ANSWER_*` in `connection.rs`). Chromium and Firefox answer the largest call's
   offer, 70 sections, with at most 33, 2, and 4. str0m makes a receive stream for each SSRC an
-  answer names, and keeps every candidate for as long as the connection lasts. Before it is parsed,
-  an answer is bounded by the signalling message limit (`max_message_bytes`, 256 KiB), which also
-  bounds its number of sections, and only an answer to the offer outstanding is parsed.
+  answer names, and keeps every candidate for as long as the connection lasts. An answer longer than
+  128 KiB (`MAX_ANSWER_BYTES`) is refused before it is parsed, which also bounds its number of
+  sections, and only an answer to the offer outstanding is parsed: the largest call's answer is 57
+  KB, and str0m takes about 40 ms of the thread to parse 256 KiB of attributes.
 - The rooms command a thread (`voice_media::Command`) and hear back from it (`voice_media::Event`):
   offers, a connection up or failed, a source's first media, speaking, and slot assignments.
 

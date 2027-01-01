@@ -11,7 +11,7 @@
 //! changes (an audio slot moving to another speaker, a video resumed), rebased at the new
 //! source's first packet. A video `Out` starts on a keyframe, asking its source for one.
 
-use crate::connection::{Connection, Want};
+use crate::connection::{Connection, Want, caught};
 use crate::keyframe::is_keyframe;
 use crate::levels::{INTERVAL, Levels};
 use crate::net::{self, Listener, Stream, StreamReadiness};
@@ -28,7 +28,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 use str0m::format::Codec;
 use str0m::media::{KeyframeRequestKind, Mid};
-use str0m::net::{Protocol, Receive, Transmit};
+use str0m::net::{DatagramRecv, Protocol, Receive, Transmit};
 use str0m::rtp::{ExtensionValues, RtpPacket, RtpWrite, SeqNo};
 use str0m::{Event as RtcEvent, IceConnectionState, Input};
 use uuid::Uuid;
@@ -1576,8 +1576,15 @@ impl Thread {
         packet: &[u8],
     ) -> bool {
         let now = Instant::now();
-        let Ok(contents) = packet.try_into() else {
-            return false;
+        // str0m parses a STUN message whole here, before any connection is known to be its, and
+        // anyone may send one: a panic in the parse drops the datagram, not the thread.
+        let contents = match caught(|| DatagramRecv::try_from(packet)) {
+            Some(Ok(contents)) => contents,
+            Some(Err(_)) => return false,
+            None => {
+                tracing::error!("str0m panicked parsing a datagram; dropping it");
+                return false;
+            }
         };
         let input = Input::Receive(
             now,

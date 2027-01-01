@@ -1,9 +1,10 @@
 //! One peer connection: a str0m `Rtc` in RTP mode, its negotiation with the client, and what each
 //! of its sections carries.
 //!
-//! Every call into str0m goes through `guarded`, which catches a panic (str0m panics only on its
-//! own broken invariants, never on input) so that one connection's fault drops that connection
-//! alone, not the thread and every call on it.
+//! Every call into str0m, its parsing of an answer included, goes through `guarded`, which catches
+//! a panic so that one connection's fault drops that connection alone, not the thread and every
+//! call on it. A panic in str0m is a fault of str0m's, whether one of its own invariants broke or
+//! input reached code that panics; what a client sends may do either.
 
 use crate::sdp::{FormatEdit, edit_format_parameters};
 use crate::{Failure, ParticipantId};
@@ -29,6 +30,10 @@ const VP8_RTX: u8 = 97;
 const H264: u8 = 102;
 const H264_RTX: u8 = 103;
 
+/// The longest answer parsed, in bytes. The largest call's answer is 57 KB in Chrome and 51 KB in
+/// Firefox; str0m takes about 40 ms of the media thread to parse one of 256 KiB, the signalling
+/// message limit, made of attributes.
+const MAX_ANSWER_BYTES: usize = 128 * 1024;
 /// The most attributes an answer's session part, or any one of its sections, may have. The
 /// largest call's answer has at most 33 in a section in Chrome and Firefox; this also keeps what
 /// str0m does per attribute while taking an answer (its pass over a section's SSRCs is quadratic
@@ -45,6 +50,7 @@ const MAX_ANSWER_CANDIDATES: usize = 128;
 /// A limit on what an answer may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnswerLimit {
+    Bytes,
     SessionAttributes,
     AttributesPerSection,
     SsrcsPerSection,
@@ -77,6 +83,11 @@ fn past_limit(answer: &SdpAnswer) -> Option<(AnswerLimit, usize)> {
         }
     }
     None
+}
+
+/// Runs `f`, which calls into str0m, catching a panic, for which it is `None`.
+pub(crate) fn caught<T>(f: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(f)).ok()
 }
 
 /// Whether a section is one the server receives on, which only another such section can take
@@ -247,9 +258,9 @@ impl Connection {
         if self.failed.is_some() {
             return None;
         }
-        match catch_unwind(AssertUnwindSafe(|| f(&mut self.rtc))) {
-            Ok(value) => Some(value),
-            Err(_) => {
+        match caught(|| f(&mut self.rtc)) {
+            Some(value) => Some(value),
+            None => {
                 tracing::error!(
                     participant = self.participant.0,
                     "str0m panicked; dropping the connection"
@@ -499,11 +510,29 @@ impl Connection {
             // twice, or late. The outstanding offer, if any, still stands.
             return Ok(());
         }
-        let answer = SdpAnswer::from_sdp_string(sdp).map_err(|_| Failure::BadAnswer)?;
-        if let Some((limit, count)) = past_limit(&answer) {
-            tracing::warn!(?limit, count, "answer refused: past a limit");
+        if sdp.len() > MAX_ANSWER_BYTES {
+            tracing::warn!(
+                limit = ?AnswerLimit::Bytes,
+                count = sdp.len(),
+                "answer refused: past a limit"
+            );
             return Err(Failure::BadAnswer);
         }
+        let parsed = self.guarded(|_| {
+            SdpAnswer::from_sdp_string(sdp).map(|answer| match past_limit(&answer) {
+                Some(past) => Err(past),
+                None => Ok(answer),
+            })
+        });
+        let answer = match parsed {
+            Some(Ok(Ok(answer))) => answer,
+            Some(Ok(Err((limit, count)))) => {
+                tracing::warn!(?limit, count, "answer refused: past a limit");
+                return Err(Failure::BadAnswer);
+            }
+            Some(Err(_)) => return Err(Failure::BadAnswer),
+            None => return Err(Failure::Internal),
+        };
         let pending = self.pending.take().expect("checked above");
         self.offered_at = None;
         self.offered_sdp = None;
@@ -687,6 +716,32 @@ mod tests {
                 format!("{head}a=mid:{mid}\r\n{lines}{rest}")
             }
         }
+    }
+
+    #[test]
+    fn a_panic_in_str0m_is_caught() {
+        assert_eq!(caught(|| 1), Some(1));
+        assert_eq!(caught(|| -> u8 { panic!("a fault in str0m") }), None);
+    }
+
+    #[test]
+    fn an_answer_longer_than_what_clients_send_is_refused_unparsed() {
+        let (mut connection, revision, answer) = offered();
+        // One attribute in the session part, long enough to make the answer `bytes` long.
+        let of = |bytes: usize| {
+            let (head, tail) = answer.split_once("\r\nm=").unwrap();
+            let room = bytes - answer.len() - "\r\na=x-padding:".len();
+            format!("{head}\r\na=x-padding:{}\r\nm={tail}", "p".repeat(room))
+        };
+        let past = of(MAX_ANSWER_BYTES + 1);
+        assert_eq!(past.len(), MAX_ANSWER_BYTES + 1);
+        assert!(matches!(
+            connection.accept_answer(revision, &past),
+            Err(Failure::BadAnswer)
+        ));
+        let at = of(MAX_ANSWER_BYTES);
+        assert!(connection.accept_answer(revision, &at).is_ok());
+        assert_eq!(connection.answered, revision);
     }
 
     #[test]
