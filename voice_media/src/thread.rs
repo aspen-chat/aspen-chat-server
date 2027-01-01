@@ -50,6 +50,13 @@ const MAX_SLEEP: Duration = Duration::from_millis(100);
 /// speaker levels would be handled while its calls' media came in. What is left is read on the
 /// next pass, the wait returning at once while a socket is readable.
 const UDP_DATAGRAMS_PER_PASS: usize = 256;
+/// UDP addresses one connection is paired with at once. A client's checks come from each of its
+/// candidates (an address per interface and family, the address its NAT maps it to, a relay),
+/// and from a new one each time it moves network; past this many, the address the connection
+/// last had a packet from longest ago is forgotten for the new one, and a packet from it is taken
+/// again only once a check from it names the connection. TCP streams are held to
+/// `net::MAX_TCP_STREAMS_PER_CONNECTION` instead.
+pub const MAX_ADDRESSES_PER_CONNECTION: usize = 32;
 /// Sources in the order a connection's sections are offered.
 const SOURCES: [MediaSource; 4] = [
     MediaSource::Microphone,
@@ -64,6 +71,8 @@ pub struct Census {
     pub participants: usize,
     pub connections: usize,
     pub sections: usize,
+    /// Addresses paired with a connection, over UDP and TCP.
+    pub addresses: usize,
     pub tcp_streams: usize,
     /// TCP streams open that no connection has taken a packet of.
     pub unidentified_tcp_streams: usize,
@@ -184,6 +193,12 @@ fn thread_allocated_bytes() -> Option<u64> {
 type SourceKey = (ParticipantId, MediaSource);
 /// How packets reach a connection: the protocol, the local address, and the client's.
 type AddressKey = (Protocol, SocketAddr, SocketAddr);
+
+/// The connection an address is paired with, and when it last had a packet from there.
+struct Pairing {
+    conn: usize,
+    used: Instant,
+}
 /// The sections a connection should hold.
 type Wanted = Vec<Want>;
 
@@ -489,8 +504,9 @@ struct Thread {
     /// The timeout each connection last put on the heap, so an unchanged one is not pushed again.
     queued: Vec<Option<Instant>>,
     reported: Vec<bool>,
-    by_addr: HashMap<AddressKey, usize>,
-    /// The keys of `by_addr` each connection holds, so one removed takes exactly those.
+    by_addr: HashMap<AddressKey, Pairing>,
+    /// The keys of `by_addr` each connection holds, so one removed takes exactly those, and at
+    /// most `MAX_ADDRESSES_PER_CONNECTION` of them over UDP.
     paired: Vec<Vec<AddressKey>>,
     /// The TCP streams each connection has taken packets of, by place and serial: those it
     /// closes as it goes, and which it holds at most `net::MAX_TCP_STREAMS_PER_CONNECTION` of.
@@ -693,6 +709,7 @@ impl Thread {
             participants: self.participants.len(),
             connections: self.conns.iter().flatten().count(),
             sections: self.conns.iter().flatten().map(|c| c.sections.len()).sum(),
+            addresses: self.by_addr.len(),
             tcp_streams: self.open_streams,
             unidentified_tcp_streams: self.unidentified_from.values().sum(),
             allocated_bytes: thread_allocated_bytes(),
@@ -731,7 +748,7 @@ impl Thread {
             self.by_ufrag.remove(&conn.ufrag);
         }
         for key in std::mem::take(&mut self.paired[index]) {
-            if self.by_addr.get(&key) == Some(&index) {
+            if self.by_addr.get(&key).is_some_and(|p| p.conn == index) {
                 self.by_addr.remove(&key);
             }
         }
@@ -1635,8 +1652,11 @@ impl Thread {
             },
         );
         let key = (proto, local, peer);
-        let index = match self.by_addr.get(&key) {
-            Some(&index) => index,
+        let index = match self.by_addr.get_mut(&key) {
+            Some(pairing) => {
+                pairing.used = now;
+                pairing.conn
+            }
             None => {
                 let &index = net::stun_local_ufrag(packet).and_then(|u| self.by_ufrag.get(u))?;
                 if !self.conns[index]
@@ -1645,13 +1665,33 @@ impl Thread {
                 {
                     return None;
                 }
-                self.by_addr.insert(key, index);
-                // Keys since taken by another connection, or by none, go as one is added, so
-                // a connection that moves network again and again holds only its own.
-                let by_addr = &self.by_addr;
+                self.by_addr.insert(
+                    key,
+                    Pairing {
+                        conn: index,
+                        used: now,
+                    },
+                );
+                // Keys since forgotten (a stream closed) go as one is added.
+                let by_addr = &mut self.by_addr;
                 let paired = &mut self.paired[index];
-                paired.retain(|key| by_addr.get(key) == Some(&index));
+                paired.retain(|key| by_addr.get(key).is_some_and(|p| p.conn == index));
                 paired.push(key);
+                // A stream's key is never forgotten while the stream is open: streams are held
+                // to their own share, and a stream whose key went could be paired with another
+                // connection by its next check while still this one's (`Stream::connection`).
+                let udp = |key: &&AddressKey| key.0 == Protocol::Udp;
+                if paired.iter().filter(udp).count() > MAX_ADDRESSES_PER_CONNECTION {
+                    let idlest = paired
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, key)| udp(key))
+                        .min_by_key(|(_, key)| by_addr.get(*key).map(|p| p.used))
+                        .map(|(at, _)| at);
+                    if let Some(at) = idlest {
+                        by_addr.remove(&paired.swap_remove(at));
+                    }
+                }
                 index
             }
         };

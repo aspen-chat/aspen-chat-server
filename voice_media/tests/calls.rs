@@ -470,10 +470,24 @@ async fn watching_a_speakers_camera_moves_their_slot_into_its_stream() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_ice_restart_is_offered_and_media_goes_on() {
+    an_ice_restart_goes_on(false).await;
+}
+
+/// Over TCP, the restart's checks come on the stream the connection already has.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ice_restart_over_tcp_is_offered_and_media_goes_on() {
+    an_ice_restart_goes_on(true).await;
+}
+
+async fn an_ice_restart_goes_on(bob_over_tcp: bool) {
     let media = media(16);
     let call = call();
     let mut ann = Peer::join(&media, call, 1);
-    let mut bob = Peer::join(&media, call, 2);
+    let mut bob = if bob_over_tcp {
+        Peer::join_over_tcp(&media, call, 2)
+    } else {
+        Peer::join(&media, call, 2)
+    };
     ann.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
         .await
         .unwrap();
@@ -1385,6 +1399,112 @@ async fn a_connections_tcp_streams_are_its_own_and_close_with_it() {
     dan.drain();
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(dan.drain().len() > 10, "Dan hears Ann over TCP");
+}
+
+/// A connection is paired with at most its share of UDP addresses: each new one past that takes
+/// the place of the one it last had a packet from longest ago, so the address it sends from now
+/// stays paired however many it has checked from.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_keeps_the_addresses_it_uses() {
+    let share = voice_media::MAX_ADDRESSES_PER_CONNECTION;
+    let media = media(16);
+    let call = call();
+    let mut ann = Peer::join(&media, call, 1);
+    let mut bob = Peer::join(&media, call, 2);
+    for peer in [&mut ann, &mut bob] {
+        peer.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+            .await
+            .unwrap();
+    }
+    let ann_mid = open_microphone(&media, &mut ann).await;
+    // Every 20 ms from the address she sends from, the one paired first.
+    ann.send_audio(&ann_mid, Some(-20));
+    tokio::join!(ann.settle(&media), bob.settle(&media));
+    let census = census_until(&media, |c| c.addresses == 2).await;
+    assert_eq!(
+        census.addresses, 2,
+        "Ann and Bob each paired with one address"
+    );
+
+    // Checks from three times her share of new ports, a few to each of her packets.
+    bob.drain();
+    let mut ports = Vec::new();
+    for _ in 0..3 * share {
+        ports.push(
+            ann.check_from_new_port()
+                .await
+                .expect("a check from a new port"),
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let census = census_until(&media, |c| c.addresses == share + 1).await;
+    assert_eq!(
+        census.addresses,
+        share + 1,
+        "Ann paired with her share of addresses, and Bob with his one"
+    );
+    // Bob hears Ann throughout, her address never forgotten and checked again.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let heard: Vec<_> = bob
+        .drain()
+        .into_iter()
+        .filter(|p| p.audio_level == Some(-20))
+        .map(|p| p.at)
+        .collect();
+    let gap = heard
+        .windows(2)
+        .map(|pair| pair[1].duration_since(pair[0]))
+        .max()
+        .unwrap_or(Duration::MAX);
+    assert!(
+        heard.len() > 10 && gap < Duration::from_millis(100),
+        "Bob hears Ann throughout: {} packets, {gap:?} at most between two",
+        heard.len()
+    );
+}
+
+/// A client that checks from many ports and then vanishes is failed on time all the same: its
+/// connection disconnects once its checks stop, and the restart offered then goes unanswered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_vanishes_after_many_ports_is_failed_on_time() {
+    let share = voice_media::MAX_ADDRESSES_PER_CONNECTION;
+    let media = media(16);
+    let call = call();
+    let mut ann = Peer::join(&media, call, 1);
+    ann.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+        .await
+        .unwrap();
+    let mut ports = Vec::new();
+    for _ in 0..3 * share {
+        ports.push(
+            ann.check_from_new_port()
+                .await
+                .expect("a check from a new port"),
+        );
+    }
+    ann.silence();
+    let vanished = std::time::Instant::now();
+    let failed = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            match ann.events.recv().await {
+                Some(Event::Failed { reason, .. }) => return Some(reason),
+                Some(_) => {}
+                None => return None,
+            }
+        }
+    })
+    .await;
+    assert_eq!(
+        failed,
+        Ok(Some(voice_media::Failure::AnswerTimedOut)),
+        "Ann's restart went unanswered, {:?} after she vanished",
+        vanished.elapsed()
+    );
+    assert!(
+        vanished.elapsed() < Duration::from_secs(40),
+        "Ann failed {:?} after she vanished",
+        vanished.elapsed()
+    );
 }
 
 /// A new call goes to the thread holding the fewest participants, counting each call placed

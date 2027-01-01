@@ -124,7 +124,11 @@ with room.
   arrive as fast as it can handle them still moves slots, answers offers, and keeps its connections'
   timers; one reading until its socket was empty would do none of these while media came in.
 - A datagram goes to the connection its source address was paired with, or, the first time, to the
-  one whose ICE username fragment its STUN request names, found in a map rather than by a scan.
+  one whose ICE username fragment its STUN request names, found in a map rather than by a scan. A
+  connection is paired with at most `MAX_ADDRESSES_PER_CONNECTION` (32) UDP addresses; a new one
+  past that takes the place of the address it last had a packet from longest ago, so the path a
+  client uses stays paired however many ports it checks from. A TCP stream's address stays paired
+  while the stream is open, the streams being held to their own share below.
 - TCP streams are bounded:
   - `MAX_TCP_STREAMS` (4,096) per thread. A full thread takes a new stream in place of its oldest
     unidentified one (one no connection has taken a packet of), and refuses it only when every

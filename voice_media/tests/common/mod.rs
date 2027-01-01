@@ -214,6 +214,16 @@ impl Peer {
         self.client.open_stream().await
     }
 
+    pub async fn check_from_new_port(&self) -> Option<tokio::net::UdpSocket> {
+        self.client.check_from_new_port().await
+    }
+
+    /// Stops the client, as one that vanishes does. Its events are still read, with `events`:
+    /// `until` would answer an offer with the stopped client, and fail.
+    pub fn silence(&self) {
+        self.client.silence();
+    }
+
     /// Every packet received so far.
     pub fn drain(&mut self) -> Vec<Received> {
         self.client.drain()

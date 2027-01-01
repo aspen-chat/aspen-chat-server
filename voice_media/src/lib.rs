@@ -26,7 +26,7 @@ mod sender_clock;
 mod thread;
 
 pub use net::{MAX_TCP_STREAMS, MAX_TCP_STREAMS_PER_CONNECTION, MAX_UNIDENTIFIED_PER_SOURCE};
-pub use thread::Census;
+pub use thread::{Census, MAX_ADDRESSES_PER_CONNECTION};
 
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;

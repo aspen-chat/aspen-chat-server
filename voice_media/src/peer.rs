@@ -129,6 +129,10 @@ enum ToPeer {
     OpenStream {
         reply: oneshot::Sender<Option<tokio::net::TcpStream>>,
     },
+    CheckFromNewPort {
+        reply: oneshot::Sender<Option<UdpSocket>>,
+    },
+    Silence,
 }
 
 /// A running peer; dropping it stops it.
@@ -224,6 +228,23 @@ impl Peer {
         stream.await.ok()?
     }
 
+    /// Sends the last ICE binding request the peer sent over UDP again from a new port, as a
+    /// client whose NAT maps it anew does: the server pairs the new address with this peer's
+    /// connection. Hands the socket back, so that the port stays taken. `None` when the peer
+    /// has sent no binding request over UDP.
+    pub async fn check_from_new_port(&self) -> Option<UdpSocket> {
+        let (reply, socket) = oneshot::channel();
+        self.commands
+            .send(ToPeer::CheckFromNewPort { reply })
+            .ok()?;
+        socket.await.ok()?
+    }
+
+    /// Stops the peer, as a client that vanishes does: it sends and answers nothing more.
+    pub fn silence(&self) {
+        let _ = self.commands.send(ToPeer::Silence);
+    }
+
     /// Every packet received since the last call, for a peer made with `detail`.
     pub fn drain(&mut self) -> Vec<Received> {
         let mut all = Vec::new();
@@ -296,6 +317,8 @@ async fn run(
     let mut stream: Option<Framed> = None;
     // The last binding request sent over TCP, framed, which `ToPeer::OpenStream` sends again.
     let mut binding_request: Option<Vec<u8>> = None;
+    // The last sent over UDP, and where, which `ToPeer::CheckFromNewPort` sends again.
+    let mut udp_binding_request: Option<(Vec<u8>, SocketAddr)> = None;
     let mut rtc = Rtc::builder()
         .set_rtp_mode(true)
         .set_stats_interval(options.stats.then_some(Duration::from_secs(1)))
@@ -352,6 +375,9 @@ async fn run(
                         counters.lost.fetch_add(1, Ordering::Relaxed);
                     } else {
                         let _ = socket.send_to(&t.contents, t.destination).await;
+                        if is_binding_request(&t.contents) {
+                            udp_binding_request = Some((t.contents.to_vec(), t.destination));
+                        }
                     }
                 }
                 Ok(Output::Timeout(at)) => break at,
@@ -479,6 +505,17 @@ async fn run(
                         };
                         let _ = reply.send(opened);
                     }
+                    ToPeer::CheckFromNewPort { reply } => {
+                        let sent = match &udp_binding_request {
+                            Some((request, to)) => match UdpSocket::bind("127.0.0.1:0").await {
+                                Ok(other) => other.send_to(request, to).await.ok().map(|_| other),
+                                Err(_) => None,
+                            },
+                            None => None,
+                        };
+                        let _ = reply.send(sent);
+                    }
+                    ToPeer::Silence => return,
                 }
                 // str0m schedules from its last input: a change (an answer given, say) is
                 // acted on once it is given the time.
