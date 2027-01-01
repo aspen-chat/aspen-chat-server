@@ -153,11 +153,12 @@ with room.
   OpenSSL. A connection's ICE credentials and str0m's other ids come from AWS-LC's generator, the
   crypto provider's, and str0m is built without a fallback: a process with no generator installed
   fails its connections rather than draw them from a weaker source.
-- Every call into str0m for a connection, its parse of an answer included, is guarded
-  (`catch_unwind`): a panic there drops that connection alone (`Failure::Internal`). str0m's parse
-  of each datagram received, which reads a STUN message whole before any connection is known to be
-  its, is guarded too: a panic there drops the datagram. Anything else that ends a thread stops the
-  server (`Stopped::MediaThread`; see [Signalling](signalling.md#a-media-thread-stopping)).
+- Every call into str0m for a connection, its making and its parse of an answer included, is guarded
+  (`catch_unwind`): a panic there drops that connection alone (`Failure::Internal`), and a join it
+  fails leaves nothing behind, so the participant may join again. str0m's parse of each datagram
+  received, which reads a STUN message whole before any connection is known to be its, is guarded
+  too: a panic there drops the datagram. Anything else that ends a thread stops the server
+  (`Stopped::MediaThread`; see [Signalling](signalling.md#a-media-thread-stopping)).
 - The transport-wide feedback str0m sends reports at most 65535 packets, and leaves out a sequence
   number that would extend back past the first (`TwccRecvRegister`), so no numbering a peer sends
   makes a report, or the time and memory spent on it, grow past that. These are upstream's fixes,

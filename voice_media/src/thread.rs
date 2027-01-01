@@ -747,8 +747,20 @@ impl Thread {
             .collect()
     }
 
-    fn add_connection(&mut self, participant: ParticipantId, kind: ConnectionKind) -> usize {
-        let conn = Connection::new(participant, kind, &self.candidates());
+    /// Makes a connection for `participant` and gives its index, or `None`, recording nothing,
+    /// when str0m cannot make one.
+    fn add_connection(
+        &mut self,
+        participant: ParticipantId,
+        kind: ConnectionKind,
+    ) -> Option<usize> {
+        let Some(conn) = Connection::new(participant, kind, &self.candidates()) else {
+            tracing::error!(
+                participant = participant.0,
+                "str0m panicked making a connection; failing it"
+            );
+            return None;
+        };
         let index = match self.conns.iter().position(Option::is_none) {
             Some(free) => free,
             None => {
@@ -764,7 +776,7 @@ impl Thread {
         self.conns[index] = Some(conn);
         self.queued[index] = None;
         self.reported[index] = false;
-        index
+        Some(index)
     }
 
     fn remove_connection(&mut self, index: usize) {
@@ -786,7 +798,17 @@ impl Thread {
         if self.participants.contains_key(&participant) {
             return;
         }
-        let conn = self.add_connection(participant, ConnectionKind::Call);
+        let Some(conn) = self.add_connection(participant, ConnectionKind::Call) else {
+            // Seated nowhere: the count `Media::assign` raised for it comes back down.
+            self.counted
+                .store(self.participants.len(), Ordering::Relaxed);
+            let _ = events.send(Event::Failed {
+                participant,
+                connection: ConnectionKind::Call,
+                reason: Failure::Internal,
+            });
+            return;
+        };
         self.participants.insert(
             participant,
             Participant {
@@ -879,7 +901,14 @@ impl Thread {
         if external && p.capture.is_none() {
             let capture = self.add_connection(participant, ConnectionKind::Capture);
             if let Some(p) = self.participants.get_mut(&participant) {
-                p.capture = Some(capture);
+                match capture {
+                    Some(capture) => p.capture = Some(capture),
+                    None => p.tell(Event::Failed {
+                        participant,
+                        connection: ConnectionKind::Capture,
+                        reason: Failure::Internal,
+                    }),
+                }
             }
         }
         self.sources_changed(participant, source);

@@ -177,7 +177,14 @@ impl Connection {
     /// encodes and what a phone's hardware encoder makes of a 1080p share, and VP8 for a device
     /// without a hardware H.264 encoder (the Android emulator among them), whose WebRTC has no
     /// software one.
-    pub fn new(participant: ParticipantId, kind: ConnectionKind, candidates: &[Candidate]) -> Self {
+    ///
+    /// `None` when str0m panics making it, as it does when the crypto provider's generator, which
+    /// its credentials and ids are drawn from, fails.
+    pub fn new(
+        participant: ParticipantId,
+        kind: ConnectionKind,
+        candidates: &[Candidate],
+    ) -> Option<Self> {
         let mut config = Rtc::builder()
             .clear_codecs()
             .clear_extension_map()
@@ -224,12 +231,15 @@ impl Connection {
                 vp8(codecs);
             }
         }
-        let mut rtc = config.build(Instant::now());
-        for candidate in candidates {
-            rtc.add_local_candidate(candidate.clone());
-        }
-        let ufrag = rtc.direct_api().local_ice_credentials().ufrag;
-        Self {
+        let (rtc, ufrag) = caught(|| {
+            let mut rtc = config.build(Instant::now());
+            for candidate in candidates {
+                rtc.add_local_candidate(candidate.clone());
+            }
+            let ufrag = rtc.direct_api().local_ice_credentials().ufrag;
+            (rtc, ufrag)
+        })?;
+        Some(Self {
             participant,
             kind,
             rtc,
@@ -249,7 +259,7 @@ impl Connection {
             ssrc_mid: HashMap::new(),
             connected: false,
             failed: None,
-        }
+        })
     }
 
     /// Runs `f` on the `Rtc`, catching a panic: the connection is then failed, and nothing is
@@ -660,7 +670,8 @@ mod tests {
     fn connection() -> (Connection, Rtc) {
         str0m::crypto::from_feature_flags().install_process_default();
         let candidate = Candidate::host("127.0.0.1:40000".parse().unwrap(), "udp").unwrap();
-        let connection = Connection::new(ParticipantId(1), ConnectionKind::Call, &[candidate]);
+        let connection = Connection::new(ParticipantId(1), ConnectionKind::Call, &[candidate])
+            .expect("a connection");
         (connection, Rtc::builder().build(Instant::now()))
     }
 
@@ -917,7 +928,8 @@ mod tests {
     fn a_restart_is_known_by_the_fragment_its_offer_names() {
         str0m::crypto::from_feature_flags().install_process_default();
         let candidate = Candidate::host("127.0.0.1:40000".parse().unwrap(), "udp").unwrap();
-        let mut connection = Connection::new(ParticipantId(1), ConnectionKind::Call, &[candidate]);
+        let mut connection = Connection::new(ParticipantId(1), ConnectionKind::Call, &[candidate])
+            .expect("a connection");
         let mut client = Rtc::builder().build(Instant::now());
         let slot = [Want {
             kind: MediaKind::Audio,
