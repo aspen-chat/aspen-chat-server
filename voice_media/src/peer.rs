@@ -7,6 +7,9 @@
 //!
 //! How offers reach it and its answers go back is its user's: a test hands them over in
 //! process, the bench over the voice server's signalling socket.
+//!
+//! Beside it, `resident_bytes` measures the process for the tests that bound what a flood or a
+//! loss may grow it by.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -269,6 +272,21 @@ struct Framed {
     stream: tokio::net::TcpStream,
     peer: SocketAddr,
     read: Vec<u8>,
+}
+
+/// This process's resident memory, in bytes: the resident pages `/proc/self/statm` counts, at the
+/// system's page size.
+#[cfg(target_os = "linux")]
+pub fn resident_bytes() -> u64 {
+    let statm = std::fs::read_to_string("/proc/self/statm").expect("/proc/self/statm");
+    let pages: u64 = statm
+        .split_whitespace()
+        .nth(1)
+        .and_then(|pages| pages.parse().ok())
+        .expect("statm's resident pages");
+    // SAFETY: `sysconf` takes a name alone, and returns its value or -1.
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    pages * u64::try_from(page_size).expect("the system's page size")
 }
 
 /// The whole RFC 4571 packets that arrive next; a closed stream gives none, for ever.

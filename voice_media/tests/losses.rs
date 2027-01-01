@@ -1,11 +1,13 @@
-//! A sender's packets lost on the way, through a real media thread on loopback.
+//! A sender's packets lost on the way, through a real media thread on loopback. Linux alone, where
+//! the process's resident memory, which the test bounds, can be read (`resident_bytes`).
+#![cfg(target_os = "linux")]
 
 mod common;
 
 use common::{Peer, media, send, sending};
 use std::time::Duration;
 use uuid::Uuid;
-use voice_media::peer::Synthetic;
+use voice_media::peer::{Synthetic, resident_bytes};
 use voice_media::{CallId, Command, Event, Media};
 use voice_protocol::signal::{MediaSource, SectionContent};
 
@@ -35,13 +37,7 @@ const WATCHED: Duration = Duration::from_secs(20);
 const MEMORY_BOUND_MIB: u64 = 256;
 
 fn resident_mib() -> u64 {
-    let statm = std::fs::read_to_string("/proc/self/statm").expect("/proc/self/statm");
-    let pages: u64 = statm
-        .split_whitespace()
-        .nth(1)
-        .and_then(|pages| pages.parse().ok())
-        .expect("statm's resident pages");
-    pages * 4096 / (1024 * 1024)
+    resident_bytes() / (1024 * 1024)
 }
 
 async fn answers_census(media: &Media) -> bool {

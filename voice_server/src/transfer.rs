@@ -808,17 +808,21 @@ mod tests {
     }
 
     /// Requests in the flood: as many of each kind as `FLOOD` allows.
+    #[cfg(target_os = "linux")]
     const FLOOD: usize = 200_000;
     /// How many are in flight at once.
+    #[cfg(target_os = "linux")]
     const FLOOD_WINDOW: usize = 200;
     /// How much the flood may grow the process by. What `turn` would keep for its nonces, were
     /// the requests to reach it, is over 100 bytes each.
+    #[cfg(target_os = "linux")]
     const FLOOD_GROWTH_MIB: f64 = 8.0;
 
     /// Many requests without credentials, or signed by none that is live, leave nothing behind:
     /// `turn` hands out no nonce for them, and the process grows by no more than
     /// `FLOOD_GROWTH_MIB`. The flood runs alone in a process of its own, so that the growth is its
     /// alone.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_flood_of_requests_without_credentials_leaves_nothing_behind() {
         let child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -837,6 +841,7 @@ mod tests {
         assert!(out.contains("1 passed"), "{out}{err}");
     }
 
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     #[ignore = "run alone by a_flood_of_requests_without_credentials_leaves_nothing_behind"]
     async fn flood() {
@@ -927,9 +932,8 @@ mod tests {
     }
 
     /// This process's resident memory, in MiB.
+    #[cfg(target_os = "linux")]
     fn resident_mib() -> f64 {
-        let statm = std::fs::read_to_string("/proc/self/statm").expect("Linux's /proc");
-        let pages: f64 = statm.split_whitespace().nth(1).unwrap().parse().unwrap();
-        pages * 4096.0 / (1024.0 * 1024.0)
+        voice_media::peer::resident_bytes() as f64 / (1024.0 * 1024.0)
     }
 }
