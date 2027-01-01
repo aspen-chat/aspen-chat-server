@@ -29,6 +29,46 @@ const VP8_RTX: u8 = 97;
 const H264: u8 = 102;
 const H264_RTX: u8 = 103;
 
+/// The most attributes an answer's section may have. The largest call's answer has at most 33 in
+/// a section in Chrome and Firefox; this also keeps what str0m does per attribute while taking an
+/// answer (its pass over a section's SSRCs is quadratic in them) small.
+const MAX_ANSWER_ATTRIBUTES_PER_SECTION: usize = 256;
+/// The most SSRCs an answer's section may name. Browsers name at most two (a stream and its
+/// repair stream); str0m keeps a receive stream for each, for as long as the connection lasts.
+const MAX_ANSWER_SSRCS_PER_SECTION: usize = 16;
+/// The most ICE candidates an answer may carry, which str0m keeps for as long as the connection
+/// lasts. A device offers one or two for each network interface and family it gathers on.
+const MAX_ANSWER_CANDIDATES: usize = 128;
+
+/// A limit on what an answer may hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnswerLimit {
+    AttributesPerSection,
+    SsrcsPerSection,
+    Candidates,
+}
+
+/// The first of its limits `answer` is past, with its count there; `None` when it is within what a
+/// client sends for the largest call.
+fn past_limit(answer: &SdpAnswer) -> Option<(AnswerLimit, usize)> {
+    let mut candidates = 0;
+    for section in &answer.media_lines {
+        let attributes = section.attrs.len();
+        if attributes > MAX_ANSWER_ATTRIBUTES_PER_SECTION {
+            return Some((AnswerLimit::AttributesPerSection, attributes));
+        }
+        let ssrcs = section.ssrc_info().len();
+        if ssrcs > MAX_ANSWER_SSRCS_PER_SECTION {
+            return Some((AnswerLimit::SsrcsPerSection, ssrcs));
+        }
+        candidates += section.ice_candidates().count();
+        if candidates > MAX_ANSWER_CANDIDATES {
+            return Some((AnswerLimit::Candidates, candidates));
+        }
+    }
+    None
+}
+
 /// Whether a section is one the server receives on, which only another such section can take
 /// over: the other way round, its direction would change from receiving to sending.
 fn sending(content: &SectionContent) -> bool {
@@ -450,6 +490,10 @@ impl Connection {
             return Ok(());
         }
         let answer = SdpAnswer::from_sdp_string(sdp).map_err(|_| Failure::BadAnswer)?;
+        if let Some((limit, count)) = past_limit(&answer) {
+            tracing::warn!(?limit, count, "answer refused: past a limit");
+            return Err(Failure::BadAnswer);
+        }
         let pending = self.pending.take().expect("checked above");
         self.offered_at = None;
         self.offered_sdp = None;
@@ -592,6 +636,73 @@ mod tests {
             .accept_answer(revision, &answer.to_sdp_string())
             .unwrap();
         sdp
+    }
+
+    /// A new connection's offer of one audio slot, and the client's answer to it.
+    fn offered() -> (Connection, u64, String) {
+        let (mut connection, mut client) = connection();
+        let (revision, sdp) = connection
+            .negotiate(&[slot(Some("s"))], Instant::now())
+            .unwrap();
+        let answer = client
+            .sdp_api()
+            .accept_offer(SdpOffer::from_sdp_string(&sdp).unwrap())
+            .unwrap();
+        (connection, revision, answer.to_sdp_string())
+    }
+
+    /// Makes the `n`th line of padding.
+    type Line = fn(usize) -> String;
+
+    /// `answer` with `count` lines made by `line` after its first section's mid.
+    fn padded(answer: &str, count: usize, line: Line) -> String {
+        let (head, tail) = answer.split_once("a=mid:").unwrap();
+        let (mid, rest) = tail.split_once("\r\n").unwrap();
+        let lines: String = (0..count).map(|n| line(n) + "\r\n").collect();
+        format!("{head}a=mid:{mid}\r\n{lines}{rest}")
+    }
+
+    #[test]
+    fn an_answer_past_what_clients_send_is_refused_as_a_bad_one() {
+        let (_, _, answer) = offered();
+        let parsed = SdpAnswer::from_sdp_string(&answer).unwrap();
+        let first = &parsed.media_lines[0];
+        let cases: [(AnswerLimit, usize, Line); 3] = [
+            (
+                AnswerLimit::AttributesPerSection,
+                MAX_ANSWER_ATTRIBUTES_PER_SECTION - first.attrs.len(),
+                |n| format!("a=x-padding:{n}"),
+            ),
+            (
+                AnswerLimit::SsrcsPerSection,
+                MAX_ANSWER_SSRCS_PER_SECTION - first.ssrc_info().len(),
+                |n| format!("a=ssrc:{} cname:padding", 1000 + n),
+            ),
+            (
+                AnswerLimit::Candidates,
+                MAX_ANSWER_CANDIDATES - first.ice_candidates().count(),
+                |n| {
+                    format!(
+                        "a=candidate:{n} 1 udp 2130706431 192.0.2.1 {} typ host",
+                        10000 + n
+                    )
+                },
+            ),
+        ];
+        for (limit, room, line) in cases {
+            let (mut connection, revision, answer) = offered();
+            let past = padded(&answer, room + 1, line);
+            let parsed = SdpAnswer::from_sdp_string(&past).unwrap();
+            assert_eq!(past_limit(&parsed).map(|(met, _)| met), Some(limit));
+            assert!(matches!(
+                connection.accept_answer(revision, &past),
+                Err(Failure::BadAnswer)
+            ));
+            // The offer still stands, and an answer at the limit is taken.
+            let at = padded(&answer, room, line);
+            assert!(connection.accept_answer(revision, &at).is_ok());
+            assert_eq!(connection.answered, revision);
+        }
     }
 
     fn slot(stream: Option<&str>) -> Want {

@@ -149,6 +149,11 @@ with room.
   streams for one mid (`MAX_RX_STREAMS_PER_MID`). str0m never removes a receive stream and walks
   them all on every input, so their number is kept to what the peer was offered. This is the fork's
   own change, with its tests in the fork (`tests/rx-stream-bounds.rs`).
+- An answer past what clients send for the largest call is refused as a bad one
+  (`Failure::BadAnswer`), its limit and count logged: at most 256 attributes and 16 SSRCs in a
+  section and 128 candidates (`MAX_ANSWER_*` in `connection.rs`). Chromium and Firefox answer the
+  largest call's offer, 70 sections, with at most 33, 2, and 4. str0m keeps a receive stream for
+  each SSRC and every candidate for as long as the connection lasts.
 - The rooms command a thread (`voice_media::Command`) and hear back from it (`voice_media::Event`):
   offers, a connection up or failed, a source's first media, speaking, and slot assignments.
 
