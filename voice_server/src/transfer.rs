@@ -24,9 +24,14 @@
 //!   drop), so a sender slows on one loss it recovers from at once, rather than filling the
 //!   queue and losing a run of datagrams, which stalls it until a retransmission timeout. The queue is beside the
 //!   TURN server's read loop, never in it, so waiting data holds up no one's control messages.
+//! - What `turn` keeps for the nonces it hands out grows with nothing a client sends: a gate in
+//!   front of it answers requests without credentials itself, and hands it only requests signed
+//!   with a live transfer's credentials (`gate`).
 //!
 //! The data channel between the two devices is encrypted end to end (DTLS), so the relay
 //! carries only ciphertext.
+
+mod gate;
 
 use crate::config::{MediaAddress, TransferConfig};
 use async_trait::async_trait;
@@ -82,6 +87,10 @@ pub struct Relay {
     secret: [u8; 32],
     live: Arc<Mutex<LiveCredentials>>,
     server: Server,
+    #[cfg(test)]
+    listening: Vec<SocketAddr>,
+    #[cfg(test)]
+    nonces: Arc<gate::Nonces>,
 }
 
 /// The credentials of live transfers, by username, with the client addresses each has been
@@ -127,24 +136,34 @@ impl Relay {
             pacer: Pacer::start(config.relay_mbps),
             live: Arc::default(),
         };
+        let credentials = Arc::new(Credentials {
+            relaying,
+            secret,
+            live: live.clone(),
+        });
+        let nonces = gate::Nonces::new();
         let mut conn_configs = Vec::new();
+        #[cfg(test)]
+        let mut listening = Vec::new();
         for address in addresses {
             let listen = SocketAddr::new(address.ip, config.port);
             let listener = aspen_sockets::udp_socket(listen)
                 .map_err(|e| anyhow::anyhow!("could not bind {listen}: {e}"))?;
+            #[cfg(test)]
+            listening.push(listener.local_addr()?);
             conn_configs.push(ConnConfig {
-                conn: Arc::new(listener),
+                conn: Arc::new(gate::Gate::new(
+                    listener,
+                    credentials.clone(),
+                    nonces.clone(),
+                )),
                 relay_addr_generator: Box::new(allocations.clone()),
             });
         }
         let server = Server::new(ServerConfig {
             conn_configs,
             realm: REALM.to_string(),
-            auth_handler: Arc::new(Credentials {
-                relaying,
-                secret,
-                live: live.clone(),
-            }),
+            auth_handler: credentials,
             channel_bind_timeout: std::time::Duration::from_secs(0),
             alloc_close_notify: None,
         })
@@ -163,6 +182,10 @@ impl Relay {
             secret,
             live,
             server,
+            #[cfg(test)]
+            listening,
+            #[cfg(test)]
+            nonces,
         })
     }
 
@@ -260,6 +283,20 @@ struct Credentials {
     relaying: bool,
     secret: [u8; 32],
     live: Arc<Mutex<LiveCredentials>>,
+}
+
+impl Credentials {
+    /// The key `username`'s requests are signed with, while its transfer is live and the server
+    /// relays; it notes no address, as `auth_handle` does.
+    fn key(&self, username: &str, realm: &str) -> Option<Vec<u8>> {
+        let live = self.relaying
+            && self
+                .live
+                .lock()
+                .expect("live transfers")
+                .contains_key(username);
+        live.then(|| generate_auth_key(username, realm, &password(&self.secret, username)))
+    }
 }
 
 impl AuthHandler for Credentials {
@@ -697,5 +734,202 @@ mod tests {
             ..credentials
         };
         assert!(off.auth_handle(&sender_side, REALM, from).is_err());
+    }
+
+    const LOOPBACK: &str = "127.0.0.1";
+
+    /// A relaying server on loopback, with ports of its own for allocations.
+    async fn relaying() -> Relay {
+        let transfer = TransferConfig {
+            relay_mbps: 8,
+            port: 0,
+            relay_min_port: 45100,
+            relay_max_port: 45199,
+        };
+        Relay::start(&transfer, &[media(LOOPBACK, None)])
+            .await
+            .expect("relay")
+    }
+
+    /// A TURN client of the relay with one side's credentials, as a browser's is.
+    async fn turn_client(relay: &Relay, servers: &[IceServer]) -> turn::client::Client {
+        let turn = servers.last().expect("a TURN server");
+        let client = turn::client::Client::new(turn::client::ClientConfig {
+            stun_serv_addr: String::new(),
+            turn_serv_addr: relay.listening[0].to_string(),
+            username: turn.username.clone().expect("a username"),
+            password: turn.credential.clone().expect("a credential"),
+            realm: REALM.to_string(),
+            software: String::new(),
+            rto_in_ms: 0,
+            conn: Arc::new(UdpSocket::bind((LOOPBACK, 0)).await.unwrap()),
+            vnet: None,
+        })
+        .await
+        .expect("a client");
+        client.listen().await.expect("listens");
+        client
+    }
+
+    #[tokio::test]
+    async fn a_transfers_two_sides_allocate_and_reach_each_other_through_the_gate() {
+        let relay = relaying().await;
+        let (offer, receiver) = (Uuid::now_v7(), Uuid::now_v7());
+        let mode = TransferMode::RelayOnly;
+        let sender = relay.open(offer, receiver, TransferRole::Sender, mode);
+        let receiving = relay.open(offer, receiver, TransferRole::Receiver, mode);
+        let (a, b) = (
+            turn_client(&relay, &sender).await,
+            turn_client(&relay, &receiving).await,
+        );
+        let wait = std::time::Duration::from_secs(10);
+        let a_relay = tokio::time::timeout(wait, a.allocate())
+            .await
+            .unwrap()
+            .unwrap();
+        let b_relay = tokio::time::timeout(wait, b.allocate())
+            .await
+            .unwrap()
+            .unwrap();
+        let (a_at, b_at) = (a_relay.local_addr().unwrap(), b_relay.local_addr().unwrap());
+        // Each side permits the other (CreatePermission), then the sender's data arrives.
+        b_relay.send_to(b"open", a_at).await.unwrap();
+        a_relay.send_to(b"hello", b_at).await.unwrap();
+        let mut buf = [0u8; 64];
+        let (n, from) = tokio::time::timeout(wait, b_relay.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((&buf[..n], from), (&b"hello"[..], a_at));
+        // `turn` handed out one nonce, to the first signed request, and the gate replaced it.
+        assert_eq!(relay.nonces.turn_issued(), 1);
+        a.close().await.unwrap();
+        b.close().await.unwrap();
+    }
+
+    /// Requests in the flood: as many of each kind as `FLOOD` allows.
+    const FLOOD: usize = 200_000;
+    /// How many are in flight at once.
+    const FLOOD_WINDOW: usize = 200;
+    /// How much the flood may grow the process by. What `turn` would keep for its nonces, were
+    /// the requests to reach it, is over 100 bytes each.
+    const FLOOD_GROWTH_MIB: f64 = 8.0;
+
+    /// Many requests without credentials, or signed by none that is live, leave nothing behind:
+    /// `turn` hands out no nonce for them, and the process grows by no more than
+    /// `FLOOD_GROWTH_MIB`. The flood runs alone in a process of its own, so that the growth is its
+    /// alone.
+    #[test]
+    fn a_flood_of_requests_without_credentials_leaves_nothing_behind() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "transfer::tests::flood",
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&child.stdout);
+        let err = String::from_utf8_lossy(&child.stderr);
+        assert!(child.status.success(), "{out}{err}");
+        // A filter that matched nothing would pass too.
+        assert!(out.contains("1 passed"), "{out}{err}");
+    }
+
+    #[tokio::test]
+    #[ignore = "run alone by a_flood_of_requests_without_credentials_leaves_nothing_behind"]
+    async fn flood() {
+        let relay = relaying().await;
+        let servers = relay.open(
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            TransferRole::Sender,
+            TransferMode::RelayOnly,
+        );
+        let live = servers.last().unwrap().username.clone().unwrap();
+        let socket = UdpSocket::bind((LOOPBACK, 0)).await.unwrap();
+        let to = relay.listening[0];
+        let request = |n: usize| {
+            let mut setters: Vec<Box<dyn stun::message::Setter>> = vec![
+                Box::new(stun::agent::TransactionId::new()),
+                Box::new(stun::message::MessageType::new(
+                    stun::message::METHOD_ALLOCATE,
+                    stun::message::CLASS_REQUEST,
+                )),
+            ];
+            // Without credentials; then signed as a transfer that is not live; then as a live one
+            // with the wrong key; each with a nonce never handed out.
+            let username = match n % 3 {
+                0 => None,
+                1 => Some(format!("{}:{}:s", Uuid::now_v7(), Uuid::now_v7())),
+                _ => Some(live.clone()),
+            };
+            if let Some(username) = username {
+                let nonce = format!("{n:x}-{n:x}");
+                let key = generate_auth_key(&username, REALM, "a guess");
+                setters.push(Box::new(stun::textattrs::TextAttribute::new(
+                    stun::attributes::ATTR_USERNAME,
+                    username,
+                )));
+                setters.push(Box::new(stun::textattrs::TextAttribute::new(
+                    stun::attributes::ATTR_REALM,
+                    REALM.to_string(),
+                )));
+                setters.push(Box::new(stun::textattrs::TextAttribute::new(
+                    stun::attributes::ATTR_NONCE,
+                    nonce,
+                )));
+                setters.push(Box::new(stun::integrity::MessageIntegrity(key)));
+            }
+            let mut message = stun::message::Message::new();
+            message.build(&setters).unwrap();
+            message.raw
+        };
+        // Sends `count` requests, a window at a time, and counts the answers.
+        let send = async |count: usize| {
+            let mut answered = 0;
+            let mut buf = [0u8; 1500];
+            for window in 0..count / FLOOD_WINDOW {
+                for n in 0..FLOOD_WINDOW {
+                    socket
+                        .send_to(&request(window * FLOOD_WINDOW + n), to)
+                        .await
+                        .unwrap();
+                }
+                for _ in 0..FLOOD_WINDOW {
+                    let wait = std::time::Duration::from_millis(500);
+                    match tokio::time::timeout(wait, socket.recv_from(&mut buf)).await {
+                        Ok(received) => {
+                            received.unwrap();
+                            answered += 1;
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+            answered
+        };
+        let limit = std::time::Duration::from_secs(120);
+        tokio::time::timeout(limit, send(10 * FLOOD_WINDOW))
+            .await
+            .expect("the warm-up ends in time");
+        let before = resident_mib();
+        let answered = tokio::time::timeout(limit, send(FLOOD))
+            .await
+            .expect("the flood ends in time");
+        let grew = resident_mib() - before;
+        let issued = relay.nonces.turn_issued();
+        println!("{answered} answered, grew {grew:.1} MiB, turn issued {issued} nonces");
+        assert!(answered >= FLOOD * 9 / 10, "{answered} of {FLOOD} answered");
+        assert!(grew < FLOOD_GROWTH_MIB, "grew {grew:.1} MiB");
+        assert_eq!(issued, 0);
+    }
+
+    /// This process's resident memory, in MiB.
+    fn resident_mib() -> f64 {
+        let statm = std::fs::read_to_string("/proc/self/statm").expect("Linux's /proc");
+        let pages: f64 = statm.split_whitespace().nth(1).unwrap().parse().unwrap();
+        pages * 4096.0 / (1024.0 * 1024.0)
     }
 }

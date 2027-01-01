@@ -47,7 +47,7 @@ is built on are in the [client README](../../client/README.md), and the librarie
   transport-wide feedback picked ahead of a release, until str0m releases them. Its signalling
   WebSocket is `yawc`, for permessage-deflate
 - **File transfers:** WebRTC data channels between clients, with STUN and a TURN relay in the voice
-  server (`turn`, from webrtc-rs)
+  server (`turn`, from webrtc-rs, and its `stun` for the gate in front of it)
 - **Link previews:** `reqwest` through `aspen_outbound`'s resolver, `html5ever`'s tokenizer for a
   page's metadata, and `psl` (the Public Suffix List) naming the site each link is charged to, whose
   budgets of fetching time a `moka` cache holds (`server/link_preview/`)

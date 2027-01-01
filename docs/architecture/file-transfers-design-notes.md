@@ -17,6 +17,12 @@ Why [File transfers](file-transfers.md) work as they do.
 - The relay forwards only between its own live allocations, so it never forwards to a port of its
   range on the machine that no allocation holds.
 - The relay is looped back inside the server, so it needs no hairpin NAT.
+- The `turn` crate keeps every nonce it hands out until a request presents it after it expires, and
+  hands one to every request without credentials, so its memory would follow what anyone sends to
+  the port. Its later releases sweep expired nonces but still keep each for an hour. The gate in
+  front of it answers those requests with nonces that need no memory, rather than a patched copy of
+  the crate, so the crate stays as released; `turn` sees only requests signed with a live transfer's
+  credentials, on the one nonce it holds.
 - Every allocation has an address of one family, though TURN is reached over both. A transfer's two
   relay candidates pair only when they are of one family, and nothing is ever sent to the address:
   it only names the allocation to the other side. IPv4 where the server has it, since a TURN client
