@@ -4,6 +4,7 @@ mod common;
 
 use common::{Peer, media, send, sending};
 use std::time::Duration;
+use str0m::change::SdpOffer;
 use uuid::Uuid;
 use voice_media::{CallId, Command, Event};
 use voice_protocol::signal::{MediaSource, SectionContent};
@@ -1274,4 +1275,135 @@ async fn a_new_call_goes_to_the_emptiest_thread() {
     // Thread 1 takes each new call until it counts as many as thread 0, then they alternate.
     let placed: Vec<usize> = (0..5).map(|_| media.assign()).collect();
     assert_eq!(placed, vec![1, 1, 1, 0, 1]);
+}
+
+/// A camera, then a screen share, turned on and off forty times in one call: each takes the one
+/// sending video section the last left idle, on which the sender keeps its SSRC as browsers do,
+/// and the watcher's one receiving section, which the server moves into each one's stream on new
+/// SSRCs. The watcher has the picture at the first, the seventeenth (past str0m's sixteen receive
+/// streams for one mid), and the fortieth, and its section holds one receive stream at the end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_and_a_share_turned_on_and_off_forty_times_still_reach_a_watcher() {
+    const TIMES: usize = 40;
+    let media = media(16);
+    let call = call();
+    let mut ann = Peer::join(&media, call, 1);
+    let mut bob = Peer::join(&media, call, 2);
+    for peer in [&mut ann, &mut bob] {
+        peer.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+            .await
+            .unwrap();
+    }
+    let mut mids = Vec::new();
+    let mut ssrcs = Vec::new();
+    for time in 1..=TIMES {
+        let source = if time % 2 == 1 {
+            MediaSource::Camera
+        } else {
+            MediaSource::Screen
+        };
+        let outgoing = sending(source);
+        let watched = SectionContent::Video {
+            user: ann.user,
+            source,
+        };
+        let offered = |content: &SectionContent| {
+            let content = content.clone();
+            move |e: &Event| {
+                matches!(e, Event::Offer { sections, .. }
+                    if sections.iter().any(|s| s.content == content))
+            }
+        };
+        let withdrawn = |content: &SectionContent| {
+            let content = content.clone();
+            move |e: &Event| {
+                matches!(e, Event::Offer { sections, .. }
+                    if sections.iter().all(|s| s.content != content))
+            }
+        };
+        send(
+            &media,
+            Command::Send {
+                participant: ann.id,
+                source,
+                external: false,
+            },
+        );
+        ann.until(&media, WAIT, offered(&outgoing)).await.unwrap();
+        let mid = ann.mid_of(&outgoing).unwrap();
+        ann.send_video(&mid);
+        send(
+            &media,
+            Command::Watch {
+                participant: bob.id,
+                video: vec![(ann.user, source)],
+            },
+        );
+        bob.until(&media, WAIT, offered(&watched)).await.unwrap();
+        if [1, 17, TIMES].contains(&time) {
+            let video_mid = bob.mid_of(&watched).unwrap();
+            bob.settle(&media).await;
+            bob.drain();
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            let seen = bob.drain().iter().filter(|p| p.mid == video_mid).count();
+            assert!(seen > 20, "time {time}: Bob saw {seen} packets");
+        }
+        ssrcs.push(ann.ssrc(&mid).await.unwrap());
+        mids.push(mid.clone());
+        // Ann's client is left sending: str0m sends nothing on an inactive section, and takes up
+        // the section again on its SSRC, numbered on, as a browser does.
+        send(
+            &media,
+            Command::StopSending {
+                participant: ann.id,
+                source,
+            },
+        );
+        ann.until(&media, WAIT, withdrawn(&outgoing)).await.unwrap();
+        send(
+            &media,
+            Command::Watch {
+                participant: bob.id,
+                video: vec![],
+            },
+        );
+        bob.until(&media, WAIT, withdrawn(&watched)).await.unwrap();
+    }
+    mids.dedup();
+    ssrcs.dedup();
+    assert_eq!(mids.len(), 1, "one section carried every one");
+    assert_eq!(ssrcs.len(), 1, "on one SSRC");
+
+    let mut watched_mids = Vec::new();
+    let mut named = Vec::new();
+    for event in &bob.log {
+        let Event::Offer { sdp, sections, .. } = event else {
+            continue;
+        };
+        let offer = SdpOffer::from_sdp_string(sdp).unwrap();
+        for section in sections {
+            if !matches!(section.content, SectionContent::Video { .. }) {
+                continue;
+            }
+            watched_mids.push(section.mid.clone());
+            let line = offer
+                .media_lines
+                .iter()
+                .find(|m| m.mid().to_string() == section.mid)
+                .unwrap();
+            named.extend(
+                line.ssrc_info()
+                    .iter()
+                    .filter(|i| i.repairs.is_none())
+                    .map(|i| *i.ssrc),
+            );
+        }
+    }
+    watched_mids.sort();
+    watched_mids.dedup();
+    named.sort();
+    named.dedup();
+    assert_eq!(watched_mids.len(), 1, "one section showed every one");
+    assert!(named.len() > 16, "the server named {} SSRCs", named.len());
+    assert_eq!(bob.receive_streams(&named).await, Some(1));
 }

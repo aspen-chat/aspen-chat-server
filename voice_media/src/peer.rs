@@ -122,6 +122,10 @@ enum ToPeer {
         mid: String,
         reply: oneshot::Sender<Option<u32>>,
     },
+    ReceiveStreams {
+        ssrcs: Vec<u32>,
+        reply: oneshot::Sender<usize>,
+    },
 }
 
 /// A running peer; dropping it stops it.
@@ -192,6 +196,18 @@ impl Peer {
             })
             .ok()?;
         ssrc.await.ok().flatten()
+    }
+
+    /// How many of `ssrcs` the peer holds a receive stream for; `None` once it has stopped.
+    pub async fn receive_streams(&self, ssrcs: &[u32]) -> Option<usize> {
+        let (reply, count) = oneshot::channel();
+        self.commands
+            .send(ToPeer::ReceiveStreams {
+                ssrcs: ssrcs.to_vec(),
+                reply,
+            })
+            .ok()?;
+        count.await.ok()
     }
 
     /// Every packet received since the last call, for a peer made with `detail`.
@@ -420,6 +436,14 @@ async fn run(
                             .stream_tx_by_mid(mid.as_str().into(), None)
                             .map(|s| *s.ssrc());
                         let _ = reply.send(ssrc);
+                    }
+                    ToPeer::ReceiveStreams { ssrcs, reply } => {
+                        let mut api = rtc.direct_api();
+                        let held = ssrcs
+                            .into_iter()
+                            .filter(|ssrc| api.stream_rx(&(*ssrc).into()).is_some())
+                            .count();
+                        let _ = reply.send(held);
                     }
                 }
                 // str0m schedules from its last input: a change (an answer given, say) is

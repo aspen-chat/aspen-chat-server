@@ -206,6 +206,10 @@ impl Peer {
         self.client.ssrc(mid).await
     }
 
+    pub async fn receive_streams(&self, ssrcs: &[u32]) -> Option<usize> {
+        self.client.receive_streams(ssrcs).await
+    }
+
     /// Every packet received so far.
     pub fn drain(&mut self) -> Vec<Received> {
         self.client.drain()

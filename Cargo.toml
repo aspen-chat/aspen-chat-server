@@ -20,8 +20,8 @@ default-members = ["server"]
 # sender report for a stream before its first packet, since a report before then pairs the time
 # with an RTP time the stream never had; and with upstream's fixes to transport-wide feedback,
 # cherry-picked, which keep a report within 65535 packets whatever sequence numbers a peer sends;
-# and which makes no second receive stream for a packet of a stream's previous SSRC, and at most
-# 16 for one mid. Pinned by commit (branch aspen-set-stream-id); replaced by the release that
-# includes all of it once str0m publishes one.
+# and which keeps a mid's receive streams to the SSRCs its peer's latest description names, drops
+# a packet of a stream's previous SSRC, and holds at most 16 for one mid. Pinned by commit (branch
+# aspen-set-stream-id); replaced by the release that includes all of it once str0m publishes one.
 [patch.crates-io]
-str0m = { git = "https://github.com/Xaeroxe/str0m", rev = "0ee831ebc57e016ffd5512771e54a9bfc050aac0" }
+str0m = { git = "https://github.com/Xaeroxe/str0m", rev = "f5a72dc845d66e7a50cf81cdf12d5b39057d5f65" }

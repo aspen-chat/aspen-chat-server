@@ -144,16 +144,20 @@ with room.
   makes a report, or the time and memory spent on it, grow past that. These are upstream's fixes,
   picked into the fork ahead of a release (`Cargo.toml`); `voice_media`'s
   `a_long_loss_early_in_a_connection_holds_up_no_one_else` holds them.
-- A packet of a receive stream's previous SSRC, arriving after the stream moved to a new one, is
-  dropped rather than made a second stream, and a peer's packets and SDP make at most 16 receive
-  streams for one mid (`MAX_RX_STREAMS_PER_MID`). str0m never removes a receive stream and walks
-  them all on every input, so their number is kept to what the peer was offered. This is the fork's
-  own change, with its tests in the fork (`tests/rx-stream-bounds.rs`).
+- A mid's receive streams are those the peer's latest description names: a stream whose SSRC it no
+  longer names is taken over by one it newly names, or removed. A packet of a stream's previous
+  SSRC, arriving after the stream moved to a new one, is dropped rather than made a second stream,
+  and a mid holds at most 16 receive streams (`MAX_RX_STREAMS_PER_MID`), a new one past that taking
+  the place of the one that received last longest ago. str0m walks every receive stream on every
+  input, so their number is kept to what the peer sends now, however often it renegotiates. This is
+  the fork's own change, with its tests in the fork (`tests/rx-stream-bounds.rs`). `voice_media`'s
+  `a_camera_and_a_share_turned_on_and_off_forty_times_still_reach_a_watcher` moves a watcher's
+  section to new SSRCs forty times, and its str0m client holds one receive stream for it at the end.
 - An answer past what clients send for the largest call is refused as a bad one
   (`Failure::BadAnswer`), its limit and count logged: at most 256 attributes and 16 SSRCs in a
   section and 128 candidates (`MAX_ANSWER_*` in `connection.rs`). Chromium and Firefox answer the
-  largest call's offer, 70 sections, with at most 33, 2, and 4. str0m keeps a receive stream for
-  each SSRC and every candidate for as long as the connection lasts.
+  largest call's offer, 70 sections, with at most 33, 2, and 4. str0m makes a receive stream for
+  each SSRC an answer names, and keeps every candidate for as long as the connection lasts.
 - The rooms command a thread (`voice_media::Command`) and hear back from it (`voice_media::Event`):
   offers, a connection up or failed, a source's first media, speaking, and slot assignments.
 
