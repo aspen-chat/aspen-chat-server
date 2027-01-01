@@ -145,7 +145,12 @@ with room.
   number that would extend back past the first (`TwccRecvRegister`), so no numbering a peer sends
   makes a report, or the time and memory spent on it, grow past that. These are upstream's fixes,
   picked into the fork ahead of a release (`Cargo.toml`); `voice_media`'s
-  `a_long_loss_early_in_a_connection_holds_up_no_one_else` holds them.
+  `a_long_loss_early_in_a_connection_holds_up_no_one_else` holds them. A connection whose peer
+  agreed no transport-wide feedback records nothing of the packets it receives, even those carrying
+  the sequence number, since no report would ever take them. In a report the peer sends, str0m
+  passes a run of lost packets in one step, so the time a report takes is bounded by its bytes
+  rather than by the thousands of packets two bytes of it can claim. These two are the fork's own
+  changes, tested in the fork.
 - A mid's receive streams are those the peer's latest description names: a stream whose SSRC it no
   longer names is taken over by one it newly names, or removed. A packet of a stream's previous
   SSRC, arriving after the stream moved to a new one, is dropped rather than made a second stream,
