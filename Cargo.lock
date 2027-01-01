@@ -4114,7 +4114,7 @@ dependencies = [
 [[package]]
 name = "is"
 version = "0.12.0"
-source = "git+https://github.com/Xaeroxe/str0m?rev=d0a0c47cb8152b96fb111cb1a7174bc4d3354cf8#d0a0c47cb8152b96fb111cb1a7174bc4d3354cf8"
+source = "git+https://github.com/Xaeroxe/str0m?rev=567c19496eb0af854cea9f27e6106fc9b2107423#567c19496eb0af854cea9f27e6106fc9b2107423"
 dependencies = [
  "crc",
  "serde",
@@ -7045,7 +7045,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "str0m"
 version = "0.25.0"
-source = "git+https://github.com/Xaeroxe/str0m?rev=d0a0c47cb8152b96fb111cb1a7174bc4d3354cf8#d0a0c47cb8152b96fb111cb1a7174bc4d3354cf8"
+source = "git+https://github.com/Xaeroxe/str0m?rev=567c19496eb0af854cea9f27e6106fc9b2107423#567c19496eb0af854cea9f27e6106fc9b2107423"
 dependencies = [
  "arrayvec",
  "base64ct",
@@ -7065,7 +7065,7 @@ dependencies = [
 [[package]]
 name = "str0m-aws-lc-rs"
 version = "0.7.0"
-source = "git+https://github.com/Xaeroxe/str0m?rev=d0a0c47cb8152b96fb111cb1a7174bc4d3354cf8#d0a0c47cb8152b96fb111cb1a7174bc4d3354cf8"
+source = "git+https://github.com/Xaeroxe/str0m?rev=567c19496eb0af854cea9f27e6106fc9b2107423#567c19496eb0af854cea9f27e6106fc9b2107423"
 dependencies = [
  "aws-lc-rs",
  "dimpl",
@@ -7076,7 +7076,7 @@ dependencies = [
 [[package]]
 name = "str0m-proto"
 version = "0.8.0"
-source = "git+https://github.com/Xaeroxe/str0m?rev=d0a0c47cb8152b96fb111cb1a7174bc4d3354cf8#d0a0c47cb8152b96fb111cb1a7174bc4d3354cf8"
+source = "git+https://github.com/Xaeroxe/str0m?rev=567c19496eb0af854cea9f27e6106fc9b2107423#567c19496eb0af854cea9f27e6106fc9b2107423"
 dependencies = [
  "base64ct",
  "dimpl",

@@ -184,6 +184,24 @@ impl Peer {
         self.client.stop(mid);
     }
 
+    /// Sends `media` on a section of the call connection.
+    pub fn send_synthetic(&self, mid: &str, media: Synthetic) {
+        self.client.send(mid, media);
+    }
+
+    /// Keeps the call connection's next `packets` RTP packets from the server (`Client::lose`).
+    pub fn lose(&self, packets: u64) {
+        self.client.lose(packets);
+    }
+
+    /// RTP packets the call connection has kept from the server so far.
+    pub fn lost(&self) -> u64 {
+        self.client
+            .counters
+            .lost
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub async fn ssrc(&self, mid: &str) -> Option<u32> {
         self.client.ssrc(mid).await
     }

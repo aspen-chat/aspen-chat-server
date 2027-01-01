@@ -89,6 +89,8 @@ pub struct Counters {
     /// The latest round-trip time the server's receiver reports gave, in microseconds; zero
     /// before one has, or without `PeerOptions::stats`.
     pub rtt_micros: AtomicU64,
+    /// RTP packets `Peer::lose` kept from the server.
+    pub lost: AtomicU64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -112,6 +114,9 @@ enum ToPeer {
     },
     Stop {
         mid: String,
+    },
+    Lose {
+        packets: u64,
     },
     Ssrc {
         mid: String,
@@ -168,6 +173,13 @@ impl Peer {
 
     pub fn stop(&self, mid: &str) {
         let _ = self.commands.send(ToPeer::Stop { mid: mid.into() });
+    }
+
+    /// Keeps the next `packets` RTP packets the peer sends over UDP from the server, as a path
+    /// that loses them does: str0m numbers them as sent. Its RTCP, STUN and DTLS still go, and
+    /// `Counters::lost` counts what was kept back.
+    pub fn lose(&self, packets: u64) {
+        let _ = self.commands.send(ToPeer::Lose { packets });
     }
 
     /// The SSRC the peer sends `mid` with.
@@ -275,6 +287,7 @@ async fn run(
         }
     }
     let mut sending: Vec<Sending> = Vec::new();
+    let mut to_lose = 0u64;
     let filler: Arc<[u8]> = vec![0x5a_u8; MAX_PAYLOAD].into();
     let mut buf = vec![0u8; 2048];
     loop {
@@ -299,6 +312,9 @@ async fn run(
                             packet.extend_from_slice(&t.contents);
                             let _ = framed.stream.write_all(&packet).await;
                         }
+                    } else if to_lose > 0 && is_rtp(&t.contents) {
+                        to_lose -= 1;
+                        counters.lost.fetch_add(1, Ordering::Relaxed);
                     } else {
                         let _ = socket.send_to(&t.contents, t.destination).await;
                     }
@@ -397,6 +413,7 @@ async fn run(
                         });
                     }
                     ToPeer::Stop { mid } => sending.retain(|s| s.mid.to_string() != mid),
+                    ToPeer::Lose { packets } => to_lose += packets,
                     ToPeer::Ssrc { mid, reply } => {
                         let ssrc = rtc
                             .direct_api()
@@ -425,6 +442,12 @@ async fn run(
             }
         }
     }
+}
+
+/// Whether a datagram is RTP rather than RTCP, STUN, or DTLS: RFC 7983's range of first bytes
+/// for RTP and RTCP, less RFC 5761's packet types for RTCP.
+fn is_rtp(datagram: &[u8]) -> bool {
+    matches!(datagram, [128..=191, second, ..] if !(192..=223).contains(second))
 }
 
 /// Writes the frame `s` is due to send; the payload bytes written.

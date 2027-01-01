@@ -139,6 +139,11 @@ with room.
 - Every call into str0m for a connection is guarded (`catch_unwind`): a panic there drops that
   connection alone (`Failure::Internal`). Anything else that ends a thread stops the server
   (`Stopped::MediaThread`; see [Signalling](signalling.md#a-media-thread-stopping)).
+- The transport-wide feedback str0m sends reports at most 65535 packets, and leaves out a sequence
+  number that would extend back past the first (`TwccRecvRegister`), so no numbering a peer sends
+  makes a report, or the time and memory spent on it, grow past that. These are upstream's fixes,
+  picked into the fork ahead of a release (`Cargo.toml`); `voice_media`'s
+  `a_long_loss_early_in_a_connection_holds_up_no_one_else` holds them.
 - The rooms command a thread (`voice_media::Command`) and hear back from it (`voice_media::Event`):
   offers, a connection up or failed, a source's first media, speaking, and slot assignments.
 
