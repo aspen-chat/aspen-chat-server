@@ -22,8 +22,9 @@ default-members = ["server"]
 # cherry-picked, which keep a report within 65535 packets whatever sequence numbers a peer sends;
 # which keeps a mid's receive streams to the SSRCs its peer's latest description names, drops a
 # packet of a stream's previous SSRC, and holds at most 16 for one mid; which records the packets it
-# receives for transport-wide feedback only while that feedback is agreed; and which passes a
-# feedback report's runs of lost packets in one step. Pinned by commit (branch
+# receives for transport-wide feedback only while that feedback is agreed; which passes a
+# feedback report's runs of lost packets in one step; and whose ICE agent holds what it keeps for
+# the addresses a peer sends from to its limit of candidate pairs. Pinned by commit (branch
 # aspen-set-stream-id); replaced by the release that includes all of it once str0m publishes one.
 [patch.crates-io]
-str0m = { git = "https://github.com/Xaeroxe/str0m", rev = "4b9dee9e8b7885c57b6878a6bc7818d738b436d8" }
+str0m = { git = "https://github.com/Xaeroxe/str0m", rev = "ef18390e2aafd74a4ce8df2bb2b15bb015eb0e51" }

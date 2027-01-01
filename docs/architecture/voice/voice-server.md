@@ -128,7 +128,12 @@ with room.
   connection is paired with at most `MAX_ADDRESSES_PER_CONNECTION` (32) UDP addresses; a new one
   past that takes the place of the address it last had a packet from longest ago, so the path a
   client uses stays paired however many ports it checks from. A TCP stream's address stays paired
-  while the stream is open, the streams being held to their own share below.
+  while the stream is open, the streams being held to their own share below. str0m's ICE agent keeps
+  a candidate and a pair for each address too: at most 100 pairs, the one checked on longest ago
+  going for a new one, and a candidate for each pair, so a connection's str0m state is bounded
+  however many addresses its client checks from. This is the fork's own change, tested in the fork;
+  `voice_media`'s `a_client_that_vanishes_after_many_ports_is_failed_on_time` holds that such a
+  client is still failed once it goes.
 - TCP streams are bounded:
   - `MAX_TCP_STREAMS` (4,096) per thread. A full thread takes a new stream in place of its oldest
     unidentified one (one no connection has taken a packet of), and refuses it only when every
