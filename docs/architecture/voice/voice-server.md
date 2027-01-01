@@ -154,10 +154,13 @@ with room.
   `a_camera_and_a_share_turned_on_and_off_forty_times_still_reach_a_watcher` moves a watcher's
   section to new SSRCs forty times, and its str0m client holds one receive stream for it at the end.
 - An answer past what clients send for the largest call is refused as a bad one
-  (`Failure::BadAnswer`), its limit and count logged: at most 256 attributes and 16 SSRCs in a
-  section and 128 candidates (`MAX_ANSWER_*` in `connection.rs`). Chromium and Firefox answer the
-  largest call's offer, 70 sections, with at most 33, 2, and 4. str0m makes a receive stream for
-  each SSRC an answer names, and keeps every candidate for as long as the connection lasts.
+  (`Failure::BadAnswer`), its limit and count logged: at most 256 attributes in the session part and
+  in each section, 16 SSRCs in a section, and 128 candidates in the session part and the sections
+  together (`MAX_ANSWER_*` in `connection.rs`). Chromium and Firefox answer the largest call's
+  offer, 70 sections, with at most 33, 2, and 4. str0m makes a receive stream for each SSRC an
+  answer names, and keeps every candidate for as long as the connection lasts. Before it is parsed,
+  an answer is bounded by the signalling message limit (`max_message_bytes`, 256 KiB), which also
+  bounds its number of sections, and only an answer to the offer outstanding is parsed.
 - The rooms command a thread (`voice_media::Command`) and hear back from it (`voice_media::Event`):
   offers, a connection up or failed, a source's first media, speaking, and slot assignments.
 

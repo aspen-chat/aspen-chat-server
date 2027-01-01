@@ -29,20 +29,23 @@ const VP8_RTX: u8 = 97;
 const H264: u8 = 102;
 const H264_RTX: u8 = 103;
 
-/// The most attributes an answer's section may have. The largest call's answer has at most 33 in
-/// a section in Chrome and Firefox; this also keeps what str0m does per attribute while taking an
-/// answer (its pass over a section's SSRCs is quadratic in them) small.
-const MAX_ANSWER_ATTRIBUTES_PER_SECTION: usize = 256;
+/// The most attributes an answer's session part, or any one of its sections, may have. The
+/// largest call's answer has at most 33 in a section in Chrome and Firefox; this also keeps what
+/// str0m does per attribute while taking an answer (its pass over a section's SSRCs is quadratic
+/// in them) small.
+const MAX_ANSWER_ATTRIBUTES: usize = 256;
 /// The most SSRCs an answer's section may name. Browsers name at most two (a stream and its
-/// repair stream); str0m keeps a receive stream for each, for as long as the connection lasts.
+/// repair stream); str0m keeps a receive stream for each until an answer no longer names it.
 const MAX_ANSWER_SSRCS_PER_SECTION: usize = 16;
-/// The most ICE candidates an answer may carry, which str0m keeps for as long as the connection
-/// lasts. A device offers one or two for each network interface and family it gathers on.
+/// The most ICE candidates an answer may carry, in its session part and its sections together,
+/// which str0m keeps for as long as the connection lasts. A device offers one or two for each
+/// network interface and family it gathers on.
 const MAX_ANSWER_CANDIDATES: usize = 128;
 
 /// A limit on what an answer may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AnswerLimit {
+    SessionAttributes,
     AttributesPerSection,
     SsrcsPerSection,
     Candidates,
@@ -51,10 +54,17 @@ enum AnswerLimit {
 /// The first of its limits `answer` is past, with its count there; `None` when it is within what a
 /// client sends for the largest call.
 fn past_limit(answer: &SdpAnswer) -> Option<(AnswerLimit, usize)> {
-    let mut candidates = 0;
+    let attributes = answer.session.attrs.len();
+    if attributes > MAX_ANSWER_ATTRIBUTES {
+        return Some((AnswerLimit::SessionAttributes, attributes));
+    }
+    let mut candidates = answer.session.ice_candidates().count();
+    if candidates > MAX_ANSWER_CANDIDATES {
+        return Some((AnswerLimit::Candidates, candidates));
+    }
     for section in &answer.media_lines {
         let attributes = section.attrs.len();
-        if attributes > MAX_ANSWER_ATTRIBUTES_PER_SECTION {
+        if attributes > MAX_ANSWER_ATTRIBUTES {
             return Some((AnswerLimit::AttributesPerSection, attributes));
         }
         let ssrcs = section.ssrc_info().len();
@@ -654,12 +664,29 @@ mod tests {
     /// Makes the `n`th line of padding.
     type Line = fn(usize) -> String;
 
-    /// `answer` with `count` lines made by `line` after its first section's mid.
-    fn padded(answer: &str, count: usize, line: Line) -> String {
-        let (head, tail) = answer.split_once("a=mid:").unwrap();
-        let (mid, rest) = tail.split_once("\r\n").unwrap();
+    /// Where padding goes in an answer.
+    #[derive(Clone, Copy)]
+    enum Part {
+        /// Before the first m= line.
+        Session,
+        /// After the first section's mid.
+        FirstSection,
+    }
+
+    /// `answer` with `count` lines made by `line` in `part`.
+    fn padded(answer: &str, part: Part, count: usize, line: Line) -> String {
         let lines: String = (0..count).map(|n| line(n) + "\r\n").collect();
-        format!("{head}a=mid:{mid}\r\n{lines}{rest}")
+        match part {
+            Part::Session => {
+                let (head, tail) = answer.split_once("\r\nm=").unwrap();
+                format!("{head}\r\n{lines}m={tail}")
+            }
+            Part::FirstSection => {
+                let (head, tail) = answer.split_once("a=mid:").unwrap();
+                let (mid, rest) = tail.split_once("\r\n").unwrap();
+                format!("{head}a=mid:{mid}\r\n{lines}{rest}")
+            }
+        }
     }
 
     #[test]
@@ -667,31 +694,54 @@ mod tests {
         let (_, _, answer) = offered();
         let parsed = SdpAnswer::from_sdp_string(&answer).unwrap();
         let first = &parsed.media_lines[0];
-        let cases: [(AnswerLimit, usize, Line); 3] = [
+        let candidates = parsed.session.ice_candidates().count()
+            + parsed
+                .media_lines
+                .iter()
+                .map(|m| m.ice_candidates().count())
+                .sum::<usize>();
+        let attribute: Line = |n| format!("a=x-padding:{n}");
+        let candidate: Line = |n| {
+            format!(
+                "a=candidate:{n} 1 udp 2130706431 192.0.2.1 {} typ host",
+                10000 + n
+            )
+        };
+        let cases: [(AnswerLimit, Part, usize, Line); 5] = [
+            (
+                AnswerLimit::SessionAttributes,
+                Part::Session,
+                MAX_ANSWER_ATTRIBUTES - parsed.session.attrs.len(),
+                attribute,
+            ),
             (
                 AnswerLimit::AttributesPerSection,
-                MAX_ANSWER_ATTRIBUTES_PER_SECTION - first.attrs.len(),
-                |n| format!("a=x-padding:{n}"),
+                Part::FirstSection,
+                MAX_ANSWER_ATTRIBUTES - first.attrs.len(),
+                attribute,
             ),
             (
                 AnswerLimit::SsrcsPerSection,
+                Part::FirstSection,
                 MAX_ANSWER_SSRCS_PER_SECTION - first.ssrc_info().len(),
                 |n| format!("a=ssrc:{} cname:padding", 1000 + n),
             ),
             (
                 AnswerLimit::Candidates,
-                MAX_ANSWER_CANDIDATES - first.ice_candidates().count(),
-                |n| {
-                    format!(
-                        "a=candidate:{n} 1 udp 2130706431 192.0.2.1 {} typ host",
-                        10000 + n
-                    )
-                },
+                Part::Session,
+                MAX_ANSWER_CANDIDATES - candidates,
+                candidate,
+            ),
+            (
+                AnswerLimit::Candidates,
+                Part::FirstSection,
+                MAX_ANSWER_CANDIDATES - candidates,
+                candidate,
             ),
         ];
-        for (limit, room, line) in cases {
+        for (limit, part, room, line) in cases {
             let (mut connection, revision, answer) = offered();
-            let past = padded(&answer, room + 1, line);
+            let past = padded(&answer, part, room + 1, line);
             let parsed = SdpAnswer::from_sdp_string(&past).unwrap();
             assert_eq!(past_limit(&parsed).map(|(met, _)| met), Some(limit));
             assert!(matches!(
@@ -699,7 +749,7 @@ mod tests {
                 Err(Failure::BadAnswer)
             ));
             // The offer still stands, and an answer at the limit is taken.
-            let at = padded(&answer, room, line);
+            let at = padded(&answer, part, room, line);
             assert!(connection.accept_answer(revision, &at).is_ok());
             assert_eq!(connection.answered, revision);
         }
