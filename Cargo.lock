@@ -407,6 +407,7 @@ dependencies = [
  "aspen_bus",
  "aspen_ephemeral",
  "aspen_locale",
+ "aspen_metrics",
  "aspen_sockets",
  "axum",
  "clap",
@@ -734,12 +735,14 @@ dependencies = [
 name = "aspen_metrics"
 version = "0.1.0"
 dependencies = [
+ "log",
  "metrics",
  "metrics-exporter-prometheus",
  "metrics-process",
  "tikv-jemalloc-ctl",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

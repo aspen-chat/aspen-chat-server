@@ -10,7 +10,7 @@
 //! the key of a live transfer's credentials, and whose nonce is one of its own and current, and
 //! it rewrites that request onto the one nonce `turn` holds, signing it again with the same key.
 //! Clients never see `turn`'s nonces: any `turn` sends is replaced on the way out by one of the
-//! gate's.
+//! gate's. What is neither a STUN message nor channel data never reaches `turn`.
 //!
 //! The gate asks `turn` for its nonce itself, with a request from `ASKING_FROM`, an address no
 //! datagram comes from: first before the first request it hands on, and again once the nonce is
@@ -46,6 +46,7 @@ use stun::message::{
 };
 use stun::textattrs::TextAttribute;
 use tokio::net::UdpSocket;
+use turn::proto::chandata::ChannelData;
 use webrtc_util::Conn;
 
 /// How long a nonce is accepted, the gate's and `turn`'s alike, as RFC 5766 suggests.
@@ -250,11 +251,20 @@ impl Gate {
         }
     }
 
-    /// What to do with `datagram` from `from` at `now`.
+    /// What to do with `datagram` from `from` at `now`. What is neither a STUN message nor
+    /// channel data is dropped here: `turn` would only refuse it.
     fn admit(&self, datagram: &[u8], from: SocketAddr, now: u64) -> Admit {
-        let Some(request) = authenticated_request(datagram) else {
-            return Admit::Pass;
+        let Some(message) = stun_message(datagram) else {
+            return if ChannelData::is_channel_data(datagram) {
+                Admit::Pass
+            } else {
+                Admit::Drop
+            };
         };
+        if !authenticated(&message) {
+            return Admit::Pass;
+        }
+        let request = message;
         if !request.contains(ATTR_MESSAGE_INTEGRITY) {
             return Admit::Answer(self.challenge(&request, CODE_UNAUTHORIZED, from, now));
         }
@@ -340,23 +350,27 @@ impl Gate {
     }
 }
 
-/// `datagram` decoded, when it is a request `turn` authenticates.
-fn authenticated_request(datagram: &[u8]) -> Option<Message> {
+/// `datagram` decoded, when it is a STUN message.
+fn stun_message(datagram: &[u8]) -> Option<Message> {
     if !stun::message::is_message(datagram) {
         return None;
     }
     let mut message = Message::new();
     message.raw = datagram.to_vec();
     message.decode().ok()?;
-    let authenticated = message.typ.class == CLASS_REQUEST
+    Some(message)
+}
+
+/// Whether `message` is a request `turn` authenticates.
+fn authenticated(message: &Message) -> bool {
+    message.typ.class == CLASS_REQUEST
         && [
             METHOD_ALLOCATE,
             METHOD_REFRESH,
             METHOD_CREATE_PERMISSION,
             METHOD_CHANNEL_BIND,
         ]
-        .contains(&message.typ.method);
-    authenticated.then_some(message)
+        .contains(&message.typ.method)
 }
 
 fn text(message: &Message, attribute: stun::attributes::AttrType) -> Option<String> {
@@ -754,6 +768,36 @@ mod tests {
             gate.admit(&[0x40, 0, 0, 4, 1, 2, 3, 4], from(5000), 10),
             Admit::Pass
         ));
+    }
+
+    #[tokio::test]
+    async fn what_is_neither_stun_nor_channel_data_is_dropped_at_the_gate() {
+        let gate = gate().await;
+        let mut binding = Message::new();
+        binding
+            .build(&[
+                Box::new(TransactionId::new()),
+                Box::new(MessageType::new(
+                    stun::message::METHOD_BINDING,
+                    CLASS_REQUEST,
+                )),
+            ])
+            .unwrap();
+        // A STUN header whose attributes run past its end.
+        let mut cut = binding.raw.clone();
+        cut[3] = 8;
+        for datagram in [
+            &b""[..],
+            b"GET / HTTP/1.1",
+            &[0x40, 0, 0, 9, 1, 2, 3, 4],
+            &[0x10, 0, 0, 4, 1, 2, 3, 4],
+            &cut,
+        ] {
+            assert!(
+                matches!(gate.admit(datagram, from(5000), 10), Admit::Drop),
+                "{datagram:?}"
+            );
+        }
     }
 
     #[tokio::test]

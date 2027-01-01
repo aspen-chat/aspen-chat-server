@@ -131,7 +131,7 @@ fn main() {
         })
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("ASPEN_LOG")
-                .unwrap_or_else(|_| "info,str0m=warn".into()),
+                .unwrap_or_else(|_| aspen_metrics::LOG_FILTER.into()),
         )
         .init();
     std::panic::set_hook(Box::new(tracing_panic::panic_hook));

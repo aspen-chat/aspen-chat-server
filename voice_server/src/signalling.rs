@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 use voice_protocol::signal::{ClientMessage, ServerMessage};
 use voice_protocol::token::{JoinClaims, TokenError, key_of, verify, verify_shared};
@@ -161,7 +161,7 @@ pub async fn upgrade(
     tokio::spawn(async move {
         match upgraded.await {
             Ok(socket) => handle(socket, state, ip, pending).await,
-            Err(e) => info!(error = %e, "a signalling socket's upgrade did not complete"),
+            Err(e) => debug!(error = %e, "a signalling socket's upgrade did not complete"),
         }
     });
     response.into_response()

@@ -16,6 +16,12 @@ The server logs to standard error. `ASPEN_LOG` sets how much, as `RUST_LOG` does
 - `ASPEN_LOG=info`
 - `ASPEN_LOG=info,aspen_chat_server=debug` for more from Aspen itself.
 
+Without `ASPEN_LOG`, each server logs at `info`, less what a client can make it write for every
+datagram, frame, or handshake it sends: the TURN server's refusals of datagrams and the TLS and
+HTTP/2 libraries' warnings about what a client sent. `ASPEN_LOG=info` brings those back. A TLS
+handshake that fails or takes too long, and a signalling socket whose upgrade does not complete, are
+logged at `debug`.
+
 ## Pages
 
 - [People and their accounts](accounts.md): sign-in, second factors, passkeys, registration, bans,

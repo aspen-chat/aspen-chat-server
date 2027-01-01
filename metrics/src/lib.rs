@@ -5,10 +5,19 @@
 //!
 //! Each server also exports its process's CPU time, memory, and open files
 //! (`process_cpu_seconds_total`, `process_resident_memory_bytes`, ...).
+//!
+//! The filter every server's logs default to, `LOG_FILTER`, is here too.
 
 use metrics_exporter_prometheus::{Matcher, PrometheusBuilder};
 use std::net::SocketAddr;
 use std::time::Duration;
+
+/// What every server logs when `ASPEN_LOG` is not set: info and above, less what anyone who can
+/// reach a port could make it write once for each datagram, frame, or handshake they send.
+/// `turn::server` logs each datagram it refuses, rustls warns of what a client's handshake
+/// got wrong, and h2 warns of frames it ignores; their errors that matter reach the caller
+/// as results. str0m's are kept to warnings.
+pub const LOG_FILTER: &str = "info,str0m=warn,turn::server=off,rustls=error,h2=error";
 
 /// Logical CPUs of the host a server runs on, so its CPU time can be read as a share.
 pub const HOST_CPUS: &str = "aspen_host_cpus";

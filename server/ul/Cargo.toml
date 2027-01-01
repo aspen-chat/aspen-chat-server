@@ -17,6 +17,7 @@ aspen-chat-server = { version = "0.1.0", path = ".." }
 aspen-migrate = { version = "0.1.0", path = "../../migrate" }
 aspen_bus = { version = "0.1.0", path = "../../bus" }
 aspen_ephemeral = { version = "0.1.0", path = "../ephemeral" }
+aspen_metrics = { version = "0.1.0", path = "../../metrics" }
 aspen_sockets = { version = "0.1.0", path = "../../sockets" }
 axum = { version = "0.8.4", features = ["macros", "ws"] }
 clap = { version = "4.5.37", features = ["derive"] }

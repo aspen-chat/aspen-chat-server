@@ -19,7 +19,7 @@ use rustls::{
 use tokio::sync::oneshot;
 use tokio_rustls::TlsAcceptor;
 use tower::Service as _;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, warn};
 
 use aspen_api as api;
 use aspen_app as app;
@@ -340,10 +340,10 @@ pub async fn serve(
                             debug!("{remote_addr} disconnected during its TLS handshake: {e}");
                         }
                         Ok(Err(e)) => {
-                            error!("error establishing TLS {e}");
+                            debug!("{remote_addr} failed its TLS handshake: {e}");
                         }
                         Err(_) => {
-                            info!("{remote_addr} took too long over its TLS handshake");
+                            debug!("{remote_addr} took too long over its TLS handshake");
                         }
                     }
                 }

@@ -108,7 +108,9 @@ nonces at about one, whatever clients send:
   first request it hands on and again once that nonce has expired, presenting it, so that `turn`
   forgets it as it hands out the next. Every nonce `turn` sends a client is replaced by one of the
   gate's, so clients only ever hold the gate's.
-- Binding requests, indications, and channel data go to `turn` as they came.
+- Binding requests, indications, and channel data go to `turn` as they came. What is neither a STUN
+  message nor channel data is dropped at the gate, since `turn` would only refuse it, logging each
+  one.
 
 ### Relay
 

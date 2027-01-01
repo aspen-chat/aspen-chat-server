@@ -3,7 +3,7 @@ name = "aspen_metrics"
 version = "0.1.0"
 edition = "2024"
 license = "MPL-2.0"
-description = "The Prometheus metrics the API and voice servers export, by name, and the exporter they share."
+description = "The Prometheus metrics the API and voice servers export, by name, the exporter they share, and their logs' default filter."
 
 [dependencies]
 metrics = "0.24"
@@ -16,3 +16,7 @@ tikv-jemalloc-ctl = { version = "0.7", features = ["stats"], optional = true }
 [features]
 # Exports the jemalloc allocator's own figures; for a process whose global allocator is jemalloc.
 jemalloc = ["dep:tikv-jemalloc-ctl"]
+
+[dev-dependencies]
+log = "0.4.27"
+tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
