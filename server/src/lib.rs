@@ -32,10 +32,6 @@ pub mod operator;
 const HTTP2_PING_INTERVAL: Duration = Duration::from_secs(30);
 const HTTP2_PING_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// The first and longest waits before accepting again after accepting failed.
-const ACCEPT_BACKOFF_MIN: Duration = Duration::from_millis(10);
-const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(1);
-
 #[derive(Subcommand, Debug)]
 pub enum Command {
     /// Operator commands for rate limits.
@@ -228,7 +224,7 @@ pub async fn serve(
         .keep_alive_timeout(HTTP2_PING_TIMEOUT)
         .max_concurrent_streams(limits.max_streams);
     let http = Arc::new(http);
-    let mut accept_backoff = ACCEPT_BACKOFF_MIN;
+    let mut accept_backoff = aspen_sockets::AcceptBackoff::new();
 
     loop {
         let mut listeners = FuturesUnordered::from_iter(listeners.iter().map(|l| l.accept()));
@@ -236,15 +232,12 @@ pub async fn serve(
             maybe_socket = listeners.next() => {
                 match maybe_socket {
                     Some(Ok((socket, remote_addr))) => {
-                        accept_backoff = ACCEPT_BACKOFF_MIN;
+                        accept_backoff.accepted();
                         (socket, remote_addr)
                     }
                     Some(Err(e)) => {
-                        // Out of file descriptors or memory, accepting again at once fails
-                        // again at once; waiting lets connections close first.
                         error!("TCP I/O error {e}");
-                        tokio::time::sleep(accept_backoff).await;
-                        accept_backoff = (accept_backoff * 2).min(ACCEPT_BACKOFF_MAX);
+                        tokio::time::sleep(accept_backoff.failed(std::time::Instant::now())).await;
                         continue;
                     }
                     None => {
@@ -323,6 +316,9 @@ pub async fn serve(
                         Ok(()) => {}
                         Err(e) if api::disconnect::is_disconnect(&*e) => {
                             debug!("{remote_addr} disconnected: {e}");
+                        }
+                        Err(e) if api::disconnect::is_client_fault(&*e) => {
+                            debug!("{remote_addr} broke HTTP: {e}");
                         }
                         Err(e) => error!("failed to serve connection {e}"),
                     }

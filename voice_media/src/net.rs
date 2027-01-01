@@ -57,6 +57,9 @@ pub struct Listener {
     /// since that is what its candidates name, on the port each is bound to.
     pub udp_local: SocketAddr,
     pub tcp_local: SocketAddr,
+    /// When `tcp` is next tried after its accept failed; it is left out of the thread's wait
+    /// until then.
+    pub accept_backoff: aspen_sockets::AcceptBackoff,
 }
 
 /// How many free UDP ports `Listener::bind` tries, given port 0, for one whose number TCP also
@@ -105,6 +108,7 @@ impl Listener {
             tcp_local: SocketAddr::new(shown, tcp.local_addr()?.port()),
             udp,
             tcp,
+            accept_backoff: aspen_sockets::AcceptBackoff::new(),
         })
     }
 

@@ -214,7 +214,12 @@ async fn handle(socket: HttpWebSocket, state: AppState, ip: IpAddr, pending: Pen
         let _ = sink.close().await;
     });
 
-    let first = match tokio::time::timeout(IDENTIFY_TIMEOUT, next_frame(&mut stream)).await {
+    let first = match tokio::time::timeout(
+        IDENTIFY_TIMEOUT,
+        next_frame(&mut stream, Stage::Identifying),
+    )
+    .await
+    {
         Ok(Some(Received::Frame(frame))) => {
             let kind = frame.kind();
             match frame {
@@ -331,7 +336,7 @@ async fn handle(socket: HttpWebSocket, state: AppState, ip: IpAddr, pending: Pen
     let mut left = false;
     loop {
         let frame = tokio::select! {
-            frame = next_frame(&mut stream) => frame,
+            frame = next_frame(&mut stream, Stage::Seated) => frame,
             () = outbox.hung_up() => None,
         };
         let frame = match frame {
@@ -529,15 +534,27 @@ fn read_frame(text: &str) -> Option<Received> {
     }
 }
 
+/// Whether a socket's client has identified: what one that has not does is logged at debug
+/// alone, since anyone can open a socket.
+#[derive(Clone, Copy)]
+enum Stage {
+    Identifying,
+    Seated,
+}
+
 /// What the client sent next, or `None` once the socket is closed or fails, sends something that
 /// is not a JSON object, or goes `IDLE_TIMEOUT` without sending anything. yawc answers pings
 /// itself, and reassembles fragmented messages before they come here.
 async fn next_frame(
     stream: &mut futures_util::stream::SplitStream<HttpWebSocket>,
+    stage: Stage,
 ) -> Option<Received> {
     loop {
         let Ok(next) = tokio::time::timeout(IDLE_TIMEOUT, stream.next()).await else {
-            info!("a signalling socket went silent");
+            match stage {
+                Stage::Identifying => debug!("a signalling socket went silent before identifying"),
+                Stage::Seated => info!("a signalling socket went silent"),
+            }
             return None;
         };
         let frame = next?;
@@ -545,7 +562,14 @@ async fn next_frame(
             OpCode::Text => {
                 let received = read_frame(frame.as_str());
                 if received.is_none() {
-                    warn!("a client sent text that is not a JSON object");
+                    match stage {
+                        Stage::Identifying => {
+                            debug!(
+                                "a client sent text that is not a JSON object before identifying"
+                            )
+                        }
+                        Stage::Seated => warn!("a client sent text that is not a JSON object"),
+                    }
                 }
                 return received;
             }

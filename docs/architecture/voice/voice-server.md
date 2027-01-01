@@ -149,6 +149,11 @@ with room.
     closes the one whose packet it took longest ago. A client opens a stream to each TCP candidate
     from each of its addresses and another as it moves network, and the stream it moved from may
     stay open with nothing on it.
+  - A listener whose accept fails, as when the process is out of file descriptors, is left out of
+    the thread's wait for 10 ms, doubling to at most a second while it keeps failing
+    (`aspen_sockets::AcceptBackoff`, which both servers' HTTP listeners also follow), so the thread
+    goes on with its calls meanwhile. The failure is logged at most once a minute, with a count, as
+    is a datagram whose parse panics str0m.
 - str0m runs in RTP mode with ICE lite, its DTLS and SRTP through AWS-LC. The voice server links no
   OpenSSL. A connection's ICE credentials and str0m's other ids come from AWS-LC's generator, the
   crypto provider's, and str0m is built without a fallback: a process with no generator installed

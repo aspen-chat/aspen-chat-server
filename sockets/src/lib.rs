@@ -111,9 +111,78 @@ pub fn buffer_sizes(socket: &std::net::UdpSocket) -> io::Result<(usize, usize)> 
     Ok((socket.recv_buffer_size()?, socket.send_buffer_size()?))
 }
 
+/// How long a listener whose accept failed is left before it is tried again. A listener out of
+/// file descriptors or memory stays ready to accept, and accepting again at once fails again at
+/// once; waiting lets connections close first, doubling from `MIN` to `MAX` while it keeps
+/// failing.
+#[derive(Debug)]
+pub struct AcceptBackoff {
+    next: std::time::Duration,
+    until: Option<std::time::Instant>,
+}
+
+impl AcceptBackoff {
+    pub const MIN: std::time::Duration = std::time::Duration::from_millis(10);
+    pub const MAX: std::time::Duration = std::time::Duration::from_secs(1);
+
+    pub const fn new() -> Self {
+        Self {
+            next: Self::MIN,
+            until: None,
+        }
+    }
+
+    /// An accept succeeded: the next failure waits `MIN` again.
+    pub fn accepted(&mut self) {
+        self.next = Self::MIN;
+        self.until = None;
+    }
+
+    /// An accept failed at `now`: gives how long to leave the listener, which `paused_until`
+    /// also says until then.
+    pub fn failed(&mut self, now: std::time::Instant) -> std::time::Duration {
+        let wait = self.next;
+        self.next = (self.next * 2).min(Self::MAX);
+        self.until = Some(now + wait);
+        wait
+    }
+
+    /// When the listener may be tried again, while that is after `now`.
+    pub fn paused_until(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        self.until.filter(|until| *until > now)
+    }
+}
+
+impl Default for AcceptBackoff {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failing_accept_waits_longer_each_time_up_to_the_most_and_starts_over_once_one_succeeds() {
+        let start = std::time::Instant::now();
+        let mut backoff = AcceptBackoff::new();
+        assert_eq!(backoff.paused_until(start), None);
+        assert_eq!(backoff.failed(start), AcceptBackoff::MIN);
+        assert_eq!(
+            backoff.paused_until(start),
+            Some(start + AcceptBackoff::MIN)
+        );
+        assert_eq!(backoff.paused_until(start + AcceptBackoff::MIN), None);
+        let mut waits = Vec::new();
+        for _ in 0..10 {
+            waits.push(backoff.failed(start).as_millis());
+        }
+        assert_eq!(waits, [20, 40, 80, 160, 320, 640, 1000, 1000, 1000, 1000]);
+        backoff.accepted();
+        assert_eq!(backoff.paused_until(start), None);
+        assert_eq!(backoff.failed(start), AcceptBackoff::MIN);
+    }
 
     /// Both families hold one port at once, which is what listening on `0.0.0.0` and `::`
     /// together needs. Skipped on a machine without IPv6.

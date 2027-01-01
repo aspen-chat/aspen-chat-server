@@ -4,6 +4,8 @@
 //! speculative connection and drops it unused. Each surfaces as an error from hyper, rustls, or
 //! tungstenite at whatever point the connection had reached, and logging them as errors would
 //! bury the ones that matter, so callers log a disconnect at debug and anything else as before.
+//! A client's faults, HTTP it breaks, are logged at debug too (`is_client_fault`): anyone can
+//! send them as often as they connect.
 
 use std::error::Error;
 use std::io;
@@ -54,6 +56,27 @@ pub fn is_disconnect(e: &(dyn Error + 'static)) -> bool {
     false
 }
 
+/// Whether `e`, or any error it was caused by, says the client sent what HTTP does not allow:
+/// a request hyper cannot parse, or HTTP/2 that the client ended as an error or that broke the
+/// protocol. Anyone can send those, as often as they connect, so callers log them at debug.
+pub fn is_client_fault(e: &(dyn Error + 'static)) -> bool {
+    let mut next = Some(e);
+    while let Some(e) = next {
+        if let Some(e) = e.downcast_ref::<hyper::Error>()
+            && (e.is_parse() || e.is_parse_too_large() || e.is_parse_version_h2())
+        {
+            return true;
+        }
+        if let Some(e) = e.downcast_ref::<h2::Error>()
+            && (e.is_remote() || e.is_library())
+        {
+            return true;
+        }
+        next = e.source();
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,5 +106,27 @@ mod tests {
                 max_size: 1,
             });
         assert!(!is_disconnect(&capacity));
+        assert!(!is_client_fault(&capacity));
+    }
+
+    #[tokio::test]
+    async fn a_request_hyper_cannot_parse_is_the_clients_fault() {
+        use tokio::io::AsyncWriteExt as _;
+        let (mut client, server) = tokio::io::duplex(1024);
+        client
+            .write_all(b"NOT HTTP AT ALL\r\n\r\n")
+            .await
+            .expect("written");
+        let served = hyper::server::conn::http1::Builder::new()
+            .serve_connection(
+                hyper_util::rt::TokioIo::new(server),
+                hyper::service::service_fn(|_| async {
+                    Ok::<_, std::convert::Infallible>(hyper::Response::new(String::new()))
+                }),
+            )
+            .await;
+        let e = served.expect_err("refused");
+        assert!(is_client_fault(&e), "{e:?}");
+        assert!(!is_disconnect(&e), "{e:?}");
     }
 }

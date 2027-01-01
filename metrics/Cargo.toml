@@ -3,7 +3,7 @@ name = "aspen_metrics"
 version = "0.1.0"
 edition = "2024"
 license = "MPL-2.0"
-description = "The Prometheus metrics the API and voice servers export, by name, the exporter they share, and their logs' default filter."
+description = "The Prometheus metrics the API and voice servers export, by name, the exporter they share, their logs' default filter, and the count behind a line logged seldom."
 
 [dependencies]
 metrics = "0.24"

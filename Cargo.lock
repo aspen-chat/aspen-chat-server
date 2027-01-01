@@ -460,7 +460,9 @@ dependencies = [
  "diesel",
  "diesel-async",
  "futures-util",
+ "h2",
  "hyper",
+ "hyper-util",
  "metrics",
  "rust-i18n",
  "schemars 1.2.1",
@@ -8442,6 +8444,7 @@ name = "voice_media"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aspen_metrics",
  "aspen_sockets",
  "axum",
  "libc",

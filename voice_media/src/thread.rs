@@ -17,6 +17,7 @@ use crate::levels::{INTERVAL, Levels};
 use crate::net::{self, Listener, Stream, StreamReadiness};
 use crate::sender_clock::SenderClock;
 use crate::{CallId, Command, Event, Events, Failure, MediaConfig, ParticipantId};
+use aspen_metrics::Seldom;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::io;
@@ -50,6 +51,8 @@ const MAX_SLEEP: Duration = Duration::from_millis(100);
 /// speaker levels would be handled while its calls' media came in. What is left is read on the
 /// next pass, the wait returning at once while a socket is readable.
 const UDP_DATAGRAMS_PER_PASS: usize = 256;
+/// How often a fault that a datagram or connection can cause each time is logged at most.
+const FAULT_LOG_EVERY: Duration = Duration::from_secs(60);
 /// UDP addresses one connection is paired with at once. A client's checks come from each of its
 /// candidates (an address per interface and family, the address its NAT maps it to, a relay),
 /// and from a new one each time it moves network; past this many, the address the connection
@@ -341,6 +344,36 @@ struct Route {
     mid: Mid,
 }
 
+/// Puts each listener's UDP and TCP sockets on `fds` for the thread's wait, a TCP one whose
+/// accept is backing off as -1, which `ppoll` passes over, and gives the soonest instant one of
+/// those may be tried again.
+fn watch_listeners(
+    listeners: &[Listener],
+    now: Instant,
+    fds: &mut Vec<libc::pollfd>,
+) -> Option<Instant> {
+    let mut resumes: Option<Instant> = None;
+    for listener in listeners {
+        let paused = listener.accept_backoff.paused_until(now);
+        if let Some(until) = paused {
+            resumes = Some(resumes.map_or(until, |soonest| soonest.min(until)));
+        }
+        let tcp = if paused.is_some() {
+            -1
+        } else {
+            listener.tcp.as_raw_fd()
+        };
+        for fd in [listener.udp.as_raw_fd(), tcp] {
+            fds.push(libc::pollfd {
+                fd,
+                events: libc::POLLIN,
+                revents: 0,
+            });
+        }
+    }
+    resumes
+}
+
 /// Waits until one of `fds` is ready or `timeout` passes. Connections' timeouts are often less
 /// than a millisecond away: on Linux `ppoll` waits to the nanosecond, and elsewhere `poll` waits
 /// the whole millisecond rather than none, either way never spinning until a timeout is due.
@@ -544,6 +577,10 @@ struct Thread {
     /// Connections written to since they were last polled, each once (`marked`).
     dirty: Vec<usize>,
     marked: Vec<bool>,
+    /// Datagrams str0m panicked parsing, and accepts that failed, each logged at most once every
+    /// `FAULT_LOG_EVERY`.
+    parse_panics: Seldom,
+    accept_failures: Seldom,
 }
 
 impl Thread {
@@ -585,6 +622,8 @@ impl Thread {
             next_tick: Instant::now() + INTERVAL,
             dirty: Vec::new(),
             marked: Vec::new(),
+            parse_panics: Seldom::new(FAULT_LOG_EVERY),
+            accept_failures: Seldom::new(FAULT_LOG_EVERY),
         }
     }
 
@@ -1512,13 +1551,31 @@ impl Thread {
     }
 
     fn accept_tcp(&mut self) {
+        let now = Instant::now();
         for listener in 0..self.listeners.len() {
+            if self.listeners[listener]
+                .accept_backoff
+                .paused_until(now)
+                .is_some()
+            {
+                continue;
+            }
             loop {
                 let (stream, peer) = match self.listeners[listener].tcp.accept() {
-                    Ok(accepted) => accepted,
+                    Ok(accepted) => {
+                        self.listeners[listener].accept_backoff.accepted();
+                        accepted
+                    }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                     Err(e) => {
-                        tracing::warn!("media TCP accept: {e}");
+                        // Out of file descriptors, most likely: the listener stays ready, and
+                        // accepting again at once would take the thread from its calls.
+                        self.listeners[listener].accept_backoff.failed(now);
+                        if let Some(failed) = self.accept_failures.count() {
+                            tracing::warn!(
+                                "media TCP accept: {e} ({failed} failed since last logged)"
+                            );
+                        }
                         break;
                     }
                 };
@@ -1691,7 +1748,11 @@ impl Thread {
             Some(Ok(contents)) => contents,
             Some(Err(_)) => return None,
             None => {
-                tracing::error!("str0m panicked parsing a datagram; dropping it");
+                if let Some(panicked) = self.parse_panics.count() {
+                    tracing::error!(
+                        "str0m panicked parsing a datagram; dropping it ({panicked} since last logged)"
+                    );
+                }
                 return None;
             }
         };
@@ -1790,13 +1851,6 @@ impl Thread {
 
     fn wait(&mut self) {
         let now = Instant::now();
-        let next = self
-            .timers
-            .peek()
-            .map(|Reverse((at, _))| *at)
-            .unwrap_or(now + MAX_SLEEP)
-            .min(self.next_tick)
-            .min(now + MAX_SLEEP);
         let fds = &mut self.pollfds;
         fds.clear();
         fds.push(libc::pollfd {
@@ -1804,15 +1858,15 @@ impl Thread {
             events: libc::POLLIN,
             revents: 0,
         });
-        for listener in &self.listeners {
-            for fd in [listener.udp.as_raw_fd(), listener.tcp.as_raw_fd()] {
-                fds.push(libc::pollfd {
-                    fd,
-                    events: libc::POLLIN,
-                    revents: 0,
-                });
-            }
-        }
+        let resumes = watch_listeners(&self.listeners, now, fds);
+        let next = self
+            .timers
+            .peek()
+            .map(|Reverse((at, _))| *at)
+            .unwrap_or(now + MAX_SLEEP)
+            .min(self.next_tick)
+            .min(now + MAX_SLEEP)
+            .min(resumes.unwrap_or(now + MAX_SLEEP));
         let first_stream = fds.len();
         self.readiness.poll_fds(&self.streams, fds);
         sleep_on(fds, next.saturating_duration_since(now));
@@ -2167,5 +2221,32 @@ mod tests {
         let share = u16::try_from(MAX_ADDRESSES_PER_CONNECTION).unwrap();
         let paired = udp_keys(share + 1);
         assert_eq!(address_to_forget(&paired, |_| Some(now)), Some(0));
+    }
+
+    #[test]
+    fn a_listener_whose_accept_is_backing_off_is_left_out_of_the_wait_until_it_resumes() {
+        let loopback = std::net::IpAddr::from([127, 0, 0, 1]);
+        let mut listeners = [
+            Listener::bind(loopback, None, 0).expect("a listener"),
+            Listener::bind(loopback, None, 0).expect("a listener"),
+        ];
+        let now = Instant::now();
+        let mut fds = Vec::new();
+        assert_eq!(watch_listeners(&listeners, now, &mut fds), None);
+        let watched: Vec<_> = fds.iter().map(|fd| fd.fd).collect();
+        assert!(watched.iter().all(|fd| *fd >= 0), "{watched:?}");
+
+        let wait = listeners[1].accept_backoff.failed(now);
+        fds.clear();
+        assert_eq!(watch_listeners(&listeners, now, &mut fds), Some(now + wait));
+        assert_eq!(
+            fds.iter().map(|fd| fd.fd).collect::<Vec<_>>(),
+            [watched[0], watched[1], watched[2], -1],
+            "the second's TCP socket is passed over"
+        );
+
+        fds.clear();
+        assert_eq!(watch_listeners(&listeners, now + wait, &mut fds), None);
+        assert_eq!(fds.iter().map(|fd| fd.fd).collect::<Vec<_>>(), watched);
     }
 }

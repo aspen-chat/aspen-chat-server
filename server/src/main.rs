@@ -3,7 +3,7 @@
 //! operator runs against a deployment (`aspen_chat_server::run_command`).
 
 use std::{
-    env, io,
+    io,
     net::{IpAddr, SocketAddr as StdSocketAddr},
     panic,
     path::PathBuf,
@@ -117,12 +117,12 @@ fn main() {
                 Box::new(io::stdout())
             }
         })
-        .with_filter(match env::var("ASPEN_LOG") {
-            Ok(filter) => tracing_subscriber::EnvFilter::try_new(filter)
-                .expect("invalid logging filter set in env var ASPEN_LOG"),
-            Err(env::VarError::NotPresent) => aspen_metrics::LOG_FILTER.into(),
-            Err(env::VarError::NotUnicode(_)) => panic!("env var ASPEN_LOG is not Unicode"),
-        });
+        .with_filter(
+            tracing_subscriber::EnvFilter::try_new(aspen_metrics::log_directives(
+                aspen_metrics::LOG_FILTER,
+            ))
+            .expect(aspen_metrics::LOG_FILTER_REFUSED),
+        );
     let logging = tracing_subscriber::registry().with(log);
     // tokio-console's server, on 127.0.0.1:6669 unless `TOKIO_CONSOLE_BIND` says otherwise. It
     // reads Tokio's own instrumentation, which `ASPEN_LOG` does not filter.
