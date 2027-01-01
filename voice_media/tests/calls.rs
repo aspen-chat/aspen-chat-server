@@ -1139,14 +1139,21 @@ async fn stream_from(source: u8, port: u16) -> tokio::net::TcpStream {
         .unwrap()
 }
 
-/// Whether the media thread closed `stream` within a moment.
+/// Whether the media thread closed `stream` within a moment, reading past what it sent first.
 async fn closed(stream: &mut tokio::net::TcpStream) -> bool {
     use tokio::io::AsyncReadExt;
-    let mut byte = [0u8; 1];
-    matches!(
-        tokio::time::timeout(Duration::from_millis(500), stream.read(&mut byte)).await,
-        Ok(Ok(0) | Err(_))
-    )
+    let mut buf = [0u8; 2048];
+    let ended = async {
+        loop {
+            match stream.read(&mut buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_millis(500), ended)
+        .await
+        .is_ok()
 }
 
 /// How late Ann's voice reaches `listener` over two seconds, at the 95th percentile, in
@@ -1246,6 +1253,138 @@ async fn thousands_of_idle_streams_hold_up_no_one() {
     cat.drain();
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(cat.drain().len() > 10, "Cat hears Ann over TCP");
+}
+
+/// The media thread's census once `done` holds of it, or the last one after `WAIT`.
+async fn census_until(
+    media: &voice_media::Media,
+    done: impl Fn(&voice_media::Census) -> bool,
+) -> voice_media::Census {
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let (reply, census) = tokio::sync::oneshot::channel();
+        send(media, Command::Census { reply });
+        let census = census.await.expect("a census");
+        if done(&census) || tokio::time::Instant::now() >= deadline {
+            return census;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A connection's TCP streams are its own: it holds at most its share of them, the unidentified
+/// streams from its address using none of that share, one more closes the one it took a packet
+/// of longest ago, and they all close with the connection, leaving the thread's count of
+/// unidentified streams as it was and their places to later streams.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connections_tcp_streams_are_its_own_and_close_with_it() {
+    let share = voice_media::MAX_TCP_STREAMS_PER_CONNECTION;
+    let media = media(16);
+    let call = call();
+    let mut ann = Peer::join(&media, call, 1);
+    let mut cat = Peer::join_over_tcp(&media, call, 3);
+    for peer in [&mut ann, &mut cat] {
+        peer.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+            .await
+            .unwrap();
+    }
+    let ann_mid = open_microphone(&media, &mut ann).await;
+    let cat_mid = open_microphone(&media, &mut cat).await;
+    ann.send_audio(&ann_mid, Some(-20));
+    // What Cat sends keeps the stream she sends on the one whose packet was taken last.
+    cat.send_audio(&cat_mid, Some(-20));
+    tokio::join!(ann.settle(&media), cat.settle(&media));
+
+    // Twice her share of unidentified streams from her own address.
+    let port = tcp_port(&cat);
+    let mut idle = Vec::new();
+    for _ in 0..2 * share {
+        idle.push(stream_from(1, port).await);
+    }
+    // Her share of streams, the one she sends on among them.
+    let mut spare = Vec::new();
+    for _ in 1..share {
+        spare.push(cat.open_stream().await.expect("Cat opens another stream"));
+    }
+    let census = census_until(&media, |c| {
+        (c.tcp_streams, c.unidentified_tcp_streams) == (3 * share, 2 * share)
+    })
+    .await;
+    assert_eq!(
+        (census.tcp_streams, census.unidentified_tcp_streams),
+        (3 * share, 2 * share),
+        "Cat's share of streams taken as hers beside the unidentified ones"
+    );
+    assert!(
+        !closed(&mut spare[0]).await,
+        "a stream within her share is open"
+    );
+
+    // Two more: the two whose packets were taken longest ago close.
+    for _ in 0..2 {
+        spare.push(cat.open_stream().await.expect("Cat opens another stream"));
+    }
+    assert!(
+        closed(&mut spare[0]).await,
+        "her oldest spare stream closed"
+    );
+    assert!(
+        closed(&mut spare[1]).await,
+        "her next oldest spare stream closed"
+    );
+    let census = census_until(&media, |c| {
+        (c.tcp_streams, c.unidentified_tcp_streams) == (3 * share, 2 * share)
+    })
+    .await;
+    assert_eq!(
+        (census.tcp_streams, census.unidentified_tcp_streams),
+        (3 * share, 2 * share),
+        "a stream past her share takes an older one's place"
+    );
+    assert!(
+        !closed(&mut spare[2]).await,
+        "her other spare streams are open"
+    );
+    assert!(
+        !closed(&mut idle[0]).await,
+        "the unidentified streams are open"
+    );
+    cat.drain();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(
+        cat.drain().len() > 10,
+        "Cat hears Ann on the stream she sends on"
+    );
+
+    send(
+        &media,
+        Command::Leave {
+            participant: cat.id,
+        },
+    );
+    let census = census_until(&media, |c| c.tcp_streams == 2 * share).await;
+    assert_eq!(
+        (census.tcp_streams, census.unidentified_tcp_streams),
+        (2 * share, 2 * share),
+        "Cat's streams close as she leaves, and the unidentified ones stay as they were"
+    );
+    for stream in &mut spare[2..] {
+        assert!(closed(stream).await, "Cat's streams close as she leaves");
+    }
+    assert!(
+        !closed(&mut idle[0]).await,
+        "the unidentified streams are open"
+    );
+
+    // The places her streams held are taken and read again.
+    let mut dan = Peer::join_over_tcp(&media, call, 4);
+    dan.until(&media, WAIT, |e| matches!(e, Event::Connected { .. }))
+        .await
+        .expect("Dan connects over TCP after Cat leaves");
+    tokio::join!(ann.settle(&media), dan.settle(&media));
+    dan.drain();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(dan.drain().len() > 10, "Dan hears Ann over TCP");
 }
 
 /// A new call goes to the thread holding the fewest participants, counting each call placed

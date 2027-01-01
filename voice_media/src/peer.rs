@@ -126,6 +126,9 @@ enum ToPeer {
         ssrcs: Vec<u32>,
         reply: oneshot::Sender<usize>,
     },
+    OpenStream {
+        reply: oneshot::Sender<Option<tokio::net::TcpStream>>,
+    },
 }
 
 /// A running peer; dropping it stops it.
@@ -210,6 +213,17 @@ impl Peer {
         count.await.ok()
     }
 
+    /// Opens another TCP stream to the server, as a client reaching it over TCP does from each
+    /// of its addresses, and sends on it the last ICE binding request the peer sent: the server
+    /// takes the stream as this peer's connection's. The peer sends nothing more on it, and
+    /// hands it back for the caller to watch. `None` when the peer has sent no binding request
+    /// over TCP.
+    pub async fn open_stream(&self) -> Option<tokio::net::TcpStream> {
+        let (reply, stream) = oneshot::channel();
+        self.commands.send(ToPeer::OpenStream { reply }).ok()?;
+        stream.await.ok()?
+    }
+
     /// Every packet received since the last call, for a peer made with `detail`.
     pub fn drain(&mut self) -> Vec<Received> {
         let mut all = Vec::new();
@@ -280,6 +294,8 @@ async fn run(
     // candidate str0m knows, whatever port the stream took.
     let tcp_local: SocketAddr = "127.0.0.1:9".parse().expect("an address");
     let mut stream: Option<Framed> = None;
+    // The last binding request sent over TCP, framed, which `ToPeer::OpenStream` sends again.
+    let mut binding_request: Option<Vec<u8>> = None;
     let mut rtc = Rtc::builder()
         .set_rtp_mode(true)
         .set_stats_interval(options.stats.then_some(Duration::from_secs(1)))
@@ -327,6 +343,9 @@ async fn run(
                             let mut packet = (t.contents.len() as u16).to_be_bytes().to_vec();
                             packet.extend_from_slice(&t.contents);
                             let _ = framed.stream.write_all(&packet).await;
+                            if is_binding_request(&t.contents) {
+                                binding_request = Some(packet);
+                            }
                         }
                     } else if to_lose > 0 && is_rtp(&t.contents) {
                         to_lose -= 1;
@@ -445,6 +464,21 @@ async fn run(
                             .count();
                         let _ = reply.send(held);
                     }
+                    ToPeer::OpenStream { reply } => {
+                        use tokio::io::AsyncWriteExt;
+                        let opened = match (stream.as_ref(), binding_request.as_ref()) {
+                            (Some(framed), Some(request)) => {
+                                match tokio::net::TcpStream::connect(framed.peer).await {
+                                    Ok(mut opened) => {
+                                        opened.write_all(request).await.ok().map(|()| opened)
+                                    }
+                                    Err(_) => None,
+                                }
+                            }
+                            (None, _) | (_, None) => None,
+                        };
+                        let _ = reply.send(opened);
+                    }
                 }
                 // str0m schedules from its last input: a change (an answer given, say) is
                 // acted on once it is given the time.
@@ -466,6 +500,11 @@ async fn run(
             }
         }
     }
+}
+
+/// Whether a packet is a STUN binding request: a STUN message's type is its first two bytes.
+fn is_binding_request(packet: &[u8]) -> bool {
+    packet.starts_with(&[0x00, 0x01])
 }
 
 /// Whether a datagram is RTP rather than RTCP, STUN, or DTLS: RFC 7983's range of first bytes

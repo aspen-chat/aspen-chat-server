@@ -25,7 +25,7 @@ mod sdp;
 mod sender_clock;
 mod thread;
 
-pub use net::{MAX_TCP_STREAMS, MAX_UNIDENTIFIED_PER_SOURCE};
+pub use net::{MAX_TCP_STREAMS, MAX_TCP_STREAMS_PER_CONNECTION, MAX_UNIDENTIFIED_PER_SOURCE};
 pub use thread::Census;
 
 use std::net::IpAddr;

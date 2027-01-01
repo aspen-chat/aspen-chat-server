@@ -27,6 +27,11 @@ pub const MAX_TCP_STREAMS: usize = 4096;
 /// who holds at most a sixteenth of the thread this way, or more callers starting TCP at the
 /// same moment than any NAT holds.
 pub const MAX_UNIDENTIFIED_PER_SOURCE: usize = 256;
+/// Streams one connection may hold, counting only those whose packets it has taken. A client
+/// opens one to each of the server's TCP candidates from each of its addresses, and another as
+/// it moves network, while one it moved from may stay open with nothing on it; past this many,
+/// the one whose packet the connection took longest ago is closed for the new one.
+pub const MAX_TCP_STREAMS_PER_CONNECTION: usize = 8;
 
 /// Whom an unidentified stream is counted against: an IPv4 address, or an IPv6 /64, which one
 /// subscriber holds whole.
@@ -130,8 +135,11 @@ pub struct Stream {
     read: Vec<u8>,
     outbox: VecDeque<u8>,
     pub accepted_at: Instant,
-    /// Whether a connection has taken one of its packets.
-    pub identified: bool,
+    /// The connection that has taken its packets, which it closes with itself; `None` until one
+    /// has, while the stream is unidentified.
+    pub connection: Option<usize>,
+    /// When its connection last took one of its packets.
+    pub last_taken: Instant,
 }
 
 impl Stream {
@@ -143,6 +151,7 @@ impl Stream {
     ) -> io::Result<Self> {
         stream.set_nonblocking(true)?;
         stream.set_nodelay(true)?;
+        let now = Instant::now();
         Ok(Self {
             stream,
             peer,
@@ -150,8 +159,9 @@ impl Stream {
             serial,
             read: Vec::new(),
             outbox: VecDeque::new(),
-            accepted_at: Instant::now(),
-            identified: false,
+            accepted_at: now,
+            connection: None,
+            last_taken: now,
         })
     }
 

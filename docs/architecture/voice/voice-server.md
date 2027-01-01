@@ -134,6 +134,12 @@ with room.
     NAT are never turned away; see [design notes](design-notes.md#media-threads-and-str0m).
   - One whose client falls 1 MiB behind is dropped, and one still unidentified after
     `TCP_UNIDENTIFIED_SECONDS` (ten) is closed.
+  - A stream a connection has taken a packet of is that connection's, and is closed when the
+    connection is removed. A connection holds at most `MAX_TCP_STREAMS_PER_CONNECTION` (eight),
+    counting only its own, so unidentified streams from the same address use none of them; one more
+    closes the one whose packet it took longest ago. A client opens a stream to each TCP candidate
+    from each of its addresses and another as it moves network, and the stream it moved from may
+    stay open with nothing on it.
 - str0m runs in RTP mode with ICE lite, its DTLS and SRTP through AWS-LC. The voice server links no
   OpenSSL.
 - Every call into str0m for a connection, its parse of an answer included, is guarded

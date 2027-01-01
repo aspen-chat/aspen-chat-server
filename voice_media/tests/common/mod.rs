@@ -210,6 +210,10 @@ impl Peer {
         self.client.receive_streams(ssrcs).await
     }
 
+    pub async fn open_stream(&self) -> Option<tokio::net::TcpStream> {
+        self.client.open_stream().await
+    }
+
     /// Every packet received so far.
     pub fn drain(&mut self) -> Vec<Received> {
         self.client.drain()

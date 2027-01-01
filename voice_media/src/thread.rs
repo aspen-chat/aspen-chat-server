@@ -64,6 +64,9 @@ pub struct Census {
     pub participants: usize,
     pub connections: usize,
     pub sections: usize,
+    pub tcp_streams: usize,
+    /// TCP streams open that no connection has taken a packet of.
+    pub unidentified_tcp_streams: usize,
     /// Bytes the thread has allocated and not freed, by jemalloc's count of its own
     /// allocations: what its connections hold, whatever else the process allocates. `None`
     /// without the `jemalloc` feature.
@@ -489,6 +492,9 @@ struct Thread {
     by_addr: HashMap<AddressKey, usize>,
     /// The keys of `by_addr` each connection holds, so one removed takes exactly those.
     paired: Vec<Vec<AddressKey>>,
+    /// The TCP streams each connection has taken packets of, by place and serial: those it
+    /// closes as it goes, and which it holds at most `net::MAX_TCP_STREAMS_PER_CONNECTION` of.
+    tcp_of: Vec<Vec<(usize, u64)>>,
     by_ufrag: HashMap<String, usize>,
     timers: BinaryHeap<Reverse<(Instant, usize)>>,
     participants: HashMap<ParticipantId, Participant>,
@@ -530,6 +536,7 @@ impl Thread {
             reported: Vec::new(),
             by_addr: HashMap::new(),
             paired: Vec::new(),
+            tcp_of: Vec::new(),
             by_ufrag: HashMap::new(),
             timers: BinaryHeap::new(),
             participants: HashMap::new(),
@@ -686,6 +693,8 @@ impl Thread {
             participants: self.participants.len(),
             connections: self.conns.iter().flatten().count(),
             sections: self.conns.iter().flatten().map(|c| c.sections.len()).sum(),
+            tcp_streams: self.open_streams,
+            unidentified_tcp_streams: self.unidentified_from.values().sum(),
             allocated_bytes: thread_allocated_bytes(),
         }
     }
@@ -706,6 +715,7 @@ impl Thread {
                 self.queued.push(None);
                 self.reported.push(false);
                 self.paired.push(Vec::new());
+                self.tcp_of.push(Vec::new());
                 self.conns.len() - 1
             }
         };
@@ -724,6 +734,9 @@ impl Thread {
             if self.by_addr.get(&key) == Some(&index) {
                 self.by_addr.remove(&key);
             }
+        }
+        for (place, serial) in std::mem::take(&mut self.tcp_of[index]) {
+            self.drop_stream_of(place, serial);
         }
         self.queued[index] = None;
     }
@@ -1475,7 +1488,7 @@ impl Thread {
                     self.unidentified.retain(|&(index, serial)| {
                         streams[index]
                             .as_ref()
-                            .is_some_and(|s| s.serial == serial && !s.identified)
+                            .is_some_and(|s| s.serial == serial && s.connection.is_none())
                     });
                 }
             }
@@ -1487,7 +1500,7 @@ impl Thread {
         self.streams
             .get(index)?
             .as_ref()
-            .filter(|s| s.serial == serial && !s.identified)
+            .filter(|s| s.serial == serial && s.connection.is_none())
     }
 
     /// Lets the oldest unidentified stream go, for a full thread to take a new one; `false`
@@ -1519,27 +1532,41 @@ impl Thread {
             let result = stream.receive(&mut |packet| packets.push(packet.to_vec()));
             let (peer, local) = (stream.peer, self.listeners[stream.listener].tcp_local);
             for packet in packets {
-                if self.dispatch(Protocol::Tcp, local, peer, &packet) {
-                    self.identified(index, serial);
+                if let Some(conn) = self.dispatch(Protocol::Tcp, local, peer, &packet) {
+                    self.taken(index, serial, conn);
                 }
             }
             if result.is_err() {
-                self.drop_stream(index);
+                self.drop_stream_of(index, serial);
             }
         }
     }
 
-    /// A connection took one of the stream's packets: it no longer counts against its source.
-    fn identified(&mut self, index: usize, serial: u64) {
-        let Some(stream) = self.streams[index]
-            .as_mut()
-            .filter(|s| s.serial == serial && !s.identified)
-        else {
+    /// Connection `conn` took one of the stream's packets. Its first makes the stream the
+    /// connection's, no longer counted against its source, and past the connection's share
+    /// closes the one of its streams whose packet it took longest ago.
+    fn taken(&mut self, index: usize, serial: u64, conn: usize) {
+        let Some(stream) = self.streams[index].as_mut().filter(|s| s.serial == serial) else {
             return;
         };
-        stream.identified = true;
+        stream.last_taken = Instant::now();
+        match stream.connection {
+            Some(_) => return,
+            None => stream.connection = Some(conn),
+        }
         let source = net::Source::of(stream.peer);
         self.forget_unidentified(source);
+        self.tcp_of[conn].push((index, serial));
+        if self.tcp_of[conn].len() > net::MAX_TCP_STREAMS_PER_CONNECTION {
+            let streams = &self.streams;
+            let idlest = self.tcp_of[conn]
+                .iter()
+                .copied()
+                .min_by_key(|&(place, _)| streams[place].as_ref().map(|s| s.last_taken));
+            if let Some((place, serial)) = idlest {
+                self.drop_stream_of(place, serial);
+            }
+        }
     }
 
     fn forget_unidentified(&mut self, source: net::Source) {
@@ -1551,12 +1578,24 @@ impl Thread {
         }
     }
 
+    /// Closes the stream at `index` if it is still the one of `serial`.
+    fn drop_stream_of(&mut self, index: usize, serial: u64) {
+        if self.streams[index]
+            .as_ref()
+            .is_some_and(|s| s.serial == serial)
+        {
+            self.drop_stream(index);
+        }
+    }
+
+    /// Closes the stream at `index`, which takes it out of `readiness` too.
     fn drop_stream(&mut self, index: usize) {
         if let Some(stream) = self.streams[index].take() {
             self.open_streams -= 1;
             self.free_streams.push(index);
-            if !stream.identified {
-                self.forget_unidentified(net::Source::of(stream.peer));
+            match stream.connection {
+                Some(conn) => self.tcp_of[conn].retain(|&held| held != (index, stream.serial)),
+                None => self.forget_unidentified(net::Source::of(stream.peer)),
             }
             self.tcp_by_peer.remove(&stream.peer);
             self.by_addr.remove(&(
@@ -1567,23 +1606,23 @@ impl Thread {
         }
     }
 
-    /// Gives one packet to the connection it is for; whether one took it.
+    /// Gives one packet to the connection it is for; the connection that took it, if one did.
     fn dispatch(
         &mut self,
         proto: Protocol,
         local: SocketAddr,
         peer: SocketAddr,
         packet: &[u8],
-    ) -> bool {
+    ) -> Option<usize> {
         let now = Instant::now();
         // str0m parses a STUN message whole here, before any connection is known to be its, and
         // anyone may send one: a panic in the parse drops the datagram, not the thread.
         let contents = match caught(|| DatagramRecv::try_from(packet)) {
             Some(Ok(contents)) => contents,
-            Some(Err(_)) => return false,
+            Some(Err(_)) => return None,
             None => {
                 tracing::error!("str0m panicked parsing a datagram; dropping it");
-                return false;
+                return None;
             }
         };
         let input = Input::Receive(
@@ -1599,15 +1638,12 @@ impl Thread {
         let index = match self.by_addr.get(&key) {
             Some(&index) => index,
             None => {
-                let Some(&index) = net::stun_local_ufrag(packet).and_then(|u| self.by_ufrag.get(u))
-                else {
-                    return false;
-                };
+                let &index = net::stun_local_ufrag(packet).and_then(|u| self.by_ufrag.get(u))?;
                 if !self.conns[index]
                     .as_mut()
                     .is_some_and(|c| c.accepts(&input))
                 {
-                    return false;
+                    return None;
                 }
                 self.by_addr.insert(key, index);
                 // Keys since taken by another connection, or by none, go as one is added, so
@@ -1621,13 +1657,13 @@ impl Thread {
         };
         let Some(conn) = self.conns[index].as_mut() else {
             self.by_addr.remove(&key);
-            return false;
+            return None;
         };
         conn.handle_input(input);
         // str0m is polled after each input: what an input gives (a received packet) is lost if
         // another input comes before the poll.
         self.process(index);
-        true
+        Some(index)
     }
 
     /// Sends one of str0m's transmissions out of the socket or stream it names.
