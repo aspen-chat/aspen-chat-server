@@ -11,10 +11,11 @@
 //! changes (an audio slot moving to another speaker, a video resumed), rebased at the new
 //! source's first packet. A video `Out` starts on a keyframe, asking its source for one.
 
-use crate::connection::{Connection, Want, caught};
+use crate::connection::{Connection, Want};
 use crate::keyframe::is_keyframe;
 use crate::levels::{INTERVAL, Levels};
 use crate::net::{self, Listener, Stream, StreamReadiness};
+use crate::panics::{Quiet, quietly};
 use crate::sender_clock::SenderClock;
 use crate::{CallId, Command, Event, Events, Failure, MediaConfig, ParticipantId};
 use aspen_metrics::Seldom;
@@ -53,6 +54,13 @@ const MAX_SLEEP: Duration = Duration::from_millis(100);
 const UDP_DATAGRAMS_PER_PASS: usize = 256;
 /// How often a fault that a datagram or connection can cause each time is logged at most.
 const FAULT_LOG_EVERY: Duration = Duration::from_secs(60);
+
+/// Datagrams str0m panicked parsing.
+static PARSE_PANICS: Quiet = Quiet {
+    what: "str0m panicked parsing a datagram; dropping it",
+    seldom: Seldom::new(FAULT_LOG_EVERY),
+};
+
 /// UDP addresses one connection is paired with at once. A client's checks come from each of its
 /// candidates (an address per interface and family, the address its NAT maps it to, a relay),
 /// and from a new one each time it moves network; past this many, the address the connection
@@ -647,9 +655,7 @@ struct Thread {
     /// Connections written to since they were last polled, each once (`marked`).
     dirty: Vec<usize>,
     marked: Vec<bool>,
-    /// Datagrams str0m panicked parsing, and accepts that failed, each logged at most once every
-    /// `FAULT_LOG_EVERY`.
-    parse_panics: Seldom,
+    /// Accepts that failed, logged at most once every `FAULT_LOG_EVERY`.
     accept_failures: Seldom,
 }
 
@@ -692,7 +698,6 @@ impl Thread {
             next_tick: Instant::now() + INTERVAL,
             dirty: Vec::new(),
             marked: Vec::new(),
-            parse_panics: Seldom::new(FAULT_LOG_EVERY),
             accept_failures: Seldom::new(FAULT_LOG_EVERY),
         }
     }
@@ -1815,17 +1820,9 @@ impl Thread {
         let now = Instant::now();
         // str0m parses a STUN message whole here, before any connection is known to be its, and
         // anyone may send one: a panic in the parse drops the datagram, not the thread.
-        let contents = match caught(|| DatagramRecv::try_from(packet)) {
+        let contents = match quietly(&PARSE_PANICS, || DatagramRecv::try_from(packet)) {
             Some(Ok(contents)) => contents,
-            Some(Err(_)) => return None,
-            None => {
-                if let Some(panicked) = self.parse_panics.count() {
-                    tracing::error!(
-                        "str0m panicked parsing a datagram; dropping it ({panicked} since last logged)"
-                    );
-                }
-                return None;
-            }
+            Some(Err(_)) | None => return None,
         };
         let input = Input::Receive(
             now,

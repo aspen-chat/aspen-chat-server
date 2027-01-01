@@ -13,6 +13,7 @@ mod token_keys;
 mod transfer;
 
 pub use reporter::Link;
+pub use voice_media::panics::install_panic_hook;
 
 use anyhow::Context;
 use axum::Router;

@@ -43,6 +43,7 @@ enum Command {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let opt = Opt::parse();
+    voice_server::install_panic_hook();
     if let Some(Command::EstimateCapacity(args)) = opt.command {
         // Its output is the estimate, on stdout; anything logged goes to stderr.
         tracing_subscriber::fmt()

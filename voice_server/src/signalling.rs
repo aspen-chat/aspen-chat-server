@@ -542,6 +542,16 @@ enum Stage {
     Seated,
 }
 
+impl Stage {
+    /// Whether what the client does at this stage is logged above debug.
+    fn logged_above_debug(self) -> bool {
+        match self {
+            Stage::Identifying => false,
+            Stage::Seated => true,
+        }
+    }
+}
+
 /// What the client sent next, or `None` once the socket is closed or fails, sends something that
 /// is not a JSON object, or goes `IDLE_TIMEOUT` without sending anything. yawc answers pings
 /// itself, and reassembles fragmented messages before they come here.
@@ -551,9 +561,10 @@ async fn next_frame(
 ) -> Option<Received> {
     loop {
         let Ok(next) = tokio::time::timeout(IDLE_TIMEOUT, stream.next()).await else {
-            match stage {
-                Stage::Identifying => debug!("a signalling socket went silent before identifying"),
-                Stage::Seated => info!("a signalling socket went silent"),
+            if stage.logged_above_debug() {
+                info!("a signalling socket went silent");
+            } else {
+                debug!("a signalling socket went silent before identifying");
             }
             return None;
         };
@@ -562,13 +573,10 @@ async fn next_frame(
             OpCode::Text => {
                 let received = read_frame(frame.as_str());
                 if received.is_none() {
-                    match stage {
-                        Stage::Identifying => {
-                            debug!(
-                                "a client sent text that is not a JSON object before identifying"
-                            )
-                        }
-                        Stage::Seated => warn!("a client sent text that is not a JSON object"),
+                    if stage.logged_above_debug() {
+                        warn!("a client sent text that is not a JSON object");
+                    } else {
+                        debug!("a client sent text that is not a JSON object before identifying");
                     }
                 }
                 return received;
@@ -582,6 +590,14 @@ async fn next_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a socket that has not identified does is logged at debug alone, since anyone can open
+    /// one; what a seated client does is logged above it.
+    #[test]
+    fn only_a_seated_clients_faults_are_logged_above_debug() {
+        assert!(!Stage::Identifying.logged_above_debug());
+        assert!(Stage::Seated.logged_above_debug());
+    }
 
     #[test]
     fn each_route_has_limits_and_no_other_path_does() {

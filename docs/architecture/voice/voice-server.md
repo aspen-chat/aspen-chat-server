@@ -162,8 +162,13 @@ with room.
   (`catch_unwind`): a panic there drops that connection alone (`Failure::Internal`), and a join it
   fails leaves nothing behind, so the participant may join again. str0m's parse of each datagram
   received, which reads a STUN message whole before any connection is known to be its, is guarded
-  too: a panic there drops the datagram. Anything else that ends a thread stops the server
-  (`Stopped::MediaThread`; see [Signalling](signalling.md#a-media-thread-stopping)).
+  too: a panic there drops the datagram. Since anyone can cause that panic with each datagram, the
+  panic hook passes over it (`voice_media::panics`) but for one a minute, which it logs, with the
+  count since, before the hook the process installed writes its message and place as for any panic;
+  `voice_server` and `aspen-ul` both wrap their hooks by `install_panic_hook`. A panic in a
+  connection or its making is logged each time, since it ends that connection, and so happens once
+  for each. Anything else that ends a thread stops the server (`Stopped::MediaThread`; see
+  [Signalling](signalling.md#a-media-thread-stopping)).
 - The transport-wide feedback str0m sends reports at most 65535 packets, and leaves out a sequence
   number that would extend back past the first (`TwccRecvRegister`), so no numbering a peer sends
   makes a report, or the time and memory spent on it, grow past that. These are upstream's fixes,

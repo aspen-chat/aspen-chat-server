@@ -137,6 +137,7 @@ fn main() {
         )
         .init();
     std::panic::set_hook(Box::new(tracing_panic::panic_hook));
+    voice_server::install_panic_hook();
     let prepared = match &opt.command {
         Some(UlCommand::Install(args)) => setup::install(&opt.data, args).map(|()| false),
         None
