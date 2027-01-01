@@ -202,6 +202,30 @@ struct Pairing {
 /// The sections a connection should hold.
 type Wanted = Vec<Want>;
 
+/// Which of a connection's address keys to forget once one more is added (`paired`, the key
+/// added last): none while its UDP keys are within `MAX_ADDRESSES_PER_CONNECTION`, and otherwise
+/// the UDP key it had a packet from longest ago (`used`), the earlier in `paired` on a tie, so
+/// never the key just added, whose time is now.
+///
+/// A TCP key is never forgotten while its stream is open: streams are held to their own share,
+/// and a stream whose key went could be paired with another connection by its next check while
+/// still this one's (`Stream::connection`).
+fn address_to_forget(
+    paired: &[AddressKey],
+    used: impl Fn(&AddressKey) -> Option<Instant>,
+) -> Option<usize> {
+    let udp = |key: &&AddressKey| key.0 == Protocol::Udp;
+    if paired.iter().filter(udp).count() <= MAX_ADDRESSES_PER_CONNECTION {
+        return None;
+    }
+    paired
+        .iter()
+        .enumerate()
+        .filter(|(_, key)| udp(key))
+        .min_by_key(|(_, key)| used(key))
+        .map(|(at, _)| at)
+}
+
 /// The most audio a section holds for its occupant while the offer that moves the section into
 /// another stream (its occupant's camera's, or its own) is answered: a second, at 20 ms a packet.
 /// What comes before is dropped; what is held is sent on once the answer comes, a round trip later
@@ -1677,20 +1701,9 @@ impl Thread {
                 let paired = &mut self.paired[index];
                 paired.retain(|key| by_addr.get(key).is_some_and(|p| p.conn == index));
                 paired.push(key);
-                // A stream's key is never forgotten while the stream is open: streams are held
-                // to their own share, and a stream whose key went could be paired with another
-                // connection by its next check while still this one's (`Stream::connection`).
-                let udp = |key: &&AddressKey| key.0 == Protocol::Udp;
-                if paired.iter().filter(udp).count() > MAX_ADDRESSES_PER_CONNECTION {
-                    let idlest = paired
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, key)| udp(key))
-                        .min_by_key(|(_, key)| by_addr.get(*key).map(|p| p.used))
-                        .map(|(at, _)| at);
-                    if let Some(at) = idlest {
-                        by_addr.remove(&paired.swap_remove(at));
-                    }
+                if let Some(at) = address_to_forget(paired, |key| by_addr.get(key).map(|p| p.used))
+                {
+                    by_addr.remove(&paired.swap_remove(at));
                 }
                 index
             }
@@ -2083,5 +2096,47 @@ mod tests {
             on_server_clock(&mut clock, sent, arrived + ms(500)),
             arrived + ms(20)
         );
+    }
+
+    fn key(proto: Protocol, port: u16) -> AddressKey {
+        let local = SocketAddr::from(([10, 0, 0, 1], 3478));
+        (proto, local, SocketAddr::from(([10, 0, 0, 2], port)))
+    }
+
+    /// UDP keys on ports 1 to `count`, in that order.
+    fn udp_keys(count: u16) -> Vec<AddressKey> {
+        (1..=count).map(|port| key(Protocol::Udp, port)).collect()
+    }
+
+    /// When each key was used: its port in milliseconds after `since`.
+    fn by_port(since: Instant) -> impl Fn(&AddressKey) -> Option<Instant> {
+        move |key| Some(since + Duration::from_millis(u64::from(key.2.port())))
+    }
+
+    #[test]
+    fn a_tcp_key_is_never_forgotten() {
+        let now = Instant::now();
+        let share = u16::try_from(MAX_ADDRESSES_PER_CONNECTION).unwrap();
+        // The TCP key, on port 0, is the idlest.
+        let mut paired = vec![key(Protocol::Tcp, 0)];
+        paired.extend(udp_keys(share + 1));
+        assert_eq!(address_to_forget(&paired, by_port(now)), Some(1));
+    }
+
+    #[test]
+    fn a_connections_share_of_udp_keys_is_kept_whole() {
+        let now = Instant::now();
+        let share = u16::try_from(MAX_ADDRESSES_PER_CONNECTION).unwrap();
+        let mut paired = vec![key(Protocol::Tcp, 0)];
+        paired.extend(udp_keys(share));
+        assert_eq!(address_to_forget(&paired, by_port(now)), None);
+    }
+
+    #[test]
+    fn the_key_just_added_stays_when_every_key_was_used_at_once() {
+        let now = Instant::now();
+        let share = u16::try_from(MAX_ADDRESSES_PER_CONNECTION).unwrap();
+        let paired = udp_keys(share + 1);
+        assert_eq!(address_to_forget(&paired, |_| Some(now)), Some(0));
     }
 }
