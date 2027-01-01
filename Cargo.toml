@@ -24,4 +24,4 @@ default-members = ["server"]
 # a packet of a stream's previous SSRC, and holds at most 16 for one mid. Pinned by commit (branch
 # aspen-set-stream-id); replaced by the release that includes all of it once str0m publishes one.
 [patch.crates-io]
-str0m = { git = "https://github.com/Xaeroxe/str0m", rev = "f5a72dc845d66e7a50cf81cdf12d5b39057d5f65" }
+str0m = { git = "https://github.com/Xaeroxe/str0m", rev = "9e16f5dec3b78e058883fd0ba0746be7c04cf2b0" }
