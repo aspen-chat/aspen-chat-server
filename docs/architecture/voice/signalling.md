@@ -185,6 +185,12 @@ What a client receives is bounded whatever the size of the call, so an offer's s
 - Packets are forwarded as they arrive (str0m's RTP mode), never decoded. Each section a client
   receives has its own SSRC, with sequence numbers and timestamps rebased whenever the source it
   carries starts over (a new slot occupant, a source paused and resumed, a section resumed).
+- A packet numbered more than 2^15 from the last one of its stream (`Out::number`) is not sent:
+  str0m extends each number to the one nearest the number before it, so only a number extended
+  across a wrap its sender never made lands there. The section's numbering is rebased onto it, so
+  packets going on from it are numbered on from the last, and a packet back where the stream stood
+  before it takes its number from before it again. A packet from before its source began on the
+  section, or that would be numbered below the section's first number, is not sent either.
 - Each packet is written with when its sender captured it: the time its RTP time falls at on the
   line fitted through the stream's last 20 sender reports (`SenderClock` in
   `voice_media/src/sender_clock.rs`), as a receiver connected straight to the sender fits it, since

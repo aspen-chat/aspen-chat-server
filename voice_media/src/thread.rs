@@ -260,6 +260,9 @@ struct Out {
     source: Option<SourceKey>,
     /// A packet's sequence number less this is its number here.
     base: u64,
+    /// `base` as it stood before the source's numbering last jumped (`Out::number`), for the
+    /// packets that come back to it.
+    base_before_jump: Option<u64>,
     last_seq: Option<u64>,
     ts_offset: u32,
     last_ts: u32,
@@ -456,9 +459,95 @@ fn on_server_clock(
     mapped
 }
 
-/// Writes `forwarded` on section `mid` of `conn`, numbered for that section: rebased onto where
-/// its numbering stands when the section starts on a new source, so a receiver hears one
-/// unbroken stream.
+/// The furthest one packet's number can be from the last packet's of the same stream: str0m
+/// extends each 16-bit number to the 64-bit one nearest the number before it.
+const STREAM_STEP_MAX: u64 = 1 << 15;
+
+/// Where a packet falls in a section's numbering.
+#[derive(Debug, PartialEq)]
+enum Numbered {
+    /// A video section starting on a new source, which waits for its keyframe.
+    WantsKeyframe,
+    /// From before the source began here (a retransmission of what was never sent on, or one
+    /// that would be numbered below the section's first number), or the first packet of a jump
+    /// in the source's numbering.
+    Stale,
+    At {
+        sequence: u64,
+        timestamp: u32,
+    },
+}
+
+impl Out {
+    /// Numbers `forwarded` for this section: rebased onto where its numbering stands when the
+    /// section starts on a new source, so a receiver hears one unbroken stream.
+    ///
+    /// A packet further from the last than `STREAM_STEP_MAX` was extended across a wrap its
+    /// sender never made, as a packet numbered just before a stream's first is under the rollover
+    /// counter RFC 3711's estimate gives it. It is not sent, and the numbering is rebased onto
+    /// it, so packets that go on from it are numbered on from the last; packets back where the
+    /// stream stood before it take their numbers from before it again, so a retransmission keeps
+    /// the number its original had.
+    fn number(&mut self, forwarded: &Forwarded, now: Instant) -> Numbered {
+        let audio = self.kind == MediaKind::Audio;
+        if self.source != Some(forwarded.key) {
+            if !audio && !forwarded.keyframe {
+                return Numbered::WantsKeyframe;
+            }
+            let next = self.last_seq.map_or(1, |last| last + 1);
+            self.base = forwarded.sequence.wrapping_sub(next);
+            let clock = if audio { 48_000 } else { 90_000 };
+            let elapsed = self.last_at.map_or(0, |at| {
+                (now.duration_since(at).as_micros() * clock / 1_000_000) as u32
+            });
+            self.ts_offset = self
+                .last_ts
+                .wrapping_add(elapsed)
+                .wrapping_sub(forwarded.timestamp);
+            self.source = Some(forwarded.key);
+            self.base_before_jump = None;
+        }
+        let mut sequence = forwarded.sequence.wrapping_sub(self.base);
+        if let Some(last) = self.last_seq {
+            let within = |sequence: u64| {
+                sequence.wrapping_sub(last).cast_signed().unsigned_abs() <= STREAM_STEP_MAX
+            };
+            if !within(sequence) {
+                let before = self
+                    .base_before_jump
+                    .filter(|&base| within(forwarded.sequence.wrapping_sub(base)));
+                match before {
+                    Some(base) => {
+                        self.base_before_jump = None;
+                        self.base = base;
+                        sequence = forwarded.sequence.wrapping_sub(base);
+                    }
+                    None => {
+                        self.base_before_jump = Some(self.base);
+                        self.base = forwarded.sequence.wrapping_sub(last);
+                        return Numbered::Stale;
+                    }
+                }
+            }
+            let step = sequence.wrapping_sub(last).cast_signed();
+            if step < -1024 || sequence.cast_signed() < 0 {
+                return Numbered::Stale;
+            }
+        }
+        let timestamp = forwarded.timestamp.wrapping_add(self.ts_offset);
+        if self.last_seq.is_none_or(|last| sequence > last) {
+            self.last_seq = Some(sequence);
+            self.last_ts = timestamp;
+            self.last_at = Some(now);
+        }
+        Numbered::At {
+            sequence,
+            timestamp,
+        }
+    }
+}
+
+/// Writes `forwarded` on section `mid` of `conn`, numbered for that section (`Out::number`).
 fn send_on(
     out: &mut Out,
     conn: &mut Connection,
@@ -467,33 +556,14 @@ fn send_on(
     now: Instant,
 ) -> Sent {
     let audio = out.kind == MediaKind::Audio;
-    if out.source != Some(forwarded.key) {
-        if !audio && !forwarded.keyframe {
-            return Sent::WantsKeyframe;
-        }
-        let next = out.last_seq.map_or(1, |last| last + 1);
-        out.base = forwarded.sequence.wrapping_sub(next);
-        let clock = if audio { 48_000 } else { 90_000 };
-        let elapsed = out.last_at.map_or(0, |at| {
-            (now.duration_since(at).as_micros() * clock / 1_000_000) as u32
-        });
-        out.ts_offset = out
-            .last_ts
-            .wrapping_add(elapsed)
-            .wrapping_sub(forwarded.timestamp);
-        out.source = Some(forwarded.key);
-    }
-    let out_sequence = forwarded.sequence.wrapping_sub(out.base);
-    if out.last_seq.is_some_and(|last| out_sequence + 1024 < last) {
-        // From before the source began here: a retransmission of what was never sent on.
-        return Sent::Not;
-    }
-    let out_timestamp = forwarded.timestamp.wrapping_add(out.ts_offset);
-    if out.last_seq.is_none_or(|last| out_sequence > last) {
-        out.last_seq = Some(out_sequence);
-        out.last_ts = out_timestamp;
-        out.last_at = Some(now);
-    }
+    let (out_sequence, out_timestamp) = match out.number(forwarded, now) {
+        Numbered::WantsKeyframe => return Sent::WantsKeyframe,
+        Numbered::Stale => return Sent::Not,
+        Numbered::At {
+            sequence,
+            timestamp,
+        } => (sequence, timestamp),
+    };
     let payload_type = forwarded
         .codec
         .and_then(|c| conn.payload_type(c))
@@ -1272,6 +1342,7 @@ impl Thread {
                         kind,
                         source: None,
                         base: 0,
+                        base_before_jump: None,
                         last_seq: None,
                         ts_offset: 0,
                         last_ts: 0,
@@ -2151,6 +2222,132 @@ impl Thread {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fresh audio section, as `Thread` makes one for an offer.
+    fn section() -> Out {
+        Out {
+            content: SectionContent::AudioSlot { slot: 0 },
+            kind: MediaKind::Audio,
+            source: None,
+            base: 0,
+            base_before_jump: None,
+            last_seq: None,
+            ts_offset: 0,
+            last_ts: 0,
+            last_at: None,
+            receiving: true,
+            revision: 0,
+            held: VecDeque::new(),
+            idle: false,
+        }
+    }
+
+    /// One microphone's packet, as the thread reads it from str0m, numbered `sequence`.
+    fn packet(sequence: u64, now: Instant) -> Forwarded {
+        Forwarded {
+            key: (ParticipantId(1), MediaSource::Microphone),
+            ssrc: 7,
+            sequence,
+            timestamp: (sequence as u32).wrapping_mul(960),
+            marker: false,
+            payload_type: 111,
+            codec: None,
+            keyframe: false,
+            audio_level: None,
+            voice_activity: None,
+            payload: Arc::from(&[][..]),
+            wallclock: now,
+        }
+    }
+
+    fn numbered(out: &mut Out, sequence: u64, now: Instant) -> Option<u64> {
+        match out.number(&packet(sequence, now), now) {
+            Numbered::At { sequence, .. } => Some(sequence),
+            Numbered::Stale => None,
+            Numbered::WantsKeyframe => panic!("an audio section never waits for a keyframe"),
+        }
+    }
+
+    /// A packet numbered just before a stream's first, extended under the rollover counter
+    /// RFC 3711's estimate gives it, lands near 2^64. Taken as the stream's newest, it would leave
+    /// every later packet behind it and unsent; instead the section's numbering goes on unbroken
+    /// whichever way the stream goes on.
+    #[test]
+    fn a_packet_extended_across_a_wrap_never_made_continues_the_numbering() {
+        let now = Instant::now();
+        let first: u64 = 1000;
+        // str0m's extension of `first - 1` from `first`'s window once it has decrypted under a
+        // rollover counter of 2^32 - 1: 2^16 below, modulo 2^64.
+        let wrapped = (first - 1).wrapping_sub(1 << 16);
+        let numbers = |sequences: &[u64]| {
+            let mut out = section();
+            sequences
+                .iter()
+                .map(|&sequence| numbered(&mut out, sequence, now))
+                .collect::<Vec<_>>()
+        };
+        // Back where the stream stood: numbered as before the jump, a retransmission too.
+        assert_eq!(
+            numbers(&[
+                first,
+                first + 1,
+                first + 2,
+                wrapped,
+                first + 3,
+                first + 1,
+                first + 4
+            ]),
+            [Some(1), Some(2), Some(3), None, Some(4), Some(2), Some(5)]
+        );
+        // Going on from it: numbered on from the last.
+        assert_eq!(
+            numbers(&[
+                first,
+                first + 1,
+                first + 2,
+                wrapped,
+                wrapped + 1,
+                wrapped + 2
+            ]),
+            [Some(1), Some(2), Some(3), None, Some(4), Some(5)]
+        );
+    }
+
+    /// Steps of up to 2^15 either way are a stream's own, and keep its numbering; one beyond, up
+    /// or down, is a jump, and the packets going on from it are numbered on from the last.
+    #[test]
+    fn a_step_further_than_str0m_extends_one_continues_the_numbering() {
+        let now = Instant::now();
+        let first = 100_000;
+        let step = STREAM_STEP_MAX;
+        // `to`, and the packet after it, after the stream's first.
+        let after = |to: u64| {
+            let mut out = section();
+            assert_eq!(numbered(&mut out, first, now), Some(1));
+            [numbered(&mut out, to, now), numbered(&mut out, to + 1, now)]
+        };
+        assert_eq!(after(first + step - 1), [Some(step), Some(step + 1)]);
+        assert_eq!(after(first + step), [Some(step + 1), Some(step + 2)]);
+        assert_eq!(after(first + step + 1), [None, Some(2)]);
+        assert_eq!(after(first - (step - 1)), [None, None]);
+        assert_eq!(after(first - step), [None, None]);
+        assert_eq!(after(first - (step + 1)), [None, Some(2)]);
+    }
+
+    /// What arrives from before a source began on a section is not sent, however near: numbered
+    /// below the section's first, it would reach the receiver as a packet of a rollover counter
+    /// 2^32 - 1, and taken as the newest it would leave every later packet unsent.
+    #[test]
+    fn a_packet_from_before_a_source_began_is_not_sent() {
+        let now = Instant::now();
+        let mut out = section();
+        assert_eq!(numbered(&mut out, 5000, now), Some(1));
+        assert_eq!(numbered(&mut out, 4999, now), Some(0));
+        assert_eq!(numbered(&mut out, 4998, now), None);
+        assert_eq!(numbered(&mut out, 3000, now), None);
+        assert_eq!(numbered(&mut out, 5001, now), Some(2));
+        assert_eq!(out.last_seq, Some(2));
+    }
 
     /// A packet sooner than the first places every later time of the sender's earlier, and none
     /// is placed after it arrived.
