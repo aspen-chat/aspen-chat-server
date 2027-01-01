@@ -144,6 +144,11 @@ with room.
   makes a report, or the time and memory spent on it, grow past that. These are upstream's fixes,
   picked into the fork ahead of a release (`Cargo.toml`); `voice_media`'s
   `a_long_loss_early_in_a_connection_holds_up_no_one_else` holds them.
+- A packet of a receive stream's previous SSRC, arriving after the stream moved to a new one, is
+  dropped rather than made a second stream, and a peer's packets and SDP make at most 16 receive
+  streams for one mid (`MAX_RX_STREAMS_PER_MID`). str0m never removes a receive stream and walks
+  them all on every input, so their number is kept to what the peer was offered. This is the fork's
+  own change, with its tests in the fork (`tests/rx-stream-bounds.rs`).
 - The rooms command a thread (`voice_media::Command`) and hear back from it (`voice_media::Event`):
   offers, a connection up or failed, a source's first media, speaking, and slot assignments.
 
