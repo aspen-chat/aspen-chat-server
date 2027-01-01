@@ -116,6 +116,14 @@ nonces at about one, whatever clients send:
 
 - The relay forwards only between its own live allocations (`LivePorts`), so never to a port of its
   range on the machine that no allocation holds. Every relayed transfer is relayed at both ends.
+- So the gate hands `turn` a CreatePermission only when every peer address it names is the relay's
+  own (in the form the client sent it, an IPv4-mapped IPv6 address too), and a ChannelBind only when
+  its peer is also a port a live allocation holds. Anything else is answered 403 at the gate, since
+  `turn` would keep it, with a task of its own, and use it for nothing. A 403 ends only that peer at
+  the client: libwebrtc prunes the one candidate pair, and Firefox notes it and keeps the
+  allocation. An allocation therefore holds one permission, since `turn` keys permissions by address
+  and every allocation is announced at one, and at most as many channels as there are live
+  allocations.
 - Its ports may not overlap the media threads' (`[rtc] min_port` to `max_port`) or the STUN port.
   The server refuses to start otherwise.
 - It is looped back inside the server, so it needs no hairpin NAT.
