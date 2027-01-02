@@ -266,12 +266,12 @@ struct Out {
     /// The source it carries now; `None` until its first packet, and again whenever it must
     /// start over (a new source, a resume).
     source: Option<SourceKey>,
-    /// A packet's sequence number less this is its number here.
-    base: u64,
-    /// `base` as it stood before the source's numbering last jumped (`Out::number`), for the
-    /// packets that come back to it.
-    base_before_jump: Option<u64>,
-    last_seq: Option<u64>,
+    /// How the source's sequence numbers become this section's (`Out::number`).
+    numbering: Numbering,
+    /// `numbering` as it stood before the source's numbering last jumped, for the packets that
+    /// come back to it.
+    before_jump: Option<Numbering>,
+    sent: SentNumbers,
     ts_offset: u32,
     last_ts: u32,
     last_at: Option<Instant>,
@@ -471,14 +471,78 @@ fn on_server_clock(
 /// extends each 16-bit number to the 64-bit one nearest the number before it.
 const STREAM_STEP_MAX: u64 = 1 << 15;
 
+/// How many of a section's numbers up to its highest it remembers giving out, as SRTP's replay
+/// window does (RFC 3711, section 3.3.2); what is older is not sent.
+const SENT_WINDOW: u64 = 1024;
+
+/// Which of a section's last `SENT_WINDOW` numbers it has given out. str0m encrypts a packet
+/// under the index its number makes, and two packets under one index give away what keeps them
+/// secret and authentic (AES-GCM's authentication key among it), so no number is given out twice.
+#[derive(Default)]
+struct SentNumbers {
+    highest: Option<u64>,
+    /// Bit `n % 64` of word `n / 64 % (SENT_WINDOW / 64)` says whether `n` was given out, for
+    /// the `n` of the window.
+    given: [u64; (SENT_WINDOW / 64) as usize],
+}
+
+impl SentNumbers {
+    fn place(number: u64) -> (usize, u64) {
+        let word = (number / 64 % (SENT_WINDOW / 64)) as usize;
+        (word, 1 << (number % 64))
+    }
+
+    /// Gives out `number` if it was not given out before and is within the window.
+    fn take(&mut self, number: u64) -> bool {
+        match self.highest {
+            Some(highest) if number <= highest => {
+                if highest - number >= SENT_WINDOW {
+                    return false;
+                }
+                let (word, bit) = Self::place(number);
+                if self.given[word] & bit != 0 {
+                    return false;
+                }
+                self.given[word] |= bit;
+            }
+            _ => {
+                let cleared = self.highest.map_or(SENT_WINDOW, |highest| number - highest);
+                if cleared >= SENT_WINDOW {
+                    self.given = Default::default();
+                } else {
+                    for passed in number - cleared + 1..=number {
+                        let (word, bit) = Self::place(passed);
+                        self.given[word] &= !bit;
+                    }
+                }
+                let (word, bit) = Self::place(number);
+                self.given[word] |= bit;
+                self.highest = Some(number);
+            }
+        }
+        true
+    }
+}
+
+/// How one stretch of a source's sequence numbers becomes a section's.
+#[derive(Clone, Copy, Default)]
+struct Numbering {
+    /// A packet's sequence number less this is its number here.
+    base: u64,
+    /// The section's number for the stretch's first packet; what would be numbered below it is
+    /// from before the stretch began, and not sent.
+    first: u64,
+}
+
 /// Where a packet falls in a section's numbering.
 #[derive(Debug, PartialEq)]
 enum Numbered {
     /// A video section starting on a new source, which waits for its keyframe.
     WantsKeyframe,
-    /// From before the source began here (a retransmission of what was never sent on, or one
-    /// that would be numbered below the section's first number), or the first packet of a jump
-    /// in the source's numbering.
+    /// Not sent: from before the source began here or before a jump in its numbering (a
+    /// retransmission of what was never sent on, or a packet reordered behind the first), the
+    /// first packet of such a jump, a number the section has given out already, or one older
+    /// than `SENT_WINDOW`.
     Stale,
     At {
         sequence: u64,
@@ -488,22 +552,27 @@ enum Numbered {
 
 impl Out {
     /// Numbers `forwarded` for this section: rebased onto where its numbering stands when the
-    /// section starts on a new source, so a receiver hears one unbroken stream.
+    /// section starts on a new source, so a receiver hears one unbroken stream. Each number is
+    /// given out once (`SentNumbers`), the first after a new source one past the section's
+    /// highest, and the section's first is 1.
     ///
     /// A packet further from the last than `STREAM_STEP_MAX` was extended across a wrap its
     /// sender never made, as a packet numbered just before a stream's first is under the rollover
     /// counter RFC 3711's estimate gives it. It is not sent, and the numbering is rebased onto
-    /// it, so packets that go on from it are numbered on from the last; packets back where the
-    /// stream stood before it take their numbers from before it again, so a retransmission keeps
-    /// the number its original had.
+    /// it, so packets that go on from it are numbered on from the highest; packets back where the
+    /// stream stood before it take their numbers from before it again, so a retransmission of one
+    /// never sent keeps the number its original would have had.
     fn number(&mut self, forwarded: &Forwarded, now: Instant) -> Numbered {
         let audio = self.kind == MediaKind::Audio;
         if self.source != Some(forwarded.key) {
             if !audio && !forwarded.keyframe {
                 return Numbered::WantsKeyframe;
             }
-            let next = self.last_seq.map_or(1, |last| last + 1);
-            self.base = forwarded.sequence.wrapping_sub(next);
+            let next = self.sent.highest.map_or(1, |highest| highest + 1);
+            self.numbering = Numbering {
+                base: forwarded.sequence.wrapping_sub(next),
+                first: next,
+            };
             let clock = if audio { 48_000 } else { 90_000 };
             let elapsed = self.last_at.map_or(0, |at| {
                 (now.duration_since(at).as_micros() * clock / 1_000_000) as u32
@@ -513,38 +582,41 @@ impl Out {
                 .wrapping_add(elapsed)
                 .wrapping_sub(forwarded.timestamp);
             self.source = Some(forwarded.key);
-            self.base_before_jump = None;
+            self.before_jump = None;
         }
-        let mut sequence = forwarded.sequence.wrapping_sub(self.base);
-        if let Some(last) = self.last_seq {
+        let mut sequence = forwarded.sequence.wrapping_sub(self.numbering.base);
+        if let Some(highest) = self.sent.highest {
             let within = |sequence: u64| {
-                sequence.wrapping_sub(last).cast_signed().unsigned_abs() <= STREAM_STEP_MAX
+                sequence.wrapping_sub(highest).cast_signed().unsigned_abs() <= STREAM_STEP_MAX
             };
             if !within(sequence) {
                 let before = self
-                    .base_before_jump
-                    .filter(|&base| within(forwarded.sequence.wrapping_sub(base)));
+                    .before_jump
+                    .filter(|numbering| within(forwarded.sequence.wrapping_sub(numbering.base)));
                 match before {
-                    Some(base) => {
-                        self.base_before_jump = None;
-                        self.base = base;
-                        sequence = forwarded.sequence.wrapping_sub(base);
+                    Some(numbering) => {
+                        self.before_jump = None;
+                        self.numbering = numbering;
+                        sequence = forwarded.sequence.wrapping_sub(numbering.base);
                     }
                     None => {
-                        self.base_before_jump = Some(self.base);
-                        self.base = forwarded.sequence.wrapping_sub(last);
+                        self.before_jump = Some(self.numbering);
+                        self.numbering = Numbering {
+                            base: forwarded.sequence.wrapping_sub(highest),
+                            first: highest + 1,
+                        };
                         return Numbered::Stale;
                     }
                 }
             }
-            let step = sequence.wrapping_sub(last).cast_signed();
-            if step < -1024 || sequence.cast_signed() < 0 {
-                return Numbered::Stale;
-            }
+        }
+        if sequence.wrapping_sub(self.numbering.first).cast_signed() < 0
+            || !self.sent.take(sequence)
+        {
+            return Numbered::Stale;
         }
         let timestamp = forwarded.timestamp.wrapping_add(self.ts_offset);
-        if self.last_seq.is_none_or(|last| sequence > last) {
-            self.last_seq = Some(sequence);
+        if self.sent.highest == Some(sequence) {
             self.last_ts = timestamp;
             self.last_at = Some(now);
         }
@@ -1346,9 +1418,9 @@ impl Thread {
                         content: content.clone(),
                         kind,
                         source: None,
-                        base: 0,
-                        base_before_jump: None,
-                        last_seq: None,
+                        numbering: Numbering::default(),
+                        before_jump: None,
+                        sent: SentNumbers::default(),
                         ts_offset: 0,
                         last_ts: 0,
                         last_at: None,
@@ -2226,9 +2298,9 @@ mod tests {
             content: SectionContent::AudioSlot { slot: 0 },
             kind: MediaKind::Audio,
             source: None,
-            base: 0,
-            base_before_jump: None,
-            last_seq: None,
+            numbering: Numbering::default(),
+            before_jump: None,
+            sent: SentNumbers::default(),
             ts_offset: 0,
             last_ts: 0,
             last_at: None,
@@ -2265,6 +2337,206 @@ mod tests {
         }
     }
 
+    /// A fresh video section.
+    fn video_section() -> Out {
+        Out {
+            content: SectionContent::Video {
+                user: Uuid::nil(),
+                source: MediaSource::Camera,
+            },
+            kind: MediaKind::Video,
+            ..section()
+        }
+    }
+
+    /// Participant `from`'s packet of `out`'s kind numbered `sequence`, and the section's number
+    /// for it; `None` for one not sent, a video packet waiting for a keyframe among them.
+    fn numbered_from(
+        out: &mut Out,
+        from: u64,
+        sequence: u64,
+        keyframe: bool,
+        now: Instant,
+    ) -> Option<u64> {
+        let source = match out.kind {
+            MediaKind::Audio => MediaSource::Microphone,
+            MediaKind::Video => MediaSource::Camera,
+        };
+        let forwarded = Forwarded {
+            key: (ParticipantId(from), source),
+            keyframe,
+            ..packet(sequence, now)
+        };
+        match out.number(&forwarded, now) {
+            Numbered::At { sequence, .. } => Some(sequence),
+            Numbered::Stale | Numbered::WantsKeyframe => None,
+        }
+    }
+
+    /// Every number given out in `numbers`, failing on one given out twice.
+    fn given_once(numbers: &[Option<u64>]) {
+        let mut given = HashSet::new();
+        for number in numbers.iter().flatten() {
+            assert!(
+                given.insert(*number),
+                "{number} given out twice in {numbers:?}"
+            );
+        }
+    }
+
+    /// A new source's packets from before its first on the section, late behind it as a
+    /// retransmission or a reordering, would take numbers the source before it had.
+    #[test]
+    fn a_switch_of_source_never_gives_out_a_number_again() {
+        let now = Instant::now();
+        for mut out in [section(), video_section()] {
+            let mut numbers: Vec<_> = (1000..1100)
+                .map(|sequence| numbered_from(&mut out, 1, sequence, true, now))
+                .collect();
+            assert_eq!(numbers.last(), Some(&Some(100)));
+            let switched = [
+                numbered_from(&mut out, 2, 5000, true, now),
+                numbered_from(&mut out, 2, 4999, false, now),
+                numbered_from(&mut out, 2, 4998, false, now),
+                numbered_from(&mut out, 2, 5001, false, now),
+            ];
+            assert_eq!(switched, [Some(101), None, None, Some(102)]);
+            numbers.extend(switched);
+            given_once(&numbers);
+        }
+    }
+
+    /// Past a jump, what is numbered below the packet it jumped to would take numbers from
+    /// before the jump.
+    #[test]
+    fn a_jump_never_gives_out_a_number_again() {
+        let now = Instant::now();
+        let mut out = section();
+        let mut numbers: Vec<_> = (1000..1010)
+            .map(|sequence| numbered(&mut out, sequence, now))
+            .collect();
+        let jumped = 1009 + STREAM_STEP_MAX + 100;
+        let after = [
+            numbered(&mut out, jumped, now),
+            numbered(&mut out, jumped - 1, now),
+            numbered(&mut out, jumped - 2, now),
+            numbered(&mut out, jumped + 1, now),
+        ];
+        assert_eq!(after, [None, None, None, Some(11)]);
+        numbers.extend(after);
+        given_once(&numbers);
+    }
+
+    /// Back from a jump that went on for a few packets, the stream's numbers would be the ones
+    /// those packets took.
+    #[test]
+    fn a_return_from_a_jump_never_gives_out_a_number_again() {
+        let now = Instant::now();
+        let mut out = section();
+        let mut numbers: Vec<_> = (1000..1010)
+            .map(|sequence| numbered(&mut out, sequence, now))
+            .collect();
+        let jumped = 1009 + STREAM_STEP_MAX + 100;
+        let gone_on: Vec<_> = (jumped..jumped + 4)
+            .map(|sequence| numbered(&mut out, sequence, now))
+            .collect();
+        assert_eq!(gone_on, [None, Some(11), Some(12), Some(13)]);
+        let back: Vec<_> = (1010..1014)
+            .map(|sequence| numbered(&mut out, sequence, now))
+            .collect();
+        assert_eq!(back, [None, None, None, Some(14)]);
+        numbers.extend(gone_on);
+        numbers.extend(back);
+        given_once(&numbers);
+    }
+
+    #[test]
+    fn the_same_packet_twice_is_sent_once() {
+        let now = Instant::now();
+        let mut out = section();
+        let numbers: Vec<_> = [1000, 1001, 1001, 1002]
+            .iter()
+            .map(|&sequence| numbered(&mut out, sequence, now))
+            .collect();
+        assert_eq!(numbers, [Some(1), Some(2), None, Some(3)]);
+    }
+
+    /// A packet lost on the way in and recovered later fills its gap, once.
+    #[test]
+    fn a_gap_filled_late_is_sent_once() {
+        let now = Instant::now();
+        let mut out = section();
+        let numbers: Vec<_> = [1000, 1002, 1003, 1001, 1001]
+            .iter()
+            .map(|&sequence| numbered(&mut out, sequence, now))
+            .collect();
+        assert_eq!(numbers, [Some(1), Some(3), Some(4), Some(2), None]);
+        // As far back as the window reaches, and no further.
+        let mut out = section();
+        assert_eq!(numbered(&mut out, 1000, now), Some(1));
+        let newest = 1001 + SENT_WINDOW;
+        assert_eq!(numbered(&mut out, newest, now), Some(SENT_WINDOW + 2));
+        assert_eq!(numbered(&mut out, newest - (SENT_WINDOW - 1), now), Some(3));
+        assert_eq!(numbered(&mut out, newest - SENT_WINDOW, now), None);
+    }
+
+    /// Sources switched between, late and repeated packets, and jumps of their numbering, in
+    /// random order: no number is given out twice.
+    #[test]
+    fn no_number_is_given_out_twice() {
+        let now = Instant::now();
+        // xorshift64, seeded so a failure repeats.
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut random = move |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % below
+        };
+        for round in 0..200 {
+            let mut out = if round % 2 == 0 {
+                section()
+            } else {
+                video_section()
+            };
+            // Each source's next sequence number, the stream it sends being 0..next.
+            let mut next = [10_000_u64, 40_000, 70_000];
+            let mut numbers = Vec::new();
+            let mut from = 0;
+            for _ in 0..400 {
+                if random(10) == 0 {
+                    from = random(3) as usize;
+                }
+                let sequence = match random(10) {
+                    // A late, reordered, or repeated packet from up to 40 back.
+                    0..=2 => next[from].saturating_sub(1 + random(40)),
+                    // A jump its sender never made, either way.
+                    3 => {
+                        let far = STREAM_STEP_MAX + 1 + random(1000);
+                        if random(2) == 0 {
+                            next[from] + far
+                        } else {
+                            next[from].wrapping_sub(far)
+                        }
+                    }
+                    _ => {
+                        next[from] += 1 + random(3);
+                        next[from] - 1
+                    }
+                };
+                let keyframe = random(4) == 0;
+                numbers.push(numbered_from(
+                    &mut out,
+                    from as u64,
+                    sequence,
+                    keyframe,
+                    now,
+                ));
+            }
+            given_once(&numbers);
+        }
+    }
+
     /// A packet numbered just before a stream's first, extended under the rollover counter
     /// RFC 3711's estimate gives it, lands near 2^64. Taken as the stream's newest, it would leave
     /// every later packet behind it and unsent; instead the section's numbering goes on unbroken
@@ -2283,7 +2555,8 @@ mod tests {
                 .map(|&sequence| numbered(&mut out, sequence, now))
                 .collect::<Vec<_>>()
         };
-        // Back where the stream stood: numbered as before the jump, a retransmission too.
+        // Back where the stream stood: numbered as before the jump; a retransmission of what
+        // was sent is not sent again.
         assert_eq!(
             numbers(&[
                 first,
@@ -2294,7 +2567,7 @@ mod tests {
                 first + 1,
                 first + 4
             ]),
-            [Some(1), Some(2), Some(3), None, Some(4), Some(2), Some(5)]
+            [Some(1), Some(2), Some(3), None, Some(4), None, Some(5)]
         );
         // Going on from it: numbered on from the last.
         assert_eq!(
@@ -2331,19 +2604,20 @@ mod tests {
         assert_eq!(after(first - (step + 1)), [None, Some(2)]);
     }
 
-    /// What arrives from before a source began on a section is not sent, however near: numbered
-    /// below the section's first, it would reach the receiver as a packet of a rollover counter
-    /// 2^32 - 1, and taken as the newest it would leave every later packet unsent.
+    /// What arrives from before a source began on a section is not sent, however near: it is
+    /// numbered below the section's first, and what is below 0 would reach the receiver as a
+    /// packet of a rollover counter 2^32 - 1, which taken as the newest would leave every later
+    /// packet unsent.
     #[test]
     fn a_packet_from_before_a_source_began_is_not_sent() {
         let now = Instant::now();
         let mut out = section();
         assert_eq!(numbered(&mut out, 5000, now), Some(1));
-        assert_eq!(numbered(&mut out, 4999, now), Some(0));
+        assert_eq!(numbered(&mut out, 4999, now), None);
         assert_eq!(numbered(&mut out, 4998, now), None);
         assert_eq!(numbered(&mut out, 3000, now), None);
         assert_eq!(numbered(&mut out, 5001, now), Some(2));
-        assert_eq!(out.last_seq, Some(2));
+        assert_eq!(out.sent.highest, Some(2));
     }
 
     /// A packet sooner than the first places every later time of the sender's earlier, and none

@@ -121,9 +121,12 @@ nonces at about one, whatever clients send:
   its peer is also a port a live allocation holds. Anything else is answered 403 at the gate, since
   `turn` would keep it, with a task of its own, and use it for nothing. A 403 ends only that peer at
   the client: libwebrtc prunes the one candidate pair, and Firefox notes it and keeps the
-  allocation. An allocation therefore holds one permission, since `turn` keys permissions by address
-  and every allocation is announced at one, and at most as many channels as there are live
-  allocations.
+  allocation. A transfer that allows a direct path meets it in ordinary use: each end gathers a
+  relay candidate unless a direct pair connects first, and pairs it with the other end's host and
+  server-reflexive candidates as well as its relay one. The transfer goes on over a direct pair, or
+  from relay to relay. An allocation therefore holds one permission, since `turn` keys permissions
+  by address and every allocation is announced at one, and at most as many channels as there are
+  live allocations.
 - Its ports may not overlap the media threads' (`[rtc] min_port` to `max_port`) or the STUN port.
   The server refuses to start otherwise.
 - It is looped back inside the server, so it needs no hairpin NAT.

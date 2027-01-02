@@ -190,7 +190,13 @@ What a client receives is bounded whatever the size of the call, so an offer's s
   across a wrap its sender never made lands there. The section's numbering is rebased onto it, so
   packets going on from it are numbered on from the last, and a packet back where the stream stood
   before it takes its number from before it again. A packet from before its source began on the
-  section, or that would be numbered below the section's first number, is not sent either.
+  section, or from before such a jump, is not sent either: the section's first number is 1, and a
+  new source's first is one past the highest the section has sent.
+- A section gives out each number once. It keeps which of its last 1,024 numbers it has sent, as
+  SRTP's replay window does, and sends no number it has sent already or older than that. str0m
+  encrypts a packet under the index its number makes, and two packets under one index give away what
+  keeps them secret and authentic (AES-GCM's authentication key among it). A packet that arrives
+  twice is sent once, and one lost on the way in and recovered later fills its gap.
 - Each packet is written with when its sender captured it: the time its RTP time falls at on the
   line fitted through the stream's last 20 sender reports (`SenderClock` in
   `voice_media/src/sender_clock.rs`), as a receiver connected straight to the sender fits it, since
