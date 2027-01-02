@@ -8,7 +8,7 @@
 
 use crate::sdp::{FormatEdit, edit_format_parameters};
 use crate::{Failure, ParticipantId};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 use str0m::change::{SdpAnswer, SdpPendingOffer};
@@ -160,8 +160,6 @@ pub struct Connection {
     pub restarted: Vec<Mid>,
     /// Payload type to codec, as negotiated.
     codecs: Vec<(u8, Codec)>,
-    /// The section each received SSRC arrives on.
-    ssrc_mid: HashMap<u32, Mid>,
     pub connected: bool,
     pub failed: Option<Failure>,
 }
@@ -256,7 +254,6 @@ impl Connection {
             sections: Vec::new(),
             restarted: Vec::new(),
             codecs: Vec::new(),
-            ssrc_mid: HashMap::new(),
             connected: false,
             failed: None,
         })
@@ -602,18 +599,14 @@ impl Connection {
             .map(|(pt, _)| *pt)
     }
 
-    /// The section a received packet's SSRC arrives on, learned from str0m once and kept.
+    /// The section a received packet's SSRC arrives on now. str0m's own map answers, so an
+    /// SSRC it has moved or dropped is answered as it is now, and nothing is kept here.
     pub fn mid_of(&mut self, ssrc: u32) -> Option<Mid> {
-        if let Some(mid) = self.ssrc_mid.get(&ssrc) {
-            return Some(*mid);
-        }
-        let mid = self.guarded(|rtc| {
+        self.guarded(|rtc| {
             rtc.direct_api()
                 .stream_rx(&Ssrc::from(ssrc))
                 .map(|s| s.mid())
-        })??;
-        self.ssrc_mid.insert(ssrc, mid);
-        Some(mid)
+        })?
     }
 
     /// Writes one packet to the section `mid` sends on; `false` when it has no stream yet (its
@@ -924,6 +917,26 @@ mod tests {
 
     /// A browser that restarts ICE checks from a port of its new generation, so its checks are
     /// found by fragment alone: the connection must be known by the one its latest offer names.
+    #[test]
+    fn a_received_ssrc_is_placed_where_str0m_has_it_now() {
+        let (mut connection, _) = connection();
+        let (first, second): (Mid, Mid) = ("a".into(), "b".into());
+        let ssrc = 7;
+        let mut api = connection.rtc.direct_api();
+        api.declare_media(first, RtcKind::Audio);
+        api.declare_media(second, RtcKind::Audio);
+        api.expect_stream_rx(ssrc.into(), None, first, None);
+        assert_eq!(connection.mid_of(ssrc), Some(first));
+
+        let mut api = connection.rtc.direct_api();
+        assert!(api.remove_stream_rx(ssrc.into()));
+        assert_eq!(connection.mid_of(ssrc), None, "an SSRC str0m dropped");
+
+        let mut api = connection.rtc.direct_api();
+        api.expect_stream_rx(ssrc.into(), None, second, None);
+        assert_eq!(connection.mid_of(ssrc), Some(second), "an SSRC str0m moved");
+    }
+
     #[test]
     fn a_restart_is_known_by_the_fragment_its_offer_names() {
         str0m::crypto::from_feature_flags().install_process_default();
