@@ -915,8 +915,6 @@ mod tests {
             .to_string()
     }
 
-    /// A browser that restarts ICE checks from a port of its new generation, so its checks are
-    /// found by fragment alone: the connection must be known by the one its latest offer names.
     #[test]
     fn a_received_ssrc_is_placed_where_str0m_has_it_now() {
         let (mut connection, _) = connection();
@@ -937,6 +935,8 @@ mod tests {
         assert_eq!(connection.mid_of(ssrc), Some(second), "an SSRC str0m moved");
     }
 
+    /// A browser that restarts ICE checks from a port of its new generation, so its checks are
+    /// found by fragment alone: the connection must be known by the one its latest offer names.
     #[test]
     fn a_restart_is_known_by_the_fragment_its_offer_names() {
         str0m::crypto::from_feature_flags().install_process_default();
