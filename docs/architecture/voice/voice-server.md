@@ -180,11 +180,12 @@ with room.
   rather than by the thousands of packets two bytes of it can claim. These two are the fork's own
   changes, tested in the fork.
 - A NACK queues a resend of a packet at most once, only while the packet is in the resend cache, and
-  not again within a round trip of its last resend, nor within 20 ms however short the round trip,
-  which is as often as libwebrtc's receiver asks again. Queued resends go out before any new packet,
-  so the queue never holds more than the cache, and the share of resends is judged before each one.
-  Once a round trip, and the queue's index by sequence number, are upstream's fixes picked into the
-  fork; the 20 ms and judging each resend are the fork's own, tested in the fork.
+  not again within a round trip of its last resend. Queued resends go out before any new packet, so
+  the queue never holds more than the cache. The round trip keeps one packet from being resent twice
+  for one request; the share of resends, judged before each one, bounds the bytes, however short the
+  round trip the peer's reports claim. Once a round trip, and the queue's index by sequence number,
+  are upstream's fixes picked into the fork; judging each resend is the fork's own, tested in the
+  fork.
 - The rollover counter of each SSRC an authenticated packet arrives on is kept, so a source that
   moves back to an SSRC it left decrypts as before. An SSRC a receive stream holds (as its main,
   repair, or previous one) is always kept; of the others, 64 are, a new one taking the place of the
@@ -192,11 +193,13 @@ with room.
   (`tests/early-rtx-padding.rs`).
 - A mid's receive streams are those the peer's latest description names: a stream whose SSRC it no
   longer names is taken over by one it newly names, or removed. A packet of a stream's previous
-  SSRC, arriving after the stream moved to a new one, is dropped rather than made a second stream,
-  and a mid holds at most 16 receive streams (`MAX_RX_STREAMS_PER_MID`), a new one past that taking
-  the place of the one that received last longest ago. str0m walks every receive stream on every
-  input, so their number is kept to what the peer sends now, however often it renegotiates. This is
-  the fork's own change, with its tests in the fork (`tests/rx-stream-bounds.rs`). `voice_media`'s
+  SSRC, arriving after the stream moved to a new one, is dropped rather than made a second stream.
+  Each description also sets a stream's repair SSRC and whether it is NACKed, a stream it names
+  again among them, and a repair SSRC it no longer names is no longer looked up. A mid holds at most
+  16 receive streams (`MAX_RX_STREAMS_PER_MID`), a new one past that taking the place of the one
+  that received last longest ago. str0m walks every receive stream on every input, so their number
+  is kept to what the peer sends now, however often it renegotiates. These are the fork's own
+  changes, with their tests in the fork (`tests/rx-stream-bounds.rs`). `voice_media`'s
   `a_camera_and_a_share_turned_on_and_off_forty_times_still_reach_a_watcher` moves a watcher's
   section to new SSRCs forty times, and its str0m client holds one receive stream for it at the end.
 - An answer past what clients send for the largest call is refused as a bad one

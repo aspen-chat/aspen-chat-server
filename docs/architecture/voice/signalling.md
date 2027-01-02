@@ -206,7 +206,8 @@ What a client receives is bounded whatever the size of the call, so an offer's s
   section is dropped. A sending stream resends from its last three seconds, up to 1,024 packets, and
   resends may be up to half of what it sends in a second (`RESEND_SHARE_CAP` in
   `voice_media/src/connection.rs`), judged before each resend, before those still queued are
-  dropped. A packet is resent at most once a round trip, and at most once in 20 ms.
+  dropped. A packet is resent at most once a round trip; that share, not the round trip, bounds the
+  bytes resent, however short the round trip a peer reports.
 - Audio lost on its way to the server stays lost: str0m NACKs only a stream that has RTX, which
   browsers do not send for Opus. Opus's in-band FEC and the receiver's concealment cover it.
 - The audio level and voice activity extensions are carried on.

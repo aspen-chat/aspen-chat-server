@@ -26,7 +26,11 @@ default-members = ["server"]
 # feedback report's runs of lost packets in one step; and whose ICE agent holds what it keeps for
 # the addresses a peer sends from to its limit of candidate pairs; and with upstream's change,
 # cherry-picked, that draws ICE credentials and its other ids from the crypto provider's generator,
-# with no weaker fallback when the `fastrand` feature is off. Pinned by commit (branch
+# with no weaker fallback when the `fastrand` feature is off; with upstream's fixes to resends,
+# cherry-picked, which resend a NACKed packet at most once a round trip and queue it once; which
+# judges the share of resends before each one; which keeps received packets' rollover counters for
+# at most 64 SSRCs no receive stream holds; and which gives a receive stream the repair SSRC and
+# NACK setting its peer's latest description names. Pinned by commit (branch
 # aspen-set-stream-id); replaced by the release that includes all of it once str0m publishes one.
 [patch.crates-io]
-str0m = { git = "https://github.com/Xaeroxe/str0m", rev = "8e961a96b9de5676ac2c4f33a7f471df7cb79238" }
+str0m = { git = "https://github.com/Xaeroxe/str0m", rev = "0b7abdb860dfd9824a4a4451dd7d428096148f84" }
