@@ -1,9 +1,10 @@
 //! One peer connection: a str0m `Rtc` in RTP mode, its negotiation with the client, and what each
 //! of its sections carries.
 //!
-//! Every call into str0m goes through `guarded`, which catches a panic (str0m panics only on its
-//! own broken invariants, never on input) so that one connection's fault drops that connection
-//! alone, not the thread and every call on it.
+//! Every call into str0m, its parsing of an answer included, goes through `guarded`, which catches
+//! a panic so that one connection's fault drops that connection alone, not the thread and every
+//! call on it. A panic in str0m is a fault of str0m's, whether one of its own invariants broke or
+//! input reached code that panics; what a client sends may do either.
 
 use crate::sdp::{FormatEdit, edit_format_parameters};
 use crate::{Failure, ParticipantId};
@@ -28,6 +29,66 @@ const VP8: u8 = 96;
 const VP8_RTX: u8 = 97;
 const H264: u8 = 102;
 const H264_RTX: u8 = 103;
+
+/// The longest answer parsed, in bytes. The largest call's answer is 57 KB in Chrome and 51 KB in
+/// Firefox; str0m takes about 40 ms of the media thread to parse one of 256 KiB, the signalling
+/// message limit, made of attributes.
+const MAX_ANSWER_BYTES: usize = 128 * 1024;
+/// The most attributes an answer's session part, or any one of its sections, may have. The
+/// largest call's answer has at most 33 in a section in Chrome and Firefox; this also keeps what
+/// str0m does per attribute while taking an answer (its pass over a section's SSRCs is quadratic
+/// in them) small.
+const MAX_ANSWER_ATTRIBUTES: usize = 256;
+/// The most SSRCs an answer's section may name. Browsers name at most two (a stream and its
+/// repair stream); str0m keeps a receive stream for each until an answer no longer names it.
+const MAX_ANSWER_SSRCS_PER_SECTION: usize = 16;
+/// The most ICE candidates an answer may carry, in its session part and its sections together,
+/// which str0m keeps for as long as the connection lasts. A device offers one or two for each
+/// network interface and family it gathers on.
+const MAX_ANSWER_CANDIDATES: usize = 128;
+
+/// A limit on what an answer may hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnswerLimit {
+    Bytes,
+    SessionAttributes,
+    AttributesPerSection,
+    SsrcsPerSection,
+    Candidates,
+}
+
+/// The first of its limits `answer` is past, with its count there; `None` when it is within what a
+/// client sends for the largest call.
+fn past_limit(answer: &SdpAnswer) -> Option<(AnswerLimit, usize)> {
+    let attributes = answer.session.attrs.len();
+    if attributes > MAX_ANSWER_ATTRIBUTES {
+        return Some((AnswerLimit::SessionAttributes, attributes));
+    }
+    let mut candidates = answer.session.ice_candidates().count();
+    if candidates > MAX_ANSWER_CANDIDATES {
+        return Some((AnswerLimit::Candidates, candidates));
+    }
+    for section in &answer.media_lines {
+        let attributes = section.attrs.len();
+        if attributes > MAX_ANSWER_ATTRIBUTES {
+            return Some((AnswerLimit::AttributesPerSection, attributes));
+        }
+        let ssrcs = section.ssrc_info().len();
+        if ssrcs > MAX_ANSWER_SSRCS_PER_SECTION {
+            return Some((AnswerLimit::SsrcsPerSection, ssrcs));
+        }
+        candidates += section.ice_candidates().count();
+        if candidates > MAX_ANSWER_CANDIDATES {
+            return Some((AnswerLimit::Candidates, candidates));
+        }
+    }
+    None
+}
+
+/// Runs `f`, which calls into str0m, catching a panic, for which it is `None`.
+pub(crate) fn caught<T>(f: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(f)).ok()
+}
 
 /// Whether a section is one the server receives on, which only another such section can take
 /// over: the other way round, its direction would change from receiving to sending.
@@ -116,7 +177,14 @@ impl Connection {
     /// encodes and what a phone's hardware encoder makes of a 1080p share, and VP8 for a device
     /// without a hardware H.264 encoder (the Android emulator among them), whose WebRTC has no
     /// software one.
-    pub fn new(participant: ParticipantId, kind: ConnectionKind, candidates: &[Candidate]) -> Self {
+    ///
+    /// `None` when str0m panics making it, as it does when the crypto provider's generator, which
+    /// its credentials and ids are drawn from, fails.
+    pub fn new(
+        participant: ParticipantId,
+        kind: ConnectionKind,
+        candidates: &[Candidate],
+    ) -> Option<Self> {
         let mut config = Rtc::builder()
             .clear_codecs()
             .clear_extension_map()
@@ -163,12 +231,15 @@ impl Connection {
                 vp8(codecs);
             }
         }
-        let mut rtc = config.build(Instant::now());
-        for candidate in candidates {
-            rtc.add_local_candidate(candidate.clone());
-        }
-        let ufrag = rtc.direct_api().local_ice_credentials().ufrag;
-        Self {
+        let (rtc, ufrag) = caught(|| {
+            let mut rtc = config.build(Instant::now());
+            for candidate in candidates {
+                rtc.add_local_candidate(candidate.clone());
+            }
+            let ufrag = rtc.direct_api().local_ice_credentials().ufrag;
+            (rtc, ufrag)
+        })?;
+        Some(Self {
             participant,
             kind,
             rtc,
@@ -188,7 +259,7 @@ impl Connection {
             ssrc_mid: HashMap::new(),
             connected: false,
             failed: None,
-        }
+        })
     }
 
     /// Runs `f` on the `Rtc`, catching a panic: the connection is then failed, and nothing is
@@ -197,9 +268,9 @@ impl Connection {
         if self.failed.is_some() {
             return None;
         }
-        match catch_unwind(AssertUnwindSafe(|| f(&mut self.rtc))) {
-            Ok(value) => Some(value),
-            Err(_) => {
+        match caught(|| f(&mut self.rtc)) {
+            Some(value) => Some(value),
+            None => {
                 tracing::error!(
                     participant = self.participant.0,
                     "str0m panicked; dropping the connection"
@@ -449,7 +520,29 @@ impl Connection {
             // twice, or late. The outstanding offer, if any, still stands.
             return Ok(());
         }
-        let answer = SdpAnswer::from_sdp_string(sdp).map_err(|_| Failure::BadAnswer)?;
+        if sdp.len() > MAX_ANSWER_BYTES {
+            tracing::warn!(
+                limit = ?AnswerLimit::Bytes,
+                count = sdp.len(),
+                "answer refused: past a limit"
+            );
+            return Err(Failure::BadAnswer);
+        }
+        let parsed = self.guarded(|_| {
+            SdpAnswer::from_sdp_string(sdp).map(|answer| match past_limit(&answer) {
+                Some(past) => Err(past),
+                None => Ok(answer),
+            })
+        });
+        let answer = match parsed {
+            Some(Ok(Ok(answer))) => answer,
+            Some(Ok(Err((limit, count)))) => {
+                tracing::warn!(?limit, count, "answer refused: past a limit");
+                return Err(Failure::BadAnswer);
+            }
+            Some(Err(_)) => return Err(Failure::BadAnswer),
+            None => return Err(Failure::Internal),
+        };
         let pending = self.pending.take().expect("checked above");
         self.offered_at = None;
         self.offered_sdp = None;
@@ -577,7 +670,8 @@ mod tests {
     fn connection() -> (Connection, Rtc) {
         str0m::crypto::from_feature_flags().install_process_default();
         let candidate = Candidate::host("127.0.0.1:40000".parse().unwrap(), "udp").unwrap();
-        let connection = Connection::new(ParticipantId(1), ConnectionKind::Call, &[candidate]);
+        let connection = Connection::new(ParticipantId(1), ConnectionKind::Call, &[candidate])
+            .expect("a connection");
         (connection, Rtc::builder().build(Instant::now()))
     }
 
@@ -592,6 +686,139 @@ mod tests {
             .accept_answer(revision, &answer.to_sdp_string())
             .unwrap();
         sdp
+    }
+
+    /// A new connection's offer of one audio slot, and the client's answer to it.
+    fn offered() -> (Connection, u64, String) {
+        let (mut connection, mut client) = connection();
+        let (revision, sdp) = connection
+            .negotiate(&[slot(Some("s"))], Instant::now())
+            .unwrap();
+        let answer = client
+            .sdp_api()
+            .accept_offer(SdpOffer::from_sdp_string(&sdp).unwrap())
+            .unwrap();
+        (connection, revision, answer.to_sdp_string())
+    }
+
+    /// Makes the `n`th line of padding.
+    type Line = fn(usize) -> String;
+
+    /// Where padding goes in an answer.
+    #[derive(Clone, Copy)]
+    enum Part {
+        /// Before the first m= line.
+        Session,
+        /// After the first section's mid.
+        FirstSection,
+    }
+
+    /// `answer` with `count` lines made by `line` in `part`.
+    fn padded(answer: &str, part: Part, count: usize, line: Line) -> String {
+        let lines: String = (0..count).map(|n| line(n) + "\r\n").collect();
+        match part {
+            Part::Session => {
+                let (head, tail) = answer.split_once("\r\nm=").unwrap();
+                format!("{head}\r\n{lines}m={tail}")
+            }
+            Part::FirstSection => {
+                let (head, tail) = answer.split_once("a=mid:").unwrap();
+                let (mid, rest) = tail.split_once("\r\n").unwrap();
+                format!("{head}a=mid:{mid}\r\n{lines}{rest}")
+            }
+        }
+    }
+
+    #[test]
+    fn a_panic_in_str0m_is_caught() {
+        assert_eq!(caught(|| 1), Some(1));
+        assert_eq!(caught(|| -> u8 { panic!("a fault in str0m") }), None);
+    }
+
+    #[test]
+    fn an_answer_longer_than_what_clients_send_is_refused_unparsed() {
+        let (mut connection, revision, answer) = offered();
+        // One attribute in the session part, long enough to make the answer `bytes` long.
+        let of = |bytes: usize| {
+            let (head, tail) = answer.split_once("\r\nm=").unwrap();
+            let room = bytes - answer.len() - "\r\na=x-padding:".len();
+            format!("{head}\r\na=x-padding:{}\r\nm={tail}", "p".repeat(room))
+        };
+        let past = of(MAX_ANSWER_BYTES + 1);
+        assert_eq!(past.len(), MAX_ANSWER_BYTES + 1);
+        assert!(matches!(
+            connection.accept_answer(revision, &past),
+            Err(Failure::BadAnswer)
+        ));
+        let at = of(MAX_ANSWER_BYTES);
+        assert!(connection.accept_answer(revision, &at).is_ok());
+        assert_eq!(connection.answered, revision);
+    }
+
+    #[test]
+    fn an_answer_past_what_clients_send_is_refused_as_a_bad_one() {
+        let (_, _, answer) = offered();
+        let parsed = SdpAnswer::from_sdp_string(&answer).unwrap();
+        let first = &parsed.media_lines[0];
+        let candidates = parsed.session.ice_candidates().count()
+            + parsed
+                .media_lines
+                .iter()
+                .map(|m| m.ice_candidates().count())
+                .sum::<usize>();
+        let attribute: Line = |n| format!("a=x-padding:{n}");
+        let candidate: Line = |n| {
+            format!(
+                "a=candidate:{n} 1 udp 2130706431 192.0.2.1 {} typ host",
+                10000 + n
+            )
+        };
+        let cases: [(AnswerLimit, Part, usize, Line); 5] = [
+            (
+                AnswerLimit::SessionAttributes,
+                Part::Session,
+                MAX_ANSWER_ATTRIBUTES - parsed.session.attrs.len(),
+                attribute,
+            ),
+            (
+                AnswerLimit::AttributesPerSection,
+                Part::FirstSection,
+                MAX_ANSWER_ATTRIBUTES - first.attrs.len(),
+                attribute,
+            ),
+            (
+                AnswerLimit::SsrcsPerSection,
+                Part::FirstSection,
+                MAX_ANSWER_SSRCS_PER_SECTION - first.ssrc_info().len(),
+                |n| format!("a=ssrc:{} cname:padding", 1000 + n),
+            ),
+            (
+                AnswerLimit::Candidates,
+                Part::Session,
+                MAX_ANSWER_CANDIDATES - candidates,
+                candidate,
+            ),
+            (
+                AnswerLimit::Candidates,
+                Part::FirstSection,
+                MAX_ANSWER_CANDIDATES - candidates,
+                candidate,
+            ),
+        ];
+        for (limit, part, room, line) in cases {
+            let (mut connection, revision, answer) = offered();
+            let past = padded(&answer, part, room + 1, line);
+            let parsed = SdpAnswer::from_sdp_string(&past).unwrap();
+            assert_eq!(past_limit(&parsed).map(|(met, _)| met), Some(limit));
+            assert!(matches!(
+                connection.accept_answer(revision, &past),
+                Err(Failure::BadAnswer)
+            ));
+            // The offer still stands, and an answer at the limit is taken.
+            let at = padded(&answer, part, room, line);
+            assert!(connection.accept_answer(revision, &at).is_ok());
+            assert_eq!(connection.answered, revision);
+        }
     }
 
     fn slot(stream: Option<&str>) -> Want {
@@ -701,7 +928,8 @@ mod tests {
     fn a_restart_is_known_by_the_fragment_its_offer_names() {
         str0m::crypto::from_feature_flags().install_process_default();
         let candidate = Candidate::host("127.0.0.1:40000".parse().unwrap(), "udp").unwrap();
-        let mut connection = Connection::new(ParticipantId(1), ConnectionKind::Call, &[candidate]);
+        let mut connection = Connection::new(ParticipantId(1), ConnectionKind::Call, &[candidate])
+            .expect("a connection");
         let mut client = Rtc::builder().build(Instant::now());
         let slot = [Want {
             kind: MediaKind::Audio,

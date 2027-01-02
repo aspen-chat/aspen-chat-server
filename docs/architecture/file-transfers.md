@@ -11,7 +11,7 @@ the API server. Design notes: [file-transfers-design-notes.md](file-transfers-de
 | --------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Offers and transfers of each call | `voice_server/src/rooms/transfers.rs`                                                             |
 | Signalling frames                 | `voice_protocol::signal`                                                                          |
-| STUN and TURN                     | `voice_server/src/transfer.rs` (the `turn` crate)                                                 |
+| STUN and TURN                     | `voice_server/src/transfer.rs` (the `turn` crate), and its gate, `transfer/gate.rs`               |
 | Record for moderators             | `app::file_transfer`, tables `file_offer` and `file_transfer`                                     |
 | Client protocol                   | `FileTransfers` (`client/packages/protocol/src/transfers.ts`), which `VoiceCall` feeds its frames |
 | The mobile call engine's          | `voice_client::transfers`, which `call` feeds its frames, over `voice_client::files`              |
@@ -90,6 +90,25 @@ ICE servers name every one, an IPv6 address in brackets; a client uses those it 
   each interface it gathers on, once over each family. So one side holds at most four allocations,
   and no credential can take the relay's ports.
 - Its allocations are deleted the moment the transfer ends.
+
+### Nonces
+
+A gate in front of the `turn` crate's server (`transfer::gate`) keeps what that server holds for its
+nonces at about one, whatever clients send:
+
+- A request that `turn` authenticates (Allocate, Refresh, CreatePermission, ChannelBind) without
+  credentials is answered by the gate with a nonce of its own: a time and a MAC over that time and
+  the client's address, keyed by a secret of the process, of which nothing is kept. It is good for
+  `NONCE_LIFETIME` (an hour), from that address alone.
+- A request reaches `turn` only once its MESSAGE-INTEGRITY checks out with a live transfer's
+  credentials and its nonce is one of the gate's and current. The gate then puts `turn`'s one nonce
+  in its place and signs it again with the same key. Any other is refused at the gate: 400 for a
+  signature that does not check, 438 with a fresh nonce for an old one.
+- The gate asks `turn` for its nonce itself, from an address no datagram comes from, before the
+  first request it hands on and again once that nonce has expired, presenting it, so that `turn`
+  forgets it as it hands out the next. Every nonce `turn` sends a client is replaced by one of the
+  gate's, so clients only ever hold the gate's.
+- Binding requests, indications, and channel data go to `turn` as they came.
 
 ### Relay
 

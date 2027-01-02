@@ -124,7 +124,16 @@ with room.
   arrive as fast as it can handle them still moves slots, answers offers, and keeps its connections'
   timers; one reading until its socket was empty would do none of these while media came in.
 - A datagram goes to the connection its source address was paired with, or, the first time, to the
-  one whose ICE username fragment its STUN request names, found in a map rather than by a scan.
+  one whose ICE username fragment its STUN request names, found in a map rather than by a scan. A
+  connection is paired with at most `MAX_ADDRESSES_PER_CONNECTION` (32) UDP addresses; a new one
+  past that takes the place of the address it last had a packet from longest ago, so the path a
+  client uses stays paired however many ports it checks from. A TCP stream's address stays paired
+  while the stream is open, the streams being held to their own share below. str0m's ICE agent keeps
+  a candidate and a pair for each address too: at most 100 pairs, the one checked on longest ago
+  going for a new one, and a candidate for each pair, so a connection's str0m state is bounded
+  however many addresses its client checks from. This is the fork's own change, tested in the fork;
+  `voice_media`'s `a_client_that_vanishes_after_many_ports_is_failed_on_time` holds that such a
+  client is still failed once it goes.
 - TCP streams are bounded:
   - `MAX_TCP_STREAMS` (4,096) per thread. A full thread takes a new stream in place of its oldest
     unidentified one (one no connection has taken a packet of), and refuses it only when every
@@ -134,11 +143,50 @@ with room.
     NAT are never turned away; see [design notes](design-notes.md#media-threads-and-str0m).
   - One whose client falls 1 MiB behind is dropped, and one still unidentified after
     `TCP_UNIDENTIFIED_SECONDS` (ten) is closed.
+  - A stream a connection has taken a packet of is that connection's, and is closed when the
+    connection is removed. A connection holds at most `MAX_TCP_STREAMS_PER_CONNECTION` (eight),
+    counting only its own, so unidentified streams from the same address use none of them; one more
+    closes the one whose packet it took longest ago. A client opens a stream to each TCP candidate
+    from each of its addresses and another as it moves network, and the stream it moved from may
+    stay open with nothing on it.
 - str0m runs in RTP mode with ICE lite, its DTLS and SRTP through AWS-LC. The voice server links no
-  OpenSSL.
-- Every call into str0m for a connection is guarded (`catch_unwind`): a panic there drops that
-  connection alone (`Failure::Internal`). Anything else that ends a thread stops the server
+  OpenSSL. A connection's ICE credentials and str0m's other ids come from AWS-LC's generator, the
+  crypto provider's, and str0m is built without a fallback: a process with no generator installed
+  fails its connections rather than draw them from a weaker source.
+- Every call into str0m for a connection, its making and its parse of an answer included, is guarded
+  (`catch_unwind`): a panic there drops that connection alone (`Failure::Internal`), and a join it
+  fails leaves nothing behind, so the participant may join again. str0m's parse of each datagram
+  received, which reads a STUN message whole before any connection is known to be its, is guarded
+  too: a panic there drops the datagram. Anything else that ends a thread stops the server
   (`Stopped::MediaThread`; see [Signalling](signalling.md#a-media-thread-stopping)).
+- The transport-wide feedback str0m sends reports at most 65535 packets, and leaves out a sequence
+  number that would extend back past the first (`TwccRecvRegister`), so no numbering a peer sends
+  makes a report, or the time and memory spent on it, grow past that. These are upstream's fixes,
+  picked into the fork ahead of a release (`Cargo.toml`); `voice_media`'s
+  `a_long_loss_early_in_a_connection_holds_up_no_one_else` holds them. A connection whose peer
+  agreed no transport-wide feedback records nothing of the packets it receives, even those carrying
+  the sequence number, since no report would ever take them. In a report the peer sends, str0m
+  passes a run of lost packets in one step, so the time a report takes is bounded by its bytes
+  rather than by the thousands of packets two bytes of it can claim. These two are the fork's own
+  changes, tested in the fork.
+- A mid's receive streams are those the peer's latest description names: a stream whose SSRC it no
+  longer names is taken over by one it newly names, or removed. A packet of a stream's previous
+  SSRC, arriving after the stream moved to a new one, is dropped rather than made a second stream,
+  and a mid holds at most 16 receive streams (`MAX_RX_STREAMS_PER_MID`), a new one past that taking
+  the place of the one that received last longest ago. str0m walks every receive stream on every
+  input, so their number is kept to what the peer sends now, however often it renegotiates. This is
+  the fork's own change, with its tests in the fork (`tests/rx-stream-bounds.rs`). `voice_media`'s
+  `a_camera_and_a_share_turned_on_and_off_forty_times_still_reach_a_watcher` moves a watcher's
+  section to new SSRCs forty times, and its str0m client holds one receive stream for it at the end.
+- An answer past what clients send for the largest call is refused as a bad one
+  (`Failure::BadAnswer`), its limit and count logged: at most 256 attributes in the session part and
+  in each section, 16 SSRCs in a section, and 128 candidates in the session part and the sections
+  together (`MAX_ANSWER_*` in `connection.rs`). Chromium and Firefox answer the largest call's
+  offer, 70 sections, with at most 33, 2, and 4. str0m makes a receive stream for each SSRC an
+  answer names, and keeps every candidate for as long as the connection lasts. An answer longer than
+  128 KiB (`MAX_ANSWER_BYTES`) is refused before it is parsed, which also bounds its number of
+  sections, and only an answer to the offer outstanding is parsed: the largest call's answer is 57
+  KB, and str0m takes about 40 ms of the thread to parse 256 KiB of attributes.
 - The rooms command a thread (`voice_media::Command`) and hear back from it (`voice_media::Event`):
   offers, a connection up or failed, a source's first media, speaking, and slot assignments.
 

@@ -7,6 +7,9 @@
 //!
 //! How offers reach it and its answers go back is its user's: a test hands them over in
 //! process, the bench over the voice server's signalling socket.
+//!
+//! Beside it, `resident_bytes` measures the process for the tests that bound what a flood or a
+//! loss may grow it by.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -89,6 +92,8 @@ pub struct Counters {
     /// The latest round-trip time the server's receiver reports gave, in microseconds; zero
     /// before one has, or without `PeerOptions::stats`.
     pub rtt_micros: AtomicU64,
+    /// RTP packets `Peer::lose` kept from the server.
+    pub lost: AtomicU64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -113,10 +118,24 @@ enum ToPeer {
     Stop {
         mid: String,
     },
+    Lose {
+        packets: u64,
+    },
     Ssrc {
         mid: String,
         reply: oneshot::Sender<Option<u32>>,
     },
+    ReceiveStreams {
+        ssrcs: Vec<u32>,
+        reply: oneshot::Sender<usize>,
+    },
+    OpenStream {
+        reply: oneshot::Sender<Option<tokio::net::TcpStream>>,
+    },
+    CheckFromNewPort {
+        reply: oneshot::Sender<Option<UdpSocket>>,
+    },
+    Silence,
 }
 
 /// A running peer; dropping it stops it.
@@ -170,6 +189,13 @@ impl Peer {
         let _ = self.commands.send(ToPeer::Stop { mid: mid.into() });
     }
 
+    /// Keeps the next `packets` RTP packets the peer sends over UDP from the server, as a path
+    /// that loses them does: str0m numbers them as sent. Its RTCP, STUN and DTLS still go, and
+    /// `Counters::lost` counts what was kept back.
+    pub fn lose(&self, packets: u64) {
+        let _ = self.commands.send(ToPeer::Lose { packets });
+    }
+
     /// The SSRC the peer sends `mid` with.
     pub async fn ssrc(&self, mid: &str) -> Option<u32> {
         let (reply, ssrc) = oneshot::channel();
@@ -180,6 +206,46 @@ impl Peer {
             })
             .ok()?;
         ssrc.await.ok().flatten()
+    }
+
+    /// How many of `ssrcs` the peer holds a receive stream for; `None` once it has stopped.
+    pub async fn receive_streams(&self, ssrcs: &[u32]) -> Option<usize> {
+        let (reply, count) = oneshot::channel();
+        self.commands
+            .send(ToPeer::ReceiveStreams {
+                ssrcs: ssrcs.to_vec(),
+                reply,
+            })
+            .ok()?;
+        count.await.ok()
+    }
+
+    /// Opens another TCP stream to the server, as a client reaching it over TCP does from each
+    /// of its addresses, and sends on it the last ICE binding request the peer sent: the server
+    /// takes the stream as this peer's connection's. The peer sends nothing more on it, and
+    /// hands it back for the caller to watch. `None` when the peer has sent no binding request
+    /// over TCP.
+    pub async fn open_stream(&self) -> Option<tokio::net::TcpStream> {
+        let (reply, stream) = oneshot::channel();
+        self.commands.send(ToPeer::OpenStream { reply }).ok()?;
+        stream.await.ok()?
+    }
+
+    /// Sends the last ICE binding request the peer sent over UDP again from a new port, as a
+    /// client whose NAT maps it anew does: the server pairs the new address with this peer's
+    /// connection. Hands the socket back, so that the port stays taken. `None` when the peer
+    /// has sent no binding request over UDP.
+    pub async fn check_from_new_port(&self) -> Option<UdpSocket> {
+        let (reply, socket) = oneshot::channel();
+        self.commands
+            .send(ToPeer::CheckFromNewPort { reply })
+            .ok()?;
+        socket.await.ok()?
+    }
+
+    /// Stops the peer, as a client that vanishes does: it sends and answers nothing more.
+    pub fn silence(&self) {
+        let _ = self.commands.send(ToPeer::Silence);
     }
 
     /// Every packet received since the last call, for a peer made with `detail`.
@@ -206,6 +272,21 @@ struct Framed {
     stream: tokio::net::TcpStream,
     peer: SocketAddr,
     read: Vec<u8>,
+}
+
+/// This process's resident memory, in bytes: the resident pages `/proc/self/statm` counts, at the
+/// system's page size.
+#[cfg(target_os = "linux")]
+pub fn resident_bytes() -> u64 {
+    let statm = std::fs::read_to_string("/proc/self/statm").expect("/proc/self/statm");
+    let pages: u64 = statm
+        .split_whitespace()
+        .nth(1)
+        .and_then(|pages| pages.parse().ok())
+        .expect("statm's resident pages");
+    // SAFETY: `sysconf` takes a name alone, and returns its value or -1.
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    pages * u64::try_from(page_size).expect("the system's page size")
 }
 
 /// The whole RFC 4571 packets that arrive next; a closed stream gives none, for ever.
@@ -252,6 +333,10 @@ async fn run(
     // candidate str0m knows, whatever port the stream took.
     let tcp_local: SocketAddr = "127.0.0.1:9".parse().expect("an address");
     let mut stream: Option<Framed> = None;
+    // The last binding request sent over TCP, framed, which `ToPeer::OpenStream` sends again.
+    let mut binding_request: Option<Vec<u8>> = None;
+    // The last sent over UDP, and where, which `ToPeer::CheckFromNewPort` sends again.
+    let mut udp_binding_request: Option<(Vec<u8>, SocketAddr)> = None;
     let mut rtc = Rtc::builder()
         .set_rtp_mode(true)
         .set_stats_interval(options.stats.then_some(Duration::from_secs(1)))
@@ -275,6 +360,7 @@ async fn run(
         }
     }
     let mut sending: Vec<Sending> = Vec::new();
+    let mut to_lose = 0u64;
     let filler: Arc<[u8]> = vec![0x5a_u8; MAX_PAYLOAD].into();
     let mut buf = vec![0u8; 2048];
     loop {
@@ -298,9 +384,18 @@ async fn run(
                             let mut packet = (t.contents.len() as u16).to_be_bytes().to_vec();
                             packet.extend_from_slice(&t.contents);
                             let _ = framed.stream.write_all(&packet).await;
+                            if is_binding_request(&t.contents) {
+                                binding_request = Some(packet);
+                            }
                         }
+                    } else if to_lose > 0 && is_rtp(&t.contents) {
+                        to_lose -= 1;
+                        counters.lost.fetch_add(1, Ordering::Relaxed);
                     } else {
                         let _ = socket.send_to(&t.contents, t.destination).await;
+                        if is_binding_request(&t.contents) {
+                            udp_binding_request = Some((t.contents.to_vec(), t.destination));
+                        }
                     }
                 }
                 Ok(Output::Timeout(at)) => break at,
@@ -397,6 +492,7 @@ async fn run(
                         });
                     }
                     ToPeer::Stop { mid } => sending.retain(|s| s.mid.to_string() != mid),
+                    ToPeer::Lose { packets } => to_lose += packets,
                     ToPeer::Ssrc { mid, reply } => {
                         let ssrc = rtc
                             .direct_api()
@@ -404,6 +500,40 @@ async fn run(
                             .map(|s| *s.ssrc());
                         let _ = reply.send(ssrc);
                     }
+                    ToPeer::ReceiveStreams { ssrcs, reply } => {
+                        let mut api = rtc.direct_api();
+                        let held = ssrcs
+                            .into_iter()
+                            .filter(|ssrc| api.stream_rx(&(*ssrc).into()).is_some())
+                            .count();
+                        let _ = reply.send(held);
+                    }
+                    ToPeer::OpenStream { reply } => {
+                        use tokio::io::AsyncWriteExt;
+                        let opened = match (stream.as_ref(), binding_request.as_ref()) {
+                            (Some(framed), Some(request)) => {
+                                match tokio::net::TcpStream::connect(framed.peer).await {
+                                    Ok(mut opened) => {
+                                        opened.write_all(request).await.ok().map(|()| opened)
+                                    }
+                                    Err(_) => None,
+                                }
+                            }
+                            (None, _) | (_, None) => None,
+                        };
+                        let _ = reply.send(opened);
+                    }
+                    ToPeer::CheckFromNewPort { reply } => {
+                        let sent = match &udp_binding_request {
+                            Some((request, to)) => match UdpSocket::bind("127.0.0.1:0").await {
+                                Ok(other) => other.send_to(request, to).await.ok().map(|_| other),
+                                Err(_) => None,
+                            },
+                            None => None,
+                        };
+                        let _ = reply.send(sent);
+                    }
+                    ToPeer::Silence => return,
                 }
                 // str0m schedules from its last input: a change (an answer given, say) is
                 // acted on once it is given the time.
@@ -425,6 +555,17 @@ async fn run(
             }
         }
     }
+}
+
+/// Whether a packet is a STUN binding request: a STUN message's type is its first two bytes.
+fn is_binding_request(packet: &[u8]) -> bool {
+    packet.starts_with(&[0x00, 0x01])
+}
+
+/// Whether a datagram is RTP rather than RTCP, STUN, or DTLS: RFC 7983's range of first bytes
+/// for RTP and RTCP, less RFC 5761's packet types for RTCP.
+fn is_rtp(datagram: &[u8]) -> bool {
+    matches!(datagram, [128..=191, second, ..] if !(192..=223).contains(second))
 }
 
 /// Writes the frame `s` is due to send; the payload bytes written.

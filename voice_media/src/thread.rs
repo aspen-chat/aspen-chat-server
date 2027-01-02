@@ -11,7 +11,7 @@
 //! changes (an audio slot moving to another speaker, a video resumed), rebased at the new
 //! source's first packet. A video `Out` starts on a keyframe, asking its source for one.
 
-use crate::connection::{Connection, Want};
+use crate::connection::{Connection, Want, caught};
 use crate::keyframe::is_keyframe;
 use crate::levels::{INTERVAL, Levels};
 use crate::net::{self, Listener, Stream, StreamReadiness};
@@ -28,7 +28,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 use str0m::format::Codec;
 use str0m::media::{KeyframeRequestKind, Mid};
-use str0m::net::{Protocol, Receive, Transmit};
+use str0m::net::{DatagramRecv, Protocol, Receive, Transmit};
 use str0m::rtp::{ExtensionValues, RtpPacket, RtpWrite, SeqNo};
 use str0m::{Event as RtcEvent, IceConnectionState, Input};
 use uuid::Uuid;
@@ -50,6 +50,13 @@ const MAX_SLEEP: Duration = Duration::from_millis(100);
 /// speaker levels would be handled while its calls' media came in. What is left is read on the
 /// next pass, the wait returning at once while a socket is readable.
 const UDP_DATAGRAMS_PER_PASS: usize = 256;
+/// UDP addresses one connection is paired with at once. A client's checks come from each of its
+/// candidates (an address per interface and family, the address its NAT maps it to, a relay),
+/// and from a new one each time it moves network; past this many, the address the connection
+/// last had a packet from longest ago is forgotten for the new one, and a packet from it is taken
+/// again only once a check from it names the connection. TCP streams are held to
+/// `net::MAX_TCP_STREAMS_PER_CONNECTION` instead.
+pub const MAX_ADDRESSES_PER_CONNECTION: usize = 32;
 /// Sources in the order a connection's sections are offered.
 const SOURCES: [MediaSource; 4] = [
     MediaSource::Microphone,
@@ -64,6 +71,11 @@ pub struct Census {
     pub participants: usize,
     pub connections: usize,
     pub sections: usize,
+    /// Addresses paired with a connection, over UDP and TCP.
+    pub addresses: usize,
+    pub tcp_streams: usize,
+    /// TCP streams open that no connection has taken a packet of.
+    pub unidentified_tcp_streams: usize,
     /// Bytes the thread has allocated and not freed, by jemalloc's count of its own
     /// allocations: what its connections hold, whatever else the process allocates. `None`
     /// without the `jemalloc` feature.
@@ -181,8 +193,38 @@ fn thread_allocated_bytes() -> Option<u64> {
 type SourceKey = (ParticipantId, MediaSource);
 /// How packets reach a connection: the protocol, the local address, and the client's.
 type AddressKey = (Protocol, SocketAddr, SocketAddr);
+
+/// The connection an address is paired with, and when it last had a packet from there.
+struct Pairing {
+    conn: usize,
+    used: Instant,
+}
 /// The sections a connection should hold.
 type Wanted = Vec<Want>;
+
+/// Which of a connection's address keys to forget once one more is added (`paired`, the key
+/// added last): none while its UDP keys are within `MAX_ADDRESSES_PER_CONNECTION`, and otherwise
+/// the UDP key it had a packet from longest ago (`used`), the earlier in `paired` on a tie, so
+/// never the key just added, whose time is now.
+///
+/// A TCP key is never forgotten while its stream is open: streams are held to their own share,
+/// and a stream whose key went could be paired with another connection by its next check while
+/// still this one's (`Stream::connection`).
+fn address_to_forget(
+    paired: &[AddressKey],
+    used: impl Fn(&AddressKey) -> Option<Instant>,
+) -> Option<usize> {
+    let udp = |key: &&AddressKey| key.0 == Protocol::Udp;
+    if paired.iter().filter(udp).count() <= MAX_ADDRESSES_PER_CONNECTION {
+        return None;
+    }
+    paired
+        .iter()
+        .enumerate()
+        .filter(|(_, key)| udp(key))
+        .min_by_key(|(_, key)| used(key))
+        .map(|(at, _)| at)
+}
 
 /// The most audio a section holds for its occupant while the offer that moves the section into
 /// another stream (its occupant's camera's, or its own) is answered: a second, at 20 ms a packet.
@@ -486,9 +528,13 @@ struct Thread {
     /// The timeout each connection last put on the heap, so an unchanged one is not pushed again.
     queued: Vec<Option<Instant>>,
     reported: Vec<bool>,
-    by_addr: HashMap<AddressKey, usize>,
-    /// The keys of `by_addr` each connection holds, so one removed takes exactly those.
+    by_addr: HashMap<AddressKey, Pairing>,
+    /// The keys of `by_addr` each connection holds, so one removed takes exactly those, and at
+    /// most `MAX_ADDRESSES_PER_CONNECTION` of them over UDP.
     paired: Vec<Vec<AddressKey>>,
+    /// The TCP streams each connection has taken packets of, by place and serial: those it
+    /// closes as it goes, and which it holds at most `net::MAX_TCP_STREAMS_PER_CONNECTION` of.
+    tcp_of: Vec<Vec<(usize, u64)>>,
     by_ufrag: HashMap<String, usize>,
     timers: BinaryHeap<Reverse<(Instant, usize)>>,
     participants: HashMap<ParticipantId, Participant>,
@@ -530,6 +576,7 @@ impl Thread {
             reported: Vec::new(),
             by_addr: HashMap::new(),
             paired: Vec::new(),
+            tcp_of: Vec::new(),
             by_ufrag: HashMap::new(),
             timers: BinaryHeap::new(),
             participants: HashMap::new(),
@@ -686,6 +733,9 @@ impl Thread {
             participants: self.participants.len(),
             connections: self.conns.iter().flatten().count(),
             sections: self.conns.iter().flatten().map(|c| c.sections.len()).sum(),
+            addresses: self.by_addr.len(),
+            tcp_streams: self.open_streams,
+            unidentified_tcp_streams: self.unidentified_from.values().sum(),
             allocated_bytes: thread_allocated_bytes(),
         }
     }
@@ -697,8 +747,20 @@ impl Thread {
             .collect()
     }
 
-    fn add_connection(&mut self, participant: ParticipantId, kind: ConnectionKind) -> usize {
-        let conn = Connection::new(participant, kind, &self.candidates());
+    /// Makes a connection for `participant` and gives its index, or `None`, recording nothing,
+    /// when str0m cannot make one.
+    fn add_connection(
+        &mut self,
+        participant: ParticipantId,
+        kind: ConnectionKind,
+    ) -> Option<usize> {
+        let Some(conn) = Connection::new(participant, kind, &self.candidates()) else {
+            tracing::error!(
+                participant = participant.0,
+                "str0m panicked making a connection; failing it"
+            );
+            return None;
+        };
         let index = match self.conns.iter().position(Option::is_none) {
             Some(free) => free,
             None => {
@@ -706,6 +768,7 @@ impl Thread {
                 self.queued.push(None);
                 self.reported.push(false);
                 self.paired.push(Vec::new());
+                self.tcp_of.push(Vec::new());
                 self.conns.len() - 1
             }
         };
@@ -713,7 +776,7 @@ impl Thread {
         self.conns[index] = Some(conn);
         self.queued[index] = None;
         self.reported[index] = false;
-        index
+        Some(index)
     }
 
     fn remove_connection(&mut self, index: usize) {
@@ -721,9 +784,12 @@ impl Thread {
             self.by_ufrag.remove(&conn.ufrag);
         }
         for key in std::mem::take(&mut self.paired[index]) {
-            if self.by_addr.get(&key) == Some(&index) {
+            if self.by_addr.get(&key).is_some_and(|p| p.conn == index) {
                 self.by_addr.remove(&key);
             }
+        }
+        for (place, serial) in std::mem::take(&mut self.tcp_of[index]) {
+            self.drop_stream_of(place, serial);
         }
         self.queued[index] = None;
     }
@@ -732,7 +798,17 @@ impl Thread {
         if self.participants.contains_key(&participant) {
             return;
         }
-        let conn = self.add_connection(participant, ConnectionKind::Call);
+        let Some(conn) = self.add_connection(participant, ConnectionKind::Call) else {
+            // Seated nowhere: the count `Media::assign` raised for it comes back down.
+            self.counted
+                .store(self.participants.len(), Ordering::Relaxed);
+            let _ = events.send(Event::Failed {
+                participant,
+                connection: ConnectionKind::Call,
+                reason: Failure::Internal,
+            });
+            return;
+        };
         self.participants.insert(
             participant,
             Participant {
@@ -825,7 +901,14 @@ impl Thread {
         if external && p.capture.is_none() {
             let capture = self.add_connection(participant, ConnectionKind::Capture);
             if let Some(p) = self.participants.get_mut(&participant) {
-                p.capture = Some(capture);
+                match capture {
+                    Some(capture) => p.capture = Some(capture),
+                    None => p.tell(Event::Failed {
+                        participant,
+                        connection: ConnectionKind::Capture,
+                        reason: Failure::Internal,
+                    }),
+                }
             }
         }
         self.sources_changed(participant, source);
@@ -1475,7 +1558,7 @@ impl Thread {
                     self.unidentified.retain(|&(index, serial)| {
                         streams[index]
                             .as_ref()
-                            .is_some_and(|s| s.serial == serial && !s.identified)
+                            .is_some_and(|s| s.serial == serial && s.connection.is_none())
                     });
                 }
             }
@@ -1487,7 +1570,7 @@ impl Thread {
         self.streams
             .get(index)?
             .as_ref()
-            .filter(|s| s.serial == serial && !s.identified)
+            .filter(|s| s.serial == serial && s.connection.is_none())
     }
 
     /// Lets the oldest unidentified stream go, for a full thread to take a new one; `false`
@@ -1519,27 +1602,41 @@ impl Thread {
             let result = stream.receive(&mut |packet| packets.push(packet.to_vec()));
             let (peer, local) = (stream.peer, self.listeners[stream.listener].tcp_local);
             for packet in packets {
-                if self.dispatch(Protocol::Tcp, local, peer, &packet) {
-                    self.identified(index, serial);
+                if let Some(conn) = self.dispatch(Protocol::Tcp, local, peer, &packet) {
+                    self.taken(index, serial, conn);
                 }
             }
             if result.is_err() {
-                self.drop_stream(index);
+                self.drop_stream_of(index, serial);
             }
         }
     }
 
-    /// A connection took one of the stream's packets: it no longer counts against its source.
-    fn identified(&mut self, index: usize, serial: u64) {
-        let Some(stream) = self.streams[index]
-            .as_mut()
-            .filter(|s| s.serial == serial && !s.identified)
-        else {
+    /// Connection `conn` took one of the stream's packets. Its first makes the stream the
+    /// connection's, no longer counted against its source, and past the connection's share
+    /// closes the one of its streams whose packet it took longest ago.
+    fn taken(&mut self, index: usize, serial: u64, conn: usize) {
+        let Some(stream) = self.streams[index].as_mut().filter(|s| s.serial == serial) else {
             return;
         };
-        stream.identified = true;
+        stream.last_taken = Instant::now();
+        match stream.connection {
+            Some(_) => return,
+            None => stream.connection = Some(conn),
+        }
         let source = net::Source::of(stream.peer);
         self.forget_unidentified(source);
+        self.tcp_of[conn].push((index, serial));
+        if self.tcp_of[conn].len() > net::MAX_TCP_STREAMS_PER_CONNECTION {
+            let streams = &self.streams;
+            let idlest = self.tcp_of[conn]
+                .iter()
+                .copied()
+                .min_by_key(|&(place, _)| streams[place].as_ref().map(|s| s.last_taken));
+            if let Some((place, serial)) = idlest {
+                self.drop_stream_of(place, serial);
+            }
+        }
     }
 
     fn forget_unidentified(&mut self, source: net::Source) {
@@ -1551,12 +1648,24 @@ impl Thread {
         }
     }
 
+    /// Closes the stream at `index` if it is still the one of `serial`.
+    fn drop_stream_of(&mut self, index: usize, serial: u64) {
+        if self.streams[index]
+            .as_ref()
+            .is_some_and(|s| s.serial == serial)
+        {
+            self.drop_stream(index);
+        }
+    }
+
+    /// Closes the stream at `index`, which takes it out of `readiness` too.
     fn drop_stream(&mut self, index: usize) {
         if let Some(stream) = self.streams[index].take() {
             self.open_streams -= 1;
             self.free_streams.push(index);
-            if !stream.identified {
-                self.forget_unidentified(net::Source::of(stream.peer));
+            match stream.connection {
+                Some(conn) => self.tcp_of[conn].retain(|&held| held != (index, stream.serial)),
+                None => self.forget_unidentified(net::Source::of(stream.peer)),
             }
             self.tcp_by_peer.remove(&stream.peer);
             self.by_addr.remove(&(
@@ -1567,17 +1676,24 @@ impl Thread {
         }
     }
 
-    /// Gives one packet to the connection it is for; whether one took it.
+    /// Gives one packet to the connection it is for; the connection that took it, if one did.
     fn dispatch(
         &mut self,
         proto: Protocol,
         local: SocketAddr,
         peer: SocketAddr,
         packet: &[u8],
-    ) -> bool {
+    ) -> Option<usize> {
         let now = Instant::now();
-        let Ok(contents) = packet.try_into() else {
-            return false;
+        // str0m parses a STUN message whole here, before any connection is known to be its, and
+        // anyone may send one: a panic in the parse drops the datagram, not the thread.
+        let contents = match caught(|| DatagramRecv::try_from(packet)) {
+            Some(Ok(contents)) => contents,
+            Some(Err(_)) => return None,
+            None => {
+                tracing::error!("str0m panicked parsing a datagram; dropping it");
+                return None;
+            }
         };
         let input = Input::Receive(
             now,
@@ -1589,38 +1705,47 @@ impl Thread {
             },
         );
         let key = (proto, local, peer);
-        let index = match self.by_addr.get(&key) {
-            Some(&index) => index,
+        let index = match self.by_addr.get_mut(&key) {
+            Some(pairing) => {
+                pairing.used = now;
+                pairing.conn
+            }
             None => {
-                let Some(&index) = net::stun_local_ufrag(packet).and_then(|u| self.by_ufrag.get(u))
-                else {
-                    return false;
-                };
+                let &index = net::stun_local_ufrag(packet).and_then(|u| self.by_ufrag.get(u))?;
                 if !self.conns[index]
                     .as_mut()
                     .is_some_and(|c| c.accepts(&input))
                 {
-                    return false;
+                    return None;
                 }
-                self.by_addr.insert(key, index);
-                // Keys since taken by another connection, or by none, go as one is added, so
-                // a connection that moves network again and again holds only its own.
-                let by_addr = &self.by_addr;
+                self.by_addr.insert(
+                    key,
+                    Pairing {
+                        conn: index,
+                        used: now,
+                    },
+                );
+                // Keys since forgotten (a stream closed) go as one is added.
+                let by_addr = &mut self.by_addr;
                 let paired = &mut self.paired[index];
-                paired.retain(|key| by_addr.get(key) == Some(&index));
+                paired.retain(|key| by_addr.get(key).is_some_and(|p| p.conn == index));
                 paired.push(key);
+                if let Some(at) = address_to_forget(paired, |key| by_addr.get(key).map(|p| p.used))
+                {
+                    by_addr.remove(&paired.swap_remove(at));
+                }
                 index
             }
         };
         let Some(conn) = self.conns[index].as_mut() else {
             self.by_addr.remove(&key);
-            return false;
+            return None;
         };
         conn.handle_input(input);
         // str0m is polled after each input: what an input gives (a received packet) is lost if
         // another input comes before the poll.
         self.process(index);
-        true
+        Some(index)
     }
 
     /// Sends one of str0m's transmissions out of the socket or stream it names.
@@ -2000,5 +2125,47 @@ mod tests {
             on_server_clock(&mut clock, sent, arrived + ms(500)),
             arrived + ms(20)
         );
+    }
+
+    fn key(proto: Protocol, port: u16) -> AddressKey {
+        let local = SocketAddr::from(([10, 0, 0, 1], 3478));
+        (proto, local, SocketAddr::from(([10, 0, 0, 2], port)))
+    }
+
+    /// UDP keys on ports 1 to `count`, in that order.
+    fn udp_keys(count: u16) -> Vec<AddressKey> {
+        (1..=count).map(|port| key(Protocol::Udp, port)).collect()
+    }
+
+    /// When each key was used: its port in milliseconds after `since`.
+    fn by_port(since: Instant) -> impl Fn(&AddressKey) -> Option<Instant> {
+        move |key| Some(since + Duration::from_millis(u64::from(key.2.port())))
+    }
+
+    #[test]
+    fn a_tcp_key_is_never_forgotten() {
+        let now = Instant::now();
+        let share = u16::try_from(MAX_ADDRESSES_PER_CONNECTION).unwrap();
+        // The TCP key, on port 0, is the idlest.
+        let mut paired = vec![key(Protocol::Tcp, 0)];
+        paired.extend(udp_keys(share + 1));
+        assert_eq!(address_to_forget(&paired, by_port(now)), Some(1));
+    }
+
+    #[test]
+    fn a_connections_share_of_udp_keys_is_kept_whole() {
+        let now = Instant::now();
+        let share = u16::try_from(MAX_ADDRESSES_PER_CONNECTION).unwrap();
+        let mut paired = vec![key(Protocol::Tcp, 0)];
+        paired.extend(udp_keys(share));
+        assert_eq!(address_to_forget(&paired, by_port(now)), None);
+    }
+
+    #[test]
+    fn the_key_just_added_stays_when_every_key_was_used_at_once() {
+        let now = Instant::now();
+        let share = u16::try_from(MAX_ADDRESSES_PER_CONNECTION).unwrap();
+        let paired = udp_keys(share + 1);
+        assert_eq!(address_to_forget(&paired, |_| Some(now)), Some(0));
     }
 }

@@ -184,8 +184,44 @@ impl Peer {
         self.client.stop(mid);
     }
 
+    /// Sends `media` on a section of the call connection.
+    pub fn send_synthetic(&self, mid: &str, media: Synthetic) {
+        self.client.send(mid, media);
+    }
+
+    /// Keeps the call connection's next `packets` RTP packets from the server (`Client::lose`).
+    pub fn lose(&self, packets: u64) {
+        self.client.lose(packets);
+    }
+
+    /// RTP packets the call connection has kept from the server so far.
+    pub fn lost(&self) -> u64 {
+        self.client
+            .counters
+            .lost
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub async fn ssrc(&self, mid: &str) -> Option<u32> {
         self.client.ssrc(mid).await
+    }
+
+    pub async fn receive_streams(&self, ssrcs: &[u32]) -> Option<usize> {
+        self.client.receive_streams(ssrcs).await
+    }
+
+    pub async fn open_stream(&self) -> Option<tokio::net::TcpStream> {
+        self.client.open_stream().await
+    }
+
+    pub async fn check_from_new_port(&self) -> Option<tokio::net::UdpSocket> {
+        self.client.check_from_new_port().await
+    }
+
+    /// Stops the client, as one that vanishes does. Its events are still read, with `events`:
+    /// `until` would answer an offer with the stopped client, and fail.
+    pub fn silence(&self) {
+        self.client.silence();
     }
 
     /// Every packet received so far.
