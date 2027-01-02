@@ -43,13 +43,14 @@ enum Command {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let opt = Opt::parse();
+    voice_server::install_panic_hook();
     if let Some(Command::EstimateCapacity(args)) = opt.command {
         // Its output is the estimate, on stdout; anything logged goes to stderr.
         tracing_subscriber::fmt()
             .with_writer(std::io::stderr)
             .with_env_filter(
-                tracing_subscriber::EnvFilter::try_from_env("ASPEN_LOG")
-                    .unwrap_or_else(|_| "warn".into()),
+                tracing_subscriber::EnvFilter::try_new(aspen_metrics::log_directives("warn"))
+                    .expect(aspen_metrics::LOG_FILTER_REFUSED),
             )
             .init();
         let media = config::load_media_config()
@@ -58,8 +59,10 @@ async fn main() -> anyhow::Result<()> {
     }
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("ASPEN_LOG")
-                .unwrap_or_else(|_| "info,str0m=warn".into()),
+            tracing_subscriber::EnvFilter::try_new(aspen_metrics::log_directives(
+                aspen_metrics::LOG_FILTER,
+            ))
+            .expect(aspen_metrics::LOG_FILTER_REFUSED),
         )
         .init();
     if opt.gen_signal_schema {
@@ -187,6 +190,7 @@ async fn serve(
         }
     });
     let mut turn = 0;
+    let mut accept_backoff = aspen_sockets::AcceptBackoff::new();
     let stopped = loop {
         let permit = tokio::select! {
             permit = Arc::clone(&permits).acquire_owned() => permit.expect("never closed"),
@@ -194,11 +198,13 @@ async fn serve(
         };
         let (stream, peer) = tokio::select! {
             accepted = accept_any(&listeners, &mut turn) => match accepted {
-                Ok(accepted) => accepted,
+                Ok(accepted) => {
+                    accept_backoff.accepted();
+                    accepted
+                }
                 Err(e) => {
-                    // Out of file descriptors, most likely; accepting again at once would spin.
                     tracing::warn!("could not accept a connection: {e}");
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    tokio::time::sleep(accept_backoff.failed(std::time::Instant::now())).await;
                     continue;
                 }
             },

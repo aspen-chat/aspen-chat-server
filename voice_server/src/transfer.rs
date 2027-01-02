@@ -156,6 +156,10 @@ impl Relay {
                     listener,
                     credentials.clone(),
                     nonces.clone(),
+                    gate::Peers {
+                        announced,
+                        live: allocations.live.clone(),
+                    },
                 )),
                 relay_addr_generator: Box::new(allocations.clone()),
             });

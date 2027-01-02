@@ -19,6 +19,7 @@ mod connection;
 mod keyframe;
 mod levels;
 mod net;
+pub mod panics;
 #[cfg(feature = "peer")]
 pub mod peer;
 mod sdp;

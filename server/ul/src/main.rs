@@ -130,11 +130,14 @@ fn main() {
             }
         })
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("ASPEN_LOG")
-                .unwrap_or_else(|_| "info,str0m=warn".into()),
+            tracing_subscriber::EnvFilter::try_new(aspen_metrics::log_directives(
+                aspen_metrics::LOG_FILTER,
+            ))
+            .expect(aspen_metrics::LOG_FILTER_REFUSED),
         )
         .init();
     std::panic::set_hook(Box::new(tracing_panic::panic_hook));
+    voice_server::install_panic_hook();
     let prepared = match &opt.command {
         Some(UlCommand::Install(args)) => setup::install(&opt.data, args).map(|()| false),
         None

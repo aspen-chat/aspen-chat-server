@@ -185,6 +185,18 @@ What a client receives is bounded whatever the size of the call, so an offer's s
 - Packets are forwarded as they arrive (str0m's RTP mode), never decoded. Each section a client
   receives has its own SSRC, with sequence numbers and timestamps rebased whenever the source it
   carries starts over (a new slot occupant, a source paused and resumed, a section resumed).
+- A packet numbered more than 2^15 from the last one of its stream (`Out::number`) is not sent:
+  str0m extends each number to the one nearest the number before it, so only a number extended
+  across a wrap its sender never made lands there. The section's numbering is rebased onto it, so
+  packets going on from it are numbered on from the last, and a packet back where the stream stood
+  before it takes its number from before it again. A packet from before its source began on the
+  section, or from before such a jump, is not sent either: the section's first number is 1, and a
+  new source's first is one past the highest the section has sent.
+- A section gives out each number once. It keeps which of its last 1,024 numbers it has sent, as
+  SRTP's replay window does, and sends no number it has sent already or older than that. str0m
+  encrypts a packet under the index its number makes, and two packets under one index give away what
+  keeps them secret and authentic (AES-GCM's authentication key among it). A packet that arrives
+  twice is sent once, and one lost on the way in and recovered later fills its gap.
 - Each packet is written with when its sender captured it: the time its RTP time falls at on the
   line fitted through the stream's last 20 sender reports (`SenderClock` in
   `voice_media/src/sender_clock.rs`), as a receiver connected straight to the sender fits it, since
@@ -199,7 +211,9 @@ What a client receives is bounded whatever the size of the call, so an offer's s
 - NACK and retransmission are per leg, video only. A retransmission from before a source began on a
   section is dropped. A sending stream resends from its last three seconds, up to 1,024 packets, and
   resends may be up to half of what it sends in a second (`RESEND_SHARE_CAP` in
-  `voice_media/src/connection.rs`) before those still queued are dropped.
+  `voice_media/src/connection.rs`), judged before each resend, before those still queued are
+  dropped. A packet is resent at most once a round trip; that share, not the round trip, bounds the
+  bytes resent, however short the round trip a peer reports.
 - Audio lost on its way to the server stays lost: str0m NACKs only a stream that has RTX, which
   browsers do not send for Opus. Opus's in-band FEC and the receiver's concealment cover it.
 - The audio level and voice activity extensions are carried on.

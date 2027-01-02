@@ -149,6 +149,11 @@ with room.
     closes the one whose packet it took longest ago. A client opens a stream to each TCP candidate
     from each of its addresses and another as it moves network, and the stream it moved from may
     stay open with nothing on it.
+  - A listener whose accept fails, as when the process is out of file descriptors, is left out of
+    the thread's wait for 10 ms, doubling to at most a second while it keeps failing
+    (`aspen_sockets::AcceptBackoff`, which both servers' HTTP listeners also follow), so the thread
+    goes on with its calls meanwhile. The failure is logged at most once a minute, with a count, as
+    is a datagram whose parse panics str0m.
 - str0m runs in RTP mode with ICE lite, its DTLS and SRTP through AWS-LC. The voice server links no
   OpenSSL. A connection's ICE credentials and str0m's other ids come from AWS-LC's generator, the
   crypto provider's, and str0m is built without a fallback: a process with no generator installed
@@ -157,8 +162,13 @@ with room.
   (`catch_unwind`): a panic there drops that connection alone (`Failure::Internal`), and a join it
   fails leaves nothing behind, so the participant may join again. str0m's parse of each datagram
   received, which reads a STUN message whole before any connection is known to be its, is guarded
-  too: a panic there drops the datagram. Anything else that ends a thread stops the server
-  (`Stopped::MediaThread`; see [Signalling](signalling.md#a-media-thread-stopping)).
+  too: a panic there drops the datagram. Since anyone can cause that panic with each datagram, the
+  panic hook passes over it (`voice_media::panics`) but for one a minute, which it logs, with the
+  count since, before the hook the process installed writes its message and place as for any panic;
+  `voice_server` and `aspen-ul` both wrap their hooks by `install_panic_hook`. A panic in a
+  connection or its making is logged each time, since it ends that connection, and so happens once
+  for each. Anything else that ends a thread stops the server (`Stopped::MediaThread`; see
+  [Signalling](signalling.md#a-media-thread-stopping)).
 - The transport-wide feedback str0m sends reports at most 65535 packets, and leaves out a sequence
   number that would extend back past the first (`TwccRecvRegister`), so no numbering a peer sends
   makes a report, or the time and memory spent on it, grow past that. These are upstream's fixes,
@@ -169,13 +179,27 @@ with room.
   passes a run of lost packets in one step, so the time a report takes is bounded by its bytes
   rather than by the thousands of packets two bytes of it can claim. These two are the fork's own
   changes, tested in the fork.
+- A NACK queues a resend of a packet at most once, only while the packet is in the resend cache, and
+  not again within a round trip of its last resend. Queued resends go out before any new packet, so
+  the queue never holds more than the cache. The round trip keeps one packet from being resent twice
+  for one request; the share of resends, judged before each one, bounds the bytes, however short the
+  round trip the peer's reports claim. Once a round trip, and the queue's index by sequence number,
+  are upstream's fixes picked into the fork; judging each resend is the fork's own, tested in the
+  fork.
+- The rollover counter of each SSRC an authenticated packet arrives on is kept, so a source that
+  moves back to an SSRC it left decrypts as before. An SSRC a receive stream holds (as its main,
+  repair, or previous one) is always kept; of the others, 64 are, a new one taking the place of the
+  one updated longest ago. This is the fork's own change, tested in the fork
+  (`tests/early-rtx-padding.rs`).
 - A mid's receive streams are those the peer's latest description names: a stream whose SSRC it no
   longer names is taken over by one it newly names, or removed. A packet of a stream's previous
-  SSRC, arriving after the stream moved to a new one, is dropped rather than made a second stream,
-  and a mid holds at most 16 receive streams (`MAX_RX_STREAMS_PER_MID`), a new one past that taking
-  the place of the one that received last longest ago. str0m walks every receive stream on every
-  input, so their number is kept to what the peer sends now, however often it renegotiates. This is
-  the fork's own change, with its tests in the fork (`tests/rx-stream-bounds.rs`). `voice_media`'s
+  SSRC, arriving after the stream moved to a new one, is dropped rather than made a second stream.
+  Each description also sets a stream's repair SSRC and whether it is NACKed, a stream it names
+  again among them, and a repair SSRC it no longer names is no longer looked up. A mid holds at most
+  16 receive streams (`MAX_RX_STREAMS_PER_MID`), a new one past that taking the place of the one
+  that received last longest ago. str0m walks every receive stream on every input, so their number
+  is kept to what the peer sends now, however often it renegotiates. These are the fork's own
+  changes, with their tests in the fork (`tests/rx-stream-bounds.rs`). `voice_media`'s
   `a_camera_and_a_share_turned_on_and_off_forty_times_still_reach_a_watcher` moves a watcher's
   section to new SSRCs forty times, and its str0m client holds one receive stream for it at the end.
 - An answer past what clients send for the largest call is refused as a bad one

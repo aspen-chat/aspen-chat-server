@@ -13,7 +13,7 @@ use std::{
 use anyhow::{Result, bail};
 use clap::Parser;
 use tokio::{runtime, sync::oneshot};
-use tracing::{error, info, level_filters::LevelFilter, warn};
+use tracing::{error, info, warn};
 use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
@@ -118,11 +118,10 @@ fn main() {
             }
         })
         .with_filter(
-            tracing_subscriber::EnvFilter::builder()
-                .with_default_directive(LevelFilter::INFO.into())
-                .with_env_var("ASPEN_LOG")
-                .from_env()
-                .expect("invalid logging filter set in env var ASPEN_LOG"),
+            tracing_subscriber::EnvFilter::try_new(aspen_metrics::log_directives(
+                aspen_metrics::LOG_FILTER,
+            ))
+            .expect(aspen_metrics::LOG_FILTER_REFUSED),
         );
     let logging = tracing_subscriber::registry().with(log);
     // tokio-console's server, on 127.0.0.1:6669 unless `TOKIO_CONSOLE_BIND` says otherwise. It

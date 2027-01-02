@@ -5,10 +5,41 @@
 //!
 //! Each server also exports its process's CPU time, memory, and open files
 //! (`process_cpu_seconds_total`, `process_resident_memory_bytes`, ...).
+//!
+//! The filter every server's logs default to, `LOG_FILTER`, is here too, and `Seldom`, for
+//! logging what anyone can make happen once for each thing they send.
 
 use metrics_exporter_prometheus::{Matcher, PrometheusBuilder};
 use std::net::SocketAddr;
 use std::time::Duration;
+
+mod seldom;
+pub use seldom::Seldom;
+
+/// What every server logs when `ASPEN_LOG` is not set or blank: info and above, less what anyone who can
+/// reach a port could make it write once for each datagram, frame, or handshake they send.
+/// `turn::server` logs each datagram it refuses, rustls warns of what a client's handshake
+/// got wrong, and h2 warns of frames it ignores; their errors that matter reach the caller
+/// as results. str0m's are kept to warnings.
+pub const LOG_FILTER: &str = "info,str0m=warn,turn::server=off,rustls=error,h2=error";
+
+/// What a server that cannot parse `log_directives` stops with, the same in every server.
+pub const LOG_FILTER_REFUSED: &str = "ASPEN_LOG is not a logging filter";
+
+/// The directives a server's log is filtered by: `ASPEN_LOG`'s where it is set and not blank,
+/// since a compose file passes a variable it was not given as empty, and `default` otherwise.
+/// Panics where `ASPEN_LOG` is not Unicode.
+pub fn log_directives(default: &str) -> String {
+    directives(std::env::var_os("ASPEN_LOG"), default)
+}
+
+fn directives(value: Option<std::ffi::OsString>, default: &str) -> String {
+    match value.map(std::ffi::OsString::into_string) {
+        Some(Ok(value)) if !value.trim().is_empty() => value,
+        None | Some(Ok(_)) => default.to_owned(),
+        Some(Err(_)) => panic!("ASPEN_LOG is not Unicode"),
+    }
+}
 
 /// Logical CPUs of the host a server runs on, so its CPU time can be read as a share.
 pub const HOST_CPUS: &str = "aspen_host_cpus";
@@ -227,5 +258,28 @@ fn sample_jemalloc() {
         if let Ok(bytes) = value {
             metrics::gauge!(name).set(bytes as f64);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    fn aspen_log_is_read_where_it_is_set_and_not_blank() {
+        assert_eq!(directives(None, LOG_FILTER), LOG_FILTER);
+        assert_eq!(directives(Some(OsString::new()), LOG_FILTER), LOG_FILTER);
+        assert_eq!(directives(Some(" \t".into()), LOG_FILTER), LOG_FILTER);
+        assert_eq!(directives(Some("debug".into()), LOG_FILTER), "debug");
+        assert_eq!(directives(None, "warn"), "warn");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[should_panic(expected = "ASPEN_LOG is not Unicode")]
+    fn aspen_log_that_is_not_unicode_is_refused() {
+        use std::os::unix::ffi::OsStringExt as _;
+        directives(Some(OsString::from_vec(vec![0xff])), LOG_FILTER);
     }
 }

@@ -26,6 +26,7 @@ use aspen_app::UserId;
 use aspen_app::aspen_config::ConnectionsConfig;
 use aspen_limits::ClientAddresses;
 use aspen_limits::suspension::{Exemption, SuspensionState};
+use aspen_metrics::Seldom;
 use hyper::body::{Body, Frame, SizeHint};
 use std::collections::HashMap;
 use std::io;
@@ -34,13 +35,13 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
-/// How often a refusal is logged at most, in seconds, so a flood does not flood the log too.
-const REFUSAL_LOG_EVERY: u64 = 60;
+/// How often a refusal is logged at most, so a flood does not flood the log too.
+const REFUSAL_LOG_EVERY: Duration = Duration::from_secs(60);
 
 /// Admits connections within the limits.
 pub struct Gate {
@@ -51,7 +52,7 @@ pub struct Gate {
     addresses: ClientAddresses,
     suspension: SuspensionState,
     held: Mutex<Held>,
-    last_refusal_logged: AtomicU64,
+    refusals: Seldom,
 }
 
 /// What untrusted addresses hold open, by address and by network, and what users who signed in
@@ -130,7 +131,7 @@ impl Gate {
             addresses,
             suspension,
             held: Mutex::new(Held::default()),
-            last_refusal_logged: AtomicU64::new(0),
+            refusals: Seldom::new(REFUSAL_LOG_EVERY),
         })
     }
 
@@ -171,17 +172,8 @@ impl Gate {
     }
 
     fn log_refusal(&self, why: &str) {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
-        let last = self.last_refusal_logged.load(Ordering::Relaxed);
-        if now >= last + REFUSAL_LOG_EVERY
-            && self
-                .last_refusal_logged
-                .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
-                .is_ok()
-        {
-            tracing::warn!("closing new connections: {why}");
+        if let Some(refused) = self.refusals.count() {
+            tracing::warn!("closing new connections: {why} ({refused} refused since last logged)");
         }
     }
 }

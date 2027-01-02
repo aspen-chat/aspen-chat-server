@@ -15,7 +15,8 @@ How the server delivers events to connected clients, and what its listener admit
 What the server's listener admits, and how long it waits for clients.
 
 - A connection over a limit is closed as soon as it is accepted.
-- The server logs that it is closing new connections at most once a minute.
+- The server logs that it is closing new connections at most once a minute, with how many it closed
+  since.
 - An event stream's connection counts for as long as it is open.
 - A connection counts toward its address's and network's limits until someone signs in on it (a
   request presents a session, or its event stream identifies). From then on it counts toward that

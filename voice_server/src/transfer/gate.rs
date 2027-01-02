@@ -10,7 +10,7 @@
 //! the key of a live transfer's credentials, and whose nonce is one of its own and current, and
 //! it rewrites that request onto the one nonce `turn` holds, signing it again with the same key.
 //! Clients never see `turn`'s nonces: any `turn` sends is replaced on the way out by one of the
-//! gate's.
+//! gate's. What is neither a STUN message nor channel data never reaches `turn`.
 //!
 //! The gate asks `turn` for its nonce itself, with a request from `ASKING_FROM`, an address no
 //! datagram comes from: first before the first request it hands on, and again once the nonce is
@@ -20,23 +20,25 @@
 //! from the address its nonce names and carries a valid MESSAGE-INTEGRITY, so it is handed on as
 //! the original was, and adds no nonce.
 
-use super::{Credentials, REALM};
+use super::{Credentials, LivePorts, REALM};
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, Mac};
 use rand::RngExt as _;
 use sha2::Sha256;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use stun::agent::TransactionId;
 use stun::attributes::{
     ATTR_FINGERPRINT, ATTR_MESSAGE_INTEGRITY, ATTR_NONCE, ATTR_REALM, ATTR_USERNAME,
+    ATTR_XOR_PEER_ADDRESS,
 };
 use stun::error_code::{
-    CODE_BAD_REQUEST, CODE_STALE_NONCE, CODE_UNAUTHORIZED, ErrorCode, ErrorCodeAttribute,
+    CODE_BAD_REQUEST, CODE_FORBIDDEN, CODE_STALE_NONCE, CODE_UNAUTHORIZED, ErrorCode,
+    ErrorCodeAttribute,
 };
 use stun::fingerprint::FINGERPRINT;
 use stun::integrity::MessageIntegrity;
@@ -46,6 +48,7 @@ use stun::message::{
 };
 use stun::textattrs::TextAttribute;
 use tokio::net::UdpSocket;
+use turn::proto::chandata::ChannelData;
 use webrtc_util::Conn;
 
 /// How long a nonce is accepted, the gate's and `turn`'s alike, as RFC 5766 suggests.
@@ -211,6 +214,7 @@ pub(super) struct Gate {
     socket: UdpSocket,
     credentials: Arc<Credentials>,
     nonces: Arc<Nonces>,
+    peers: Peers,
     /// The request held while the gate asks `turn` for its nonce, handed on once it has one.
     held: Mutex<Option<Held>>,
 }
@@ -220,6 +224,73 @@ struct Held {
     request: Message,
     key: Vec<u8>,
     from: SocketAddr,
+}
+
+/// The peers a client may ask `turn` for a permission or a channel to: those the relay forwards
+/// to, the other live allocations, all announced at one address. A permission for any other
+/// address, or a channel to a port no live allocation holds, would be kept by `turn` (with a
+/// task of its own) and used for nothing, so the gate refuses it with 403, which ends only that
+/// peer at the client: libwebrtc drops the one candidate pair, and Firefox notes it and keeps
+/// the allocation. So `turn` holds one permission for each allocation, and no more channels
+/// than there are live allocations.
+pub(super) struct Peers {
+    pub(super) announced: IpAddr,
+    pub(super) live: Arc<LivePorts>,
+}
+
+/// What the gate makes of the peers a request names.
+#[derive(Debug, PartialEq, Eq)]
+enum Judged {
+    Allowed,
+    Forbidden,
+    Malformed,
+}
+
+impl Peers {
+    /// Judges every XOR-PEER-ADDRESS of a CreatePermission or ChannelBind request; other
+    /// requests name no peer.
+    fn judge(&self, request: &Message) -> Judged {
+        let channel = request.typ.method == METHOD_CHANNEL_BIND;
+        if !channel && request.typ.method != METHOD_CREATE_PERMISSION {
+            return Judged::Allowed;
+        }
+        let mut judged = Judged::Allowed;
+        for attribute in &request.attributes.0 {
+            if attribute.typ != ATTR_XOR_PEER_ADDRESS {
+                continue;
+            }
+            let Some(peer) = xor_address(&attribute.value, &request.transaction_id) else {
+                return Judged::Malformed;
+            };
+            let relayed = peer.ip().to_canonical() == self.announced.to_canonical()
+                && (!channel || self.live.holds(peer.port()));
+            if !relayed {
+                judged = Judged::Forbidden;
+            }
+        }
+        judged
+    }
+}
+
+/// An XOR-PEER-ADDRESS's value decoded (RFC 8489, section 14.2).
+fn xor_address(value: &[u8], transaction: &TransactionId) -> Option<SocketAddr> {
+    const COOKIE: [u8; 4] = stun::message::MAGIC_COOKIE.to_be_bytes();
+    let (&[_, family, port_high, port_low], address) = value.split_first_chunk::<4>()?;
+    let port = u16::from_be_bytes([port_high ^ COOKIE[0], port_low ^ COOKIE[1]]);
+    let mut mask = COOKIE.to_vec();
+    mask.extend_from_slice(&transaction.0);
+    let ip: IpAddr = match (family, address.len()) {
+        (0x01, 4) => {
+            let octets: [u8; 4] = std::array::from_fn(|i| address[i] ^ mask[i]);
+            octets.into()
+        }
+        (0x02, 16) => {
+            let octets: [u8; 16] = std::array::from_fn(|i| address[i] ^ mask[i]);
+            octets.into()
+        }
+        _ => return None,
+    };
+    Some(SocketAddr::new(ip, port))
 }
 
 /// What the gate does with a datagram that arrived.
@@ -241,20 +312,31 @@ impl Gate {
         socket: UdpSocket,
         credentials: Arc<Credentials>,
         nonces: Arc<Nonces>,
+        peers: Peers,
     ) -> Self {
         Self {
             socket,
             credentials,
             nonces,
+            peers,
             held: Mutex::new(None),
         }
     }
 
-    /// What to do with `datagram` from `from` at `now`.
+    /// What to do with `datagram` from `from` at `now`. What is neither a STUN message nor
+    /// channel data is dropped here: `turn` would only refuse it.
     fn admit(&self, datagram: &[u8], from: SocketAddr, now: u64) -> Admit {
-        let Some(request) = authenticated_request(datagram) else {
-            return Admit::Pass;
+        let Some(message) = stun_message(datagram) else {
+            return if ChannelData::is_channel_data(datagram) {
+                Admit::Pass
+            } else {
+                Admit::Drop
+            };
         };
+        if !authenticated(&message) {
+            return Admit::Pass;
+        }
+        let request = message;
         if !request.contains(ATTR_MESSAGE_INTEGRITY) {
             return Admit::Answer(self.challenge(&request, CODE_UNAUTHORIZED, from, now));
         }
@@ -276,6 +358,13 @@ impl Gate {
         }
         if !self.nonces.current_at(&nonce, from, now) {
             return Admit::Answer(self.challenge(&request, CODE_STALE_NONCE, from, now));
+        }
+        match self.peers.judge(&request) {
+            Judged::Allowed => {}
+            Judged::Malformed => {
+                return Admit::Answer(error(&request, CODE_BAD_REQUEST, Vec::new()));
+            }
+            Judged::Forbidden => return Admit::Answer(forbidden(&request, key)),
         }
         match self.nonces.carry_at(now) {
             Carry::Nonce(turns) => match signed_again(&request, &turns, key) {
@@ -340,23 +429,27 @@ impl Gate {
     }
 }
 
-/// `datagram` decoded, when it is a request `turn` authenticates.
-fn authenticated_request(datagram: &[u8]) -> Option<Message> {
+/// `datagram` decoded, when it is a STUN message.
+fn stun_message(datagram: &[u8]) -> Option<Message> {
     if !stun::message::is_message(datagram) {
         return None;
     }
     let mut message = Message::new();
     message.raw = datagram.to_vec();
     message.decode().ok()?;
-    let authenticated = message.typ.class == CLASS_REQUEST
+    Some(message)
+}
+
+/// Whether `message` is a request `turn` authenticates.
+fn authenticated(message: &Message) -> bool {
+    message.typ.class == CLASS_REQUEST
         && [
             METHOD_ALLOCATE,
             METHOD_REFRESH,
             METHOD_CREATE_PERMISSION,
             METHOD_CHANNEL_BIND,
         ]
-        .contains(&message.typ.method);
-    authenticated.then_some(message)
+        .contains(&message.typ.method)
 }
 
 fn text(message: &Message, attribute: stun::attributes::AttrType) -> Option<String> {
@@ -393,6 +486,15 @@ fn error(request: &Message, code: ErrorCode, more: Vec<Box<dyn Setter>>) -> Vec<
         setter.add_to(&mut answer).expect("an error answer fits");
     }
     answer.raw
+}
+
+/// A 403 answer to `request`, signed with `key` as any answer to a signed request is.
+fn forbidden(request: &Message, key: Vec<u8>) -> Vec<u8> {
+    error(
+        request,
+        CODE_FORBIDDEN,
+        vec![Box::new(MessageIntegrity(key)), Box::new(FINGERPRINT)],
+    )
 }
 
 /// `request` with `nonce` in place of its own, signed again with `key`: what precedes its
@@ -513,6 +615,8 @@ mod tests {
     }
 
     const USER: &str = "offer:receiver:s";
+    /// Where the test gate's allocations are announced.
+    const RELAYED_AT: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7));
 
     /// A gate for a relaying server with `USER`'s transfer live.
     async fn gate() -> Gate {
@@ -527,7 +631,11 @@ mod tests {
             .unwrap()
             .insert(USER.to_string(), HashSet::new());
         let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        Gate::new(socket, Arc::new(credentials), Nonces::new())
+        let peers = Peers {
+            announced: RELAYED_AT,
+            live: Arc::default(),
+        };
+        Gate::new(socket, Arc::new(credentials), Nonces::new(), peers)
     }
 
     fn key(gate: &Gate) -> Vec<u8> {
@@ -757,6 +865,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_is_neither_stun_nor_channel_data_is_dropped_at_the_gate() {
+        let gate = gate().await;
+        let mut binding = Message::new();
+        binding
+            .build(&[
+                Box::new(TransactionId::new()),
+                Box::new(MessageType::new(
+                    stun::message::METHOD_BINDING,
+                    CLASS_REQUEST,
+                )),
+            ])
+            .unwrap();
+        // A STUN header whose attributes run past its end.
+        let mut cut = binding.raw.clone();
+        cut[3] = 8;
+        for datagram in [
+            &b""[..],
+            b"GET / HTTP/1.1",
+            &[0x40, 0, 0, 9, 1, 2, 3, 4],
+            &[0x10, 0, 0, 4, 1, 2, 3, 4],
+            &cut,
+        ] {
+            assert!(
+                matches!(gate.admit(datagram, from(5000), 10), Admit::Drop),
+                "{datagram:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_nonce_turn_sends_is_learned_and_replaced_by_one_of_the_gates() {
         let gate = gate().await;
         let request = decoded(&allocate(None, None));
@@ -811,6 +949,128 @@ mod tests {
             assert!(
                 !nonces.current_at(malformed, from(5000), 100),
                 "{malformed}"
+            );
+        }
+    }
+
+    /// A CreatePermission, or a ChannelBind when `channel` is, naming `peers`, signed by `USER`.
+    fn naming(gate: &Gate, channel: bool, peers: &[SocketAddr]) -> Vec<u8> {
+        let method = if channel {
+            METHOD_CHANNEL_BIND
+        } else {
+            METHOD_CREATE_PERMISSION
+        };
+        let mut setters: Vec<Box<dyn Setter>> = vec![
+            Box::new(TransactionId::new()),
+            Box::new(MessageType::new(method, CLASS_REQUEST)),
+        ];
+        if channel {
+            setters.push(Box::new(turn::proto::channum::ChannelNumber(0x4000)));
+        }
+        for peer in peers {
+            setters.push(Box::new(turn::proto::peeraddr::PeerAddress {
+                ip: peer.ip(),
+                port: peer.port(),
+            }));
+        }
+        setters.push(Box::new(TextAttribute::new(
+            ATTR_USERNAME,
+            USER.to_string(),
+        )));
+        setters.push(Box::new(TextAttribute::new(ATTR_REALM, REALM.to_string())));
+        setters.push(Box::new(TextAttribute::new(
+            ATTR_NONCE,
+            gate.nonces.issue_at(10, from(5000)),
+        )));
+        setters.push(Box::new(MessageIntegrity(key(gate))));
+        setters.push(Box::new(FINGERPRINT));
+        let mut message = Message::new();
+        message.build(&setters).unwrap();
+        message.raw
+    }
+
+    #[tokio::test]
+    async fn a_permission_or_channel_to_anything_but_another_allocation_is_refused_at_the_gate() {
+        let gate = gate().await;
+        gate.nonces.learn_at("turns".to_string(), 10);
+        gate.peers.live.add(40_000);
+        let relayed = |port| SocketAddr::new(RELAYED_AT, port);
+        let elsewhere = SocketAddr::from(([203, 0, 113, 9], 40_000));
+        let mapped = SocketAddr::new(
+            IpAddr::V6(Ipv4Addr::new(198, 51, 100, 7).to_ipv6_mapped()),
+            40_000,
+        );
+        let handed =
+            |request: Vec<u8>| matches!(gate.admit(&request, from(5000), 10), Admit::Rewritten(_));
+        let forbidden = |request: Vec<u8>| {
+            let Admit::Answer(answer) = gate.admit(&request, from(5000), 10) else {
+                panic!("the gate answers");
+            };
+            let mut answer = decoded(&answer);
+            let mut code = ErrorCodeAttribute::default();
+            code.get_from(&answer).unwrap();
+            MessageIntegrity(key(&gate)).check(&mut answer).unwrap();
+            code.code.0 == 403
+        };
+
+        // A permission is for an address, so any port of the relay's.
+        assert!(handed(naming(&gate, false, &[relayed(40_000)])));
+        assert!(handed(naming(&gate, false, &[relayed(41_000)])));
+        assert!(handed(naming(&gate, false, &[mapped])));
+        assert!(forbidden(naming(&gate, false, &[elsewhere])));
+        assert!(forbidden(naming(
+            &gate,
+            false,
+            &[relayed(40_000), elsewhere]
+        )));
+        assert!(forbidden(naming(
+            &gate,
+            false,
+            &[SocketAddr::from((
+                [0x2001, 0xdb8, 0, 0, 0, 0, 0, 7],
+                40_000
+            ))]
+        )));
+        // A channel is for a port, which a live allocation must hold.
+        assert!(handed(naming(&gate, true, &[relayed(40_000)])));
+        assert!(forbidden(naming(&gate, true, &[relayed(41_000)])));
+        assert!(forbidden(naming(&gate, true, &[elsewhere])));
+        // Other requests name no peer.
+        let request = allocate(
+            Some(&gate.nonces.issue_at(10, from(5000))),
+            Some(key(&gate)),
+        );
+        assert!(handed(request));
+    }
+
+    #[test]
+    fn a_peer_address_reads_back_as_turn_writes_it() {
+        for peer in [
+            SocketAddr::from(([198, 51, 100, 7], 40_000)),
+            SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, 7], 1)),
+            SocketAddr::from(([0, 0, 0, 0, 0, 0xffff, 0xc633, 0x6407], 65_535)),
+        ] {
+            let mut message = Message::new();
+            message
+                .build(&[
+                    Box::new(TransactionId::new()),
+                    Box::new(MessageType::new(METHOD_CREATE_PERMISSION, CLASS_REQUEST)),
+                    Box::new(turn::proto::peeraddr::PeerAddress {
+                        ip: peer.ip(),
+                        port: peer.port(),
+                    }),
+                ])
+                .unwrap();
+            let message = decoded(&message.raw);
+            let value = &message.attributes.0[0].value;
+            assert_eq!(
+                xor_address(value, &message.transaction_id),
+                Some(peer),
+                "{peer}"
+            );
+            assert_eq!(
+                xor_address(&value[..value.len() - 1], &message.transaction_id),
+                None
             );
         }
     }

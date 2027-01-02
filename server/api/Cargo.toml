@@ -17,6 +17,7 @@ tracing = "0.1.41"
 uuid = { version = "1.16.0", features = ["serde", "v7"] }
 base64 = "0.22.1"
 diesel-async = { version = "0.7.4", features = ["deadpool", "postgres", "r2d2"] }
+h2 = "0.4"
 hyper = { version = "1.6.0", features = ["http1", "http2", "server"] }
 tower = { version = "0.5.2", features = ["tokio", "tracing"] }
 tower-http = { version = "0.6.8", features = ["cors", "fs"] }
@@ -42,4 +43,5 @@ voice_protocol = { version = "0.1.0", path = "../../voice_protocol" }
 voice_client = { version = "0.1.0", path = "../../voice_client" }
 
 [dev-dependencies]
+hyper-util = { version = "0.1.12", features = ["tokio"] }
 serde_urlencoded = "0.7.1"

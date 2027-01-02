@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 use voice_protocol::signal::{ClientMessage, ServerMessage};
 use voice_protocol::token::{JoinClaims, TokenError, key_of, verify, verify_shared};
@@ -161,7 +161,7 @@ pub async fn upgrade(
     tokio::spawn(async move {
         match upgraded.await {
             Ok(socket) => handle(socket, state, ip, pending).await,
-            Err(e) => info!(error = %e, "a signalling socket's upgrade did not complete"),
+            Err(e) => debug!(error = %e, "a signalling socket's upgrade did not complete"),
         }
     });
     response.into_response()
@@ -214,7 +214,12 @@ async fn handle(socket: HttpWebSocket, state: AppState, ip: IpAddr, pending: Pen
         let _ = sink.close().await;
     });
 
-    let first = match tokio::time::timeout(IDENTIFY_TIMEOUT, next_frame(&mut stream)).await {
+    let first = match tokio::time::timeout(
+        IDENTIFY_TIMEOUT,
+        next_frame(&mut stream, Stage::Identifying),
+    )
+    .await
+    {
         Ok(Some(Received::Frame(frame))) => {
             let kind = frame.kind();
             match frame {
@@ -331,7 +336,7 @@ async fn handle(socket: HttpWebSocket, state: AppState, ip: IpAddr, pending: Pen
     let mut left = false;
     loop {
         let frame = tokio::select! {
-            frame = next_frame(&mut stream) => frame,
+            frame = next_frame(&mut stream, Stage::Seated) => frame,
             () = outbox.hung_up() => None,
         };
         let frame = match frame {
@@ -529,15 +534,38 @@ fn read_frame(text: &str) -> Option<Received> {
     }
 }
 
+/// Whether a socket's client has identified: what one that has not does is logged at debug
+/// alone, since anyone can open a socket.
+#[derive(Clone, Copy)]
+enum Stage {
+    Identifying,
+    Seated,
+}
+
+impl Stage {
+    /// Whether what the client does at this stage is logged above debug.
+    fn logged_above_debug(self) -> bool {
+        match self {
+            Stage::Identifying => false,
+            Stage::Seated => true,
+        }
+    }
+}
+
 /// What the client sent next, or `None` once the socket is closed or fails, sends something that
 /// is not a JSON object, or goes `IDLE_TIMEOUT` without sending anything. yawc answers pings
 /// itself, and reassembles fragmented messages before they come here.
 async fn next_frame(
     stream: &mut futures_util::stream::SplitStream<HttpWebSocket>,
+    stage: Stage,
 ) -> Option<Received> {
     loop {
         let Ok(next) = tokio::time::timeout(IDLE_TIMEOUT, stream.next()).await else {
-            info!("a signalling socket went silent");
+            if stage.logged_above_debug() {
+                info!("a signalling socket went silent");
+            } else {
+                debug!("a signalling socket went silent before identifying");
+            }
             return None;
         };
         let frame = next?;
@@ -545,7 +573,11 @@ async fn next_frame(
             OpCode::Text => {
                 let received = read_frame(frame.as_str());
                 if received.is_none() {
-                    warn!("a client sent text that is not a JSON object");
+                    if stage.logged_above_debug() {
+                        warn!("a client sent text that is not a JSON object");
+                    } else {
+                        debug!("a client sent text that is not a JSON object before identifying");
+                    }
                 }
                 return received;
             }
@@ -558,6 +590,14 @@ async fn next_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a socket that has not identified does is logged at debug alone, since anyone can open
+    /// one; what a seated client does is logged above it.
+    #[test]
+    fn only_a_seated_clients_faults_are_logged_above_debug() {
+        assert!(!Stage::Identifying.logged_above_debug());
+        assert!(Stage::Seated.logged_above_debug());
+    }
 
     #[test]
     fn each_route_has_limits_and_no_other_path_does() {
