@@ -29,4 +29,4 @@ default-members = ["server"]
 # with no weaker fallback when the `fastrand` feature is off. Pinned by commit (branch
 # aspen-set-stream-id); replaced by the release that includes all of it once str0m publishes one.
 [patch.crates-io]
-str0m = { git = "https://github.com/Xaeroxe/str0m", rev = "6c44a34bbc410ee7b7a18f0ad55f7f0a2eb4c188" }
+str0m = { git = "https://github.com/Xaeroxe/str0m", rev = "8e961a96b9de5676ac2c4f33a7f471df7cb79238" }

@@ -179,6 +179,17 @@ with room.
   passes a run of lost packets in one step, so the time a report takes is bounded by its bytes
   rather than by the thousands of packets two bytes of it can claim. These two are the fork's own
   changes, tested in the fork.
+- A NACK queues a resend of a packet at most once, only while the packet is in the resend cache, and
+  not again within a round trip of its last resend, nor within 20 ms however short the round trip,
+  which is as often as libwebrtc's receiver asks again. Queued resends go out before any new packet,
+  so the queue never holds more than the cache, and the share of resends is judged before each one.
+  Once a round trip, and the queue's index by sequence number, are upstream's fixes picked into the
+  fork; the 20 ms and judging each resend are the fork's own, tested in the fork.
+- The rollover counter of each SSRC an authenticated packet arrives on is kept, so a source that
+  moves back to an SSRC it left decrypts as before. An SSRC a receive stream holds (as its main,
+  repair, or previous one) is always kept; of the others, 64 are, a new one taking the place of the
+  one updated longest ago. This is the fork's own change, tested in the fork
+  (`tests/early-rtx-padding.rs`).
 - A mid's receive streams are those the peer's latest description names: a stream whose SSRC it no
   longer names is taken over by one it newly names, or removed. A packet of a stream's previous
   SSRC, arriving after the stream moved to a new one, is dropped rather than made a second stream,
